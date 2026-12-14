@@ -79,9 +79,10 @@ async function alternateTraining(admin=false){
   }
 }
 
-async function enter(form,first='sart') {
+async function enter(form,first='sart',focus=1) {
   await see(form+' · '+({A:'初测',B:'确认',C:'复测',D:'确认'})[form])
-  await page.getByText(goals[1],{exact:true}).first().click()
+  await page.getByText(goals[focus],{exact:true}).first().click()
+  assert.match(await page.locator('.focus-summary').innerText(),new RegExp(tasks[ids[focus]].title))
   await click('开始评估')
   await run(16000)
   for(const i of [0,1,2,3,...(form==='A'?[]:[4])])
@@ -89,6 +90,8 @@ async function enter(form,first='sart') {
   await page.locator('.measure select').selectOption(first)
   if(first==='switch')await snap('survey')
   await click('进入第一项')
+  assert.equal((await session()).goal,focus)
+  assert.equal((await session()).selected,first)
 }
 async function timed(id,form,mode='normal') {
   const list=trials(form,id)
@@ -322,6 +325,12 @@ async function checkTouch(){
   phone.setDefaultTimeout(4000)
   try{
     await phone.goto(url)
+    await phone.locator('.goal>label').nth(1).tap()
+    await phone.locator('.focus-task button').nth(3).tap()
+    await phone.getByRole('button',{name:'关闭'}).tap()
+    assert.equal(await phone.locator('.goal input:checked').getAttribute('value'),'flanker')
+    await phone.screenshot({path:folder+'/focus-touch.png',fullPage:true})
+    assert.ok(await phone.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
     await phone.getByLabel('管理员入口').tap()
     await phone.locator('dialog input').fill('admin')
     await phone.locator('dialog .primary').tap()
@@ -394,6 +403,9 @@ async function checkAdmin(){
   assert.equal((await state(adminStorageKey)).logs.length,5)
   assert.equal((await state(adminStorageKey)).plan,undefined)
   await click('基线评估')
+  await page.getByText(goals[1],{exact:true}).first().click()
+  await page.mouse.move(0,0)
+  await snap('focus-admin')
   await enter('A','switch')
   await page.getByRole('heading',{name:tasks.switch.title}).waitFor()
   await page.locator('.task-heading select').selectOption('search')
@@ -434,15 +446,25 @@ try {
   const strokes=page.locator('.brand .handwriting path')
   assert.deepEqual(await strokes.evaluateAll(xs=>xs.map(x=>getComputedStyle(x).animationDelay)),['0s','1s'])
   const card=page.locator('.goal').first()
-  assert.equal(await page.locator('.outline .task-tile').count(),6)
+  assert.equal(await page.locator('.outline,.task-tile').count(),0)
+  assert.equal(await page.locator('.focus-choices .goal').count(),6)
+  for(const [i,id] of ids.entries()){
+    const choice=page.locator('.goal').nth(i)
+    assert.equal(await choice.locator('strong').innerText(),goals[i])
+    assert.equal(await choice.locator('.focus-task>label').evaluate(el=>el.firstChild.data),tasks[id].title)
+    assert.equal(await choice.locator('input').getAttribute('value'),id)
+  }
   const top=(await card.boundingBox()).y
   await card.hover()
   await page.waitForFunction(y=>document.querySelector('.goal').getBoundingClientRect().y===y-4,top,{polling:50})
-  await card.click()
-  assert.equal(await card.locator('.tick path').evaluate(el=>getComputedStyle(el).animationName),'write')
-  assert.equal(await page.locator('.outline .task-done').count(),0)
+  await page.locator('.focus-task>label').nth(4).click()
+  assert.equal(await page.locator('.goal input:checked').getAttribute('value'),'switch')
+  await card.locator('strong').click()
+  assert.equal(await card.locator('input').isChecked(),true)
+  assert.equal(await card.locator('.tick').evaluate(el=>getComputedStyle(el,'::after').transitionDuration),'0.2s')
+  assert.equal(await page.locator('.task-done').count(),0)
   await pReduceMotion(true)
-  assert.equal(await card.locator('.tick path').evaluate(el=>getComputedStyle(el).animationName),'none')
+  assert.equal(await card.locator('.tick').evaluate(el=>getComputedStyle(el,'::after').transitionDuration),'0s')
   assert.equal((await card.boundingBox()).y,top)
   await page.mouse.move(0,0)
   await click('切换到浅米黄')
@@ -456,8 +478,10 @@ try {
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
   await snap('home-phone')
   await page.setViewportSize({width:1366,height:820})
+  await page.locator('.goal>label').nth(1).click()
   for(const id of ids){
-    await page.locator('.outline li button').nth(ids.indexOf(id)).click()
+    await page.locator('.focus-task button').nth(ids.indexOf(id)).click()
+    assert.equal(await page.locator('dialog h2').innerText(),tasks[id].title)
     await page.locator('dialog .primary').click()
     if(id==='reading')await read('practice')
     else await timed(id,'practice',id==='sart'?'normal':'wrong')
@@ -465,8 +489,9 @@ try {
     if(id==='sart')await see('练习全部答对了。')
     else if(id!=='reading')await see('再看一下这 1 题')
     await click('返回首页')
-    assert.equal(await page.locator('.outline .tried').count(),ids.indexOf(id)+1)
-    assert.equal(await page.locator('.outline .completed').count(),0)
+    assert.equal(await page.locator('.focus-task .tried').count(),ids.indexOf(id)+1)
+    assert.equal(await page.locator('.completed').count(),0)
+    assert.equal(await page.locator('.goal input:checked').getAttribute('value'),'flanker')
   }
   assert.equal(await state(),null)
   await enter('A')
@@ -494,7 +519,8 @@ try {
       await page.reload()
     }
     const order=form==='B'?['reading','two_back','switch','flanker','sart','search']:ids
-    await enter(form,order[0])
+    const focus=form==='C'?5:1
+    await enter(form,order[0],focus)
     for(const [i,id] of order.entries()) await task(id,form,form==='A',order[i+1])
     if(form==='A'){
       await page.getByText('规则没理解',{exact:true}).click()
@@ -507,6 +533,9 @@ try {
     await run(4500)
     await click('查看报告')
     await page.locator('.metric').first().waitFor()
+    const highlight=await page.locator('.highlights p').first().innerText()
+    assert.ok(highlight.includes(goals[focus])&&highlight.includes(tasks[ids[focus]].title))
+    if(form==='C')assert.equal((await state()).plan.goal,0)
     assert.equal(await page.locator('.metric h3').count(),7)
     assert.equal(await page.locator('.breakdown').count(),7)
     assert.equal(await page.locator('.bar-track').count(),11)

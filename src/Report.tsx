@@ -1,6 +1,6 @@
 import {useState} from 'react'
 import {ChartNoAxesCombined, ChevronDown, Printer} from 'lucide-react'
-import {goals, meta, no, stages, tasks} from './bank.ts'
+import {goals, ids, meta, no, stages, tasks} from './bank.ts'
 import {complete, dateRange, dateText, type Session, type Study} from './study.ts'
 import {activities, comparison, consistent, dimensions, format, headline, means, num, practiceTips, priorResult, reading, recommendation, resultBars, unit, values} from './report.ts'
 import {art, Export, Heading, Next, type Navigate} from './ui.tsx'
@@ -96,8 +96,9 @@ export function Report({study,go,admin}:{study:Study;go:Navigate;admin:boolean})
   </main>
   const goal=study.plan?.goal??last.goal
   const confirm=n===1||n===3
-  const idx=goal===0?0:goal+1
-  const keep=idx===0?1:0
+  const idx=dimensions.findIndex(dim=>dim.id===ids[goal])
+  const focus=dimensions.findIndex(dim=>dim.id===ids[last.goal])
+  const keep=focus===0?1:0
   return <main className="wrap report">
     <div className="intro">
       <div className="titleline"><Heading>个人报告</Heading>
@@ -118,7 +119,8 @@ export function Report({study,go,admin}:{study:Study;go:Navigate;admin:boolean})
       </>}
     </section>
     <div className="highlights">
-      <p><b>本次表现</b>{headline(last,keep)}</p><p><b>关注情境</b>{headline(last,idx)}</p>
+      <p><b>本次重点：{goals[last.goal]}</b>{tasks[ids[last.goal]].title}：{headline(last,focus)}</p>
+      <p><b>本次表现</b>{headline(last,keep)}</p>
     </div>
     <div className="report-main">
       <aside>

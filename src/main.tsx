@@ -1,6 +1,6 @@
 import {useEffect, useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {Export, Footer, Home, TopBar, type Tab} from './ui.tsx'
+import {Export, Footer, Home, TopBar, type FocusDraft, type Tab} from './ui.tsx'
 import {Assessment} from './Assessment.tsx'
 import {Report} from './Report.tsx'
 import {Training} from './Training.tsx'
@@ -28,6 +28,7 @@ function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Ta
   const [study,setStudy]=useState(()=>load(key))
   const [error,fail]=useState('')
   const [testing,test]=useState(false)
+  const [draft,setDraft]=useState<FocusDraft>()
   const [preview,tryTask]=useState<Task>()
   const practiceKey=key+'.tried'
   const [tried,setTried]=useState(()=>{
@@ -78,11 +79,11 @@ function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Ta
   }} exit={()=>go('home')}/>
   return <>
     <TopBar tab={tab} go={go} admin={admin}/>
-    {tab==='home'?<Home study={study} go={go} admin={admin} tried={tried} resume={()=>{
+    {tab==='home'?<Home study={study} go={go} admin={admin} tried={tried} draft={draft} setDraft={setDraft} resume={()=>{
       if(current&&!current.deadline)save(updateSession(study,{...current,deadline:Date.now()+totalMs,restUntil:undefined}))
       test(true)
     }} tryTask={id=>{tryTask(id);window.scrollTo(0,0)}}
-      begin={s=>{save(updateSession(study,s));test(true);window.scrollTo(0,0)}}/>:
+      begin={s=>{setDraft(undefined);save(updateSession(study,s));test(true);window.scrollTo(0,0)}}/>:
       tab==='report'?<Report study={study} go={go} admin={admin}/>:<Training study={study} save={save} home={()=>go('home')} admin={admin}/>}
     <Footer admin={admin} toggle={toggle}/>
   </>

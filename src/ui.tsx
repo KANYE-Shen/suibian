@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Check, CircleHelp, ClipboardList, Clock3, Coffee, Download, FileChartColumn, Keyboard, LockKeyhole, LogOut, RotateCcw, Shield, Smile, Sprout, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, CircleHelp, ClipboardList, Clock3, Coffee, Download, FileChartColumn, Keyboard, LockKeyhole, LogOut, Play, RotateCcw, Shield, Smile, Sprout, Target, X } from 'lucide-react'
 import { estimatedTime, forms, goals, ids, lengthLabels, meta, no, preview, stages, tasks, trials, totalMs, details, type Form, type Task } from './bank.ts'
 import { available, dateRange, latest, nextForm, ongoing, startSession, type Session, type Study } from './study.ts'
 import a from './art/goal0.webp'
@@ -86,7 +86,7 @@ export function TopBar({tab,go,admin}:{tab:Tab;go:Navigate;admin:boolean}) {
       <dl className="guide">{['开始训练前，留下第一次记录。','隔 1 至 3 天再测一次，之后选择训练方向。','完成一轮训练后复测，例如第 4 周。','隔 1 至 3 天再测，看看变化能否重复。'].map((text,i)=>
         <div key={text}><dt>{forms[i]} {stages[forms[i]]}</dt><dd>{text}</dd></div>)}</dl>
       <p>尽量在相近时段使用同一台电脑、键盘和浏览器。练习可选，正式作答中请勿切出页面。</p>
-      <p className="small">中文成人试用版 1.4。结果只用于个人前后比较，不用于医学诊断。</p>
+      <p className="small">中文成人试用版 1.5。结果只用于个人前后比较，不用于医学诊断。</p>
     </Modal>}
   </div></header>
 }
@@ -95,7 +95,7 @@ export function Footer({admin,toggle}:{admin:boolean;toggle:()=>void}) {
   const [error,fail]=useState(false)
   return <footer className="wrap between">
     <span><LockKeyhole/>{admin?'管理员测试记录单独保存在本机':'记录仅保存在本机浏览器'}</span>
-    <span>中文成人试用版 1.4</span>
+    <span>中文成人试用版 1.5</span>
     {admin?<button className="access exit-admin" onClick={toggle}><LogOut/>退出管理模式</button>:
       <button className="access" aria-label="管理员入口" title="管理员入口" onClick={()=>{fail(false);show(true)}}><Shield/></button>}
     {open && <Modal title="管理员模式" close={()=>show(false)}>
@@ -154,22 +154,47 @@ export function GoalArt({id,description}:{id:number;description:string}){
 type GoalOptions = {
   selected:number
   select:(id:number)=>void
-  labels?:string[]
-  descriptions?:string[]
-  today?:Set<number>
+  labels:string[]
+  descriptions:string[]
+  today:Set<number>
 }
-export function Goals({selected,select,labels=goals,descriptions,today}:GoalOptions) {
+export function Goals({selected,select,labels,descriptions,today}:GoalOptions) {
   const [revealed,reveal]=useState<number>()
   return <div className="goals">{labels.map((goal,i)=>
     <label className="goal hover-lift" key={goal} data-revealed={i===revealed||undefined}
       onPointerLeave={ev=>{if(ev.pointerType==='mouse')reveal(undefined)}}>
       <input type="radio" name="goal" checked={i===selected} onChange={()=>select(i)}
-        onClick={()=>{if(descriptions)reveal(i)}} onBlur={()=>reveal(undefined)}/>
-      {descriptions?<GoalArt id={i} description={descriptions[i]}/>:<img src={art[i]} width="128" height="100" alt=""/>}
+        onClick={()=>reveal(i)} onBlur={()=>reveal(undefined)}/>
+      <GoalArt id={i} description={descriptions[i]}/>
       <strong>{goal}</strong>
-      <span className="tick" aria-hidden>{i===selected && <Check/>}</span>
-      {today?.has(i)&&<span className="trained"><Check aria-hidden/>今日已练</span>}
+      <span className="tick" aria-hidden/>
+      {today.has(i)&&<span className="trained"><Check aria-hidden/>今日已练</span>}
     </label>)}</div>
+}
+function FocusChoices({goal,select,open,tried}:{goal:number;select:(i:number)=>void;open:(id:Task)=>void;tried:Task[]}){
+  return <fieldset className="focus-choices">
+    <legend>你最想改善什么？</legend>
+    <p>选 <b>1 个报告重点</b>，本轮 <b>6 项都要测</b>，顺序自选。</p>
+    <div className="goals">{ids.map((id,i)=>{
+      const practiced=tried.includes(id)
+      return <div className="goal hover-lift" key={id}>
+        <label>
+          <input type="radio" name="goal" value={id} id={'focus-'+id} checked={goal===i} onChange={()=>select(i)}
+            aria-label={goals[i]} aria-describedby={'task-'+id}/>
+          <span className="tick" aria-hidden/>
+          <img src={art[i]} width="128" height="100" alt=""/>
+          <strong>{goals[i]}</strong>
+        </label>
+        <div className="focus-task">
+          <label htmlFor={'focus-'+id} id={'task-'+id}>{tasks[id].title}<time><Clock3 aria-hidden/>{lengthLabels[i]}</time></label>
+          <button type="button" aria-haspopup="dialog" className={practiced?'tried':''}
+            aria-label={(practiced?'再练':'试练')+tasks[id].title} onClick={()=>open(id)}>
+            {practiced?<RotateCcw/>:<Play/>}{practiced?'已试练':'试练'}
+          </button>
+        </div>
+      </div>
+    })}</div>
+  </fieldset>
 }
 export function Completed(){
   return <span className="completed"><Check aria-hidden/>已完成</span>
@@ -195,7 +220,7 @@ export function TaskGrid({session,tried,previewTask,choose,selected}:ChecklistPr
       const done=!!session?.results[id]
       const pending=session?.pending?.id===id
       const retry=session?.issues.some(issue=>issue.id===id)
-      const active=selected===id&&!done
+      const active=!!choose&&selected===id&&!done
       const state=done?'已完成':pending?'待确认':retry?'待重测':tried?.includes(id)?'已试练':''
       const action=previewTask??choose
       return <li key={id}><button
@@ -205,32 +230,26 @@ export function TaskGrid({session,tried,previewTask,choose,selected}:ChecklistPr
         <strong>{tasks[id].title}</strong>
         <span className="task-state">
           <span className="task-circle" aria-hidden>
-            {done||active||state==='已试练'?<Check/>:pending?<Clock3/>:retry?<RotateCcw/>:null}
+            {done?<Check/>:pending?<Clock3/>:retry?<RotateCcw/>:active?<ArrowRight/>:state==='已试练'?<Play/>:null}
           </span>
           {done?<span className="completed">已完成</span>:state?<span className={state==='已试练'?'tried':'retry'}>{state}</span>:
-            active&&choose?<span>下一项</span>:<time>{lengthLabels[i]}</time>}
+            active?<span>下一项</span>:<time>{lengthLabels[i]}</time>}
         </span>
       </button></li>
     })}</ol>
   </div>
 }
-function Outline({session,tryTask,tried}:{session?:Session;tryTask:(id:Task)=>void;tried:Task[]}){
-  const [opened,open]=useState<Task>()
-  return <aside className="outline">
-    <TaskGrid session={session} tried={tried} previewTask={open} selected={opened}/>
-    {!session?.completed && !session?.breakTaken && <div className="break"><Coffee size={17}/>做完任意三项，可休息 10 秒</div>}
-    {opened && <Modal title={tasks[opened].title} close={()=>open(undefined)}>
-      <p>{preview[ids.indexOf(opened)]}。</p><p>{tasks[opened].cue}</p>
-      <p className="small">{details[opened]}</p>
-      <div className="actions"><span className="small">试练不计入报告</span><Next onClick={()=>tryTask(opened)}>试练 {opened==='reading'?1:trials('practice',opened).length} {opened==='two_back'?'个字母':'题'}</Next></div>
-    </Modal>}
-  </aside>
+export type FocusDraft={goal:number;fresh:boolean}
+type HomeProps={
+  study:Study;go:Navigate;begin:(s:Session)=>void;resume:()=>void;tryTask:(id:Task)=>void;admin:boolean;tried:Task[]
+  draft?:FocusDraft;setDraft:(draft:FocusDraft)=>void
 }
-export function Home({study,go,begin,resume,tryTask,admin,tried}:{study:Study;go:Navigate;begin:(s:Session)=>void;resume:()=>void;tryTask:(id:Task)=>void;admin:boolean;tried:Task[]}){
-  const [fresh,restart]=useState(false)
+export function Home({study,go,begin,resume,tryTask,admin,tried,draft,setDraft}:HomeProps){
+  const fresh=draft?.fresh??false
+  const [opened,open]=useState<Task>()
   const form=admin?'A':nextForm(study), current=fresh?undefined:ongoing(study), last=latest(study)
   const [first,pick]=useState<Task>(ids[0])
-  const [goal,setGoal]=useState(last?.goal ?? -1)
+  const goal=draft?.goal??last?.goal??-1
   const [survey,setSurvey]=useState(0)
   const left=useBudget(survey?survey+totalMs:undefined)
   const [week,weekSet]=useState(['','',''])
@@ -271,36 +290,40 @@ export function Home({study,go,begin,resume,tryTask,admin,tried}:{study:Study;go
       <div className="titleline"><Heading>专注力基线评估</Heading>{form && <Stage form={form}/>}</div>
       <div className="facts"><span><Clock3/>{estimatedTime}</span><span><Keyboard/>电脑键盘作答</span></div>
     </div>
-    <div className="home-body">
+    {current||!ok?<div className="home-body">
     {current?<section className="returning">
         <h2>继续本次评估</h2>
         <img src={art[current.goal]} alt=""/>
-        <h3>{goals[current.goal]}</h3>
+        <h3>{goals[current.goal]} · {tasks[ids[current.goal]].title}</h3>
         <p>已完成 {Object.keys(current.results).length} 项。请尽量使用同一台电脑和键盘。</p>
         <Next onClick={resume}>继续评估</Next>
-        {admin && <button className="secondary" onClick={()=>restart(true)}><RotateCcw/>另开一次初测</button>}
+        {admin && <button className="secondary" onClick={()=>setDraft({fresh:true,goal:current.goal})}><RotateCcw/>另开一次初测</button>}
       </section>
-      : !ok ? <section className="returning">
+      : <section className="returning">
         <h2>{form==='C'?'完成一轮训练后再复测':form?'下一次评估':'四次评估已完成'}</h2>
         <img src={art[study.plan?.goal ?? last!.goal]} alt=""/>
         <h3>{goals[study.plan?.goal ?? last!.goal]}</h3>
         <p>{form==='C'?'建议围绕一个目标练习，例如持续四周。':form?'请在 '+dateRange(last!.completed!)+' 使用同一台电脑再测一次。':'回顾训练前后的变化，看看哪些表现值得继续观察。'}</p>
         <Next onClick={()=>go(form==='C'?'train':'report')}>{form==='C'?'日常训练':'查看个人报告'}</Next>
-      </section>
-      : <section className="choose">
-        <fieldset>
-          <legend>你现在最想改善什么？</legend>
-          <p>六项任务顺序自选，每项都能先试练。</p>
-          <Goals selected={goal} select={i=>{setGoal(i);fail('')}}/>
-        </fieldset>
+      </section>}
+      <aside className="outline">
+        <TaskGrid session={current??last} tried={tried} previewTask={open}/>
+        {current&&!current.breakTaken&&<div className="break"><Coffee size={17}/>做完任意三项，可休息 10 秒</div>}
+      </aside>
+    </div>:<section className="choose">
+        <FocusChoices goal={goal} select={i=>{setDraft({goal:i,fresh});fail('')}} open={open} tried={tried}/>
         <div className="actions">
-          {fresh ? <Back action={()=>restart(false)}>返回上次评估</Back> :
-            !admin&&!error&&goal===-1?<AsideLine>脑子开了十个标签页？先看这一个。</AsideLine>:
-            <span className={error?'error shake':'hint'} role="status">{error || (admin?'初测可重复进行，日常训练已开放。':'中途退出后，已完成的项目会保留。')}</span>}
-          <Next onClick={()=>goal===-1?fail('请先选一个想改善的情境。'):goSurvey(true)}>开始评估</Next>
+          {fresh&&<Back action={()=>setDraft({fresh:false,goal:last!.goal})}>返回上次评估</Back>}
+          {error?<span className="error shake" role="alert">{error}</span>:
+            goal===-1?<AsideLine>脑子开了十个标签页？先看这一个。</AsideLine>:
+            <span className="focus-summary" role="status"><Target/>报告重点：{tasks[ids[goal]].title}</span>}
+          <Next onClick={()=>goal===-1?fail('请先选一个报告重点。'):goSurvey(true)}>开始评估</Next>
         </div>
       </section>}
-      <Outline session={current??(!ok||admin&&!fresh?last:undefined)} tryTask={tryTask} tried={tried}/>
-    </div>
+    {opened && <Modal title={tasks[opened].title} close={()=>open(undefined)}>
+      <p>{preview[ids.indexOf(opened)]}。</p><p>{tasks[opened].cue}</p>
+      <p className="small">{details[opened]}</p>
+      <div className="actions"><span className="small">试练不计入报告</span><Next onClick={()=>tryTask(opened)}>试练 {opened==='reading'?1:trials('practice',opened).length} {opened==='two_back'?'个字母':'题'}</Next></div>
+    </Modal>}
   </main>
 }

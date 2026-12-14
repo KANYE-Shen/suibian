@@ -32,7 +32,7 @@ button,input[type=radio],input[type=checkbox],label,select,summary {cursor:point
 button {display:inline-flex;gap:8px;align-items:center;justify-content:center;min-height:44px;border:0;padding:0;
   background:transparent;transition:color .2s,box-shadow .2s ease-out;white-space:nowrap}
 button:disabled {cursor:default;opacity:.55}
-:is(button,input,select,textarea,summary):focus-visible,.goal:has(:focus-visible),.segments label:has(:focus-visible) {outline:3px solid var(--primary);outline-offset:3px}
+:is(button,input,select,textarea,summary):focus-visible,.goal:has(input:focus-visible),.segments label:has(:focus-visible) {outline:3px solid var(--primary);outline-offset:3px}
 input {accent-color:var(--primary);margin:0;width:18px;height:18px}
 fieldset {border:none;min-width:0}
 svg {flex-shrink:0}
@@ -109,7 +109,8 @@ dialog::backdrop {background:#282c4866}
 .intro {margin-bottom:40px}
 .facts {font-size:14px;color:var(--muted);gap:24px}
 .home-body {display:grid;grid-template-columns:minmax(0,1fr) 304px;gap:56px}
-.choose fieldset>p {font-size:15px;margin:6px 0 20px}
+.focus-choices>p {font-size:15px;margin:6px 0 22px}
+.focus-choices b {color:var(--ink)}
 .goals {column-count:3;column-gap:24px}
 .goal {position:relative;display:inline-flex;vertical-align:top;break-inside:avoid;flex-direction:column;align-items:center;justify-content:center;
   width:100%;gap:6px;padding:16px 8px 18px;background:var(--base);box-shadow:var(--raised);border-radius:24px}
@@ -122,10 +123,26 @@ dialog::backdrop {background:#282c4866}
 .goal:has(:checked) strong {font-weight:600}
 .goal input,.segments input {position:absolute;opacity:0;width:1px;height:1px}
 .tick,.task-circle {display:grid;place-items:center;width:23px;height:23px;border-radius:50%;box-shadow:inset 2px 2px 4px var(--shadow),inset -2px -2px 4px var(--shine)}
-.tick svg,.task-circle svg,.completed svg,.trained svg {width:16px;height:16px;stroke-width:3}
-.choose .goal {padding-block:10px 12px}
-.goal:has(:checked) .tick {background:var(--primary);box-shadow:none;color:white}
-.hint {font-size:14px;color:var(--muted)}
+.task-circle svg,.completed svg,.trained svg {width:16px;height:16px;stroke-width:3}
+.tick {position:absolute;right:16px;top:16px;width:21px;height:21px}
+.tick::after {content:"";width:11px;height:11px;border-radius:50%;background:var(--primary);transform:scale(0);transition:transform .2s ease-out}
+.goal:has(:checked) .tick {box-shadow:inset 0 0 0 2px var(--primary)}
+.goal:has(:checked) .tick::after {transform:scale(1)}
+.choose .goal {isolation:isolate;padding:0;gap:0}
+.choose .goal>label {display:flex;flex-direction:column;align-items:center;gap:5px;width:100%;padding:12px 8px 10px}
+.choose .goal>label::after {content:"";position:absolute;inset:0;z-index:-1}
+.choose .goal strong {font-size:18px;font-weight:600}
+.focus-task,.focus-task>label,.focus-summary {display:flex;align-items:center;gap:10px}
+.focus-task {justify-content:space-between;width:calc(100% - 40px);border-top:1px solid var(--line);padding:3px 0 5px;font-size:15px;color:var(--muted)}
+.focus-task>label {flex:1;align-self:stretch}
+.focus-task time {font-size:14px;color:var(--light);display:inline-flex;align-items:center;gap:4px}
+.focus-task time svg {width:14px;height:14px}
+.focus-task button {position:relative;color:var(--accent);font-weight:600;gap:5px;padding:0 6px;border-radius:12px}
+.focus-task button:hover {box-shadow:var(--near)}
+.focus-task button:active {box-shadow:var(--pressed)}
+.focus-task button svg {width:16px;height:16px}
+.focus-summary {font-weight:600;color:var(--accent)}
+.focus-summary svg {width:20px}
 .aside-line {display:inline-flex;align-items:center;gap:9px;font-size:15px;line-height:1.5;color:var(--muted);text-wrap:balance}
 .aside-line svg {width:21px;height:21px;color:var(--accent)}
 .outline {align-self:start}
@@ -416,7 +433,9 @@ summary {padding:14px 0;min-height:48px;border-bottom:1px solid var(--line)}
   .theme-switch {width:44px;padding:0}
   .theme-switch span:last-child {display:none}
   nav button {padding:0 16px;min-width:0}
-  .goal strong {font-size:15px}
+  .focus-task {width:calc(100% - 24px);font-size:14px;gap:4px}
+  .focus-task>label {gap:6px}
+  .choose .goal strong {font-size:17px}
   .report-main {grid-template-columns:minmax(0,1fr);gap:28px}
   .report-main aside {position:static;display:flex;flex-wrap:wrap;gap:16px;align-items:center}
   .report-main .logitem {padding:0;border:0;gap:6px}
@@ -429,6 +448,8 @@ summary {padding:14px 0;min-height:48px;border-bottom:1px solid var(--line)}
   .goal img {height:84px}
   .goal:nth-child(1) img,.goal:nth-child(4) img {height:104px}
   .goal:nth-child(2) img,.goal:nth-child(3) img {height:64px}
+  .choose .goal>label {padding:8px 6px 7px;gap:3px}
+  .focus-task {padding-block:0 2px}
   .actions {margin-top:22px}
   .outline .task-tile {height:88px}
   .outline ol {margin:16px 0}
@@ -437,6 +458,9 @@ summary {padding:14px 0;min-height:48px;border-bottom:1px solid var(--line)}
   .questions {gap:18px}
 }
 @media(max-width:900px) {
+  .choose .goals {column-count:2}
+  .choose .goal:nth-child(n) {margin-bottom:20px}
+  .choose .goal:nth-child(3n) {margin-bottom:0}
   nav {gap:4px}
   .help {gap:12px}
   .help .admin-badge svg {display:none}
@@ -492,7 +516,13 @@ summary {padding:14px 0;min-height:48px;border-bottom:1px solid var(--line)}
   .goal:nth-child(2) img,.goal:nth-child(3) img,.goal:nth-child(4) img {height:68px}
   .goal:nth-child(3) img {height:90px}
   .goal strong {font-size:15px}
-  .training .tick {right:10px;top:10px;width:20px;height:20px}
+  .goal .tick {right:10px;top:10px;width:18px;height:18px}
+  .tick::after {width:9px;height:9px}
+  .choose .goal strong {font-size:15px}
+  .focus-choices>p,.focus-summary,.choose .aside-line {font-size:14px}
+  .choose .actions:has(.subtle) {flex-wrap:wrap}
+  .choose .actions:has(.subtle) .focus-summary {order:-1;flex-basis:100%}
+  .focus-task {width:calc(100% - 20px)}
   .training .goal {padding-top:36px}
   .training .goal-description {padding:0 6px;font-size:15px}
   .trained {font-size:13px}
@@ -532,6 +562,18 @@ summary {padding:14px 0;min-height:48px;border-bottom:1px solid var(--line)}
   .live .passage {margin-top:84px}
   footer {flex-wrap:wrap;font-size:12px}
 }
+@media(max-width:560px) {
+  .focus-task {flex-direction:column;gap:0;padding:0 0 2px;border:0}
+  .focus-task>label {gap:6px;font-size:14px;justify-content:center}
+  .focus-task time {font-size:13px}
+  .focus-task time svg {display:none}
+  .focus-task button {width:100%;min-height:40px}
+  .choose .goal>label {padding:9px 4px 5px}
+  .choose .goal:nth-child(n) img {height:66px}
+  .choose .goal:nth-child(1) img,.choose .goal:nth-child(5) img {height:84px}
+  .choose .goal:nth-child(3) img {height:75px}
+  .choose .goal strong {min-height:44px;display:grid;place-items:center;text-wrap:balance}
+}
 @media(max-width:440px) {
   .training .summary .primary {width:100%}
   .training .summary .plan-art {width:96px}
@@ -544,6 +586,8 @@ summary {padding:14px 0;min-height:48px;border-bottom:1px solid var(--line)}
   nav button {padding:0 6px}
   .number-grid {gap:10px}
   .goal strong {font-size:14px;text-wrap:balance}
+  .focus-task>label {flex-direction:column;gap:0;line-height:1.45}
+  .choose .goal strong {font-size:14px}
   .facts {gap:10px;font-size:13px}
   .facts span {gap:4px}
   nav button {font-size:14px;gap:4px}
@@ -597,16 +641,15 @@ summary {padding:14px 0;min-height:48px;border-bottom:1px solid var(--line)}
 }
 .handwriting path:nth-child(2) {animation-delay:1s}
 @keyframes write {to {stroke-dashoffset:0}}
-.tick path,.just-done .task-circle path,.task-tile[aria-pressed=true] .task-circle path,
-.outline .task-circle .lucide-check path,.completed path,.trained path {
+.just-done .task-circle path,.outline .task-done .task-circle path,.completed path,.trained path {
   stroke-dasharray:24;stroke-dashoffset:24;animation:write .42s cubic-bezier(.45,0,.3,1) forwards
 }
 .test-bar .handwriting path {animation:none;stroke-dashoffset:0}
 @media(prefers-reduced-motion:reduce) {
-  * {transition:none!important}
+  *,.tick::after {transition:none!important}
   .shake,.hover-lift,.handwriting path {animation:none;will-change:auto}
   .hover-lift:hover {transform:none}
-  .handwriting path,.tick path,.task-tile .task-circle svg path,.completed path,.trained path {animation:none;stroke-dashoffset:0}
+  .handwriting path,.task-tile .task-circle svg path,.completed path,.trained path {animation:none;stroke-dashoffset:0}
 }
 
 @media print {
