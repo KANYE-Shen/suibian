@@ -1,0 +1,95 @@
+import {useState} from 'react'
+import {ChartNoAxesCombined, ChevronDown, Printer} from 'lucide-react'
+import {goals, meta, no, stages, tasks} from './bank.ts'
+import {complete, dateRange, dateText, type Session, type Study} from './study.ts'
+import {activities, comparison, dimensions, format, headline, means, practiceTips, reading, recommendation, values} from './report.ts'
+import {art, Export, Next, type Navigate} from './ui.tsx'
+
+function Metric({sessions,i}:{sessions:Session[];i:number}){
+  const dim=dimensions[i]
+  const [expanded,toggle]=useState(false)
+  const inputs=sessions.map(s=>values(s,dim.id))
+  const columns=sessions.flatMap((s,j)=>{
+    const cols=[{label:s.form+' '+stages[s.form],data:inputs[j],mean:false}]
+    if ((j===1 || j===3) && !s.changed && !sessions[j-1].changed) cols.push({
+      label:j===1?'训练前均值':'训练后均值',data:means(inputs[j-1],inputs[j]),mean:true,
+    })
+    return cols
+  })
+  return <section className="metric">
+    <h3><span className="code">{no(i)}</span>{dim.name}<small>{tasks[dim.id].title}</small></h3>
+    <p>{comparison(sessions,i)}</p>
+    <div className="tablebox">
+      <table><thead><tr><th>指标</th>{columns.map(c=><th className={c.mean?'mean':''} key={c.label}>{c.label}</th>)}</tr></thead>
+        <tbody>{dim.fields.map(([key,name,type],j)=>
+          <tr className={!expanded && j>2?'extra':''} key={key}>
+            <th>{name}</th>{columns.map(c=><td className={c.mean?'mean':''} key={c.label}>{format(c.data[key],type)}</td>)}</tr>)}</tbody>
+      </table>
+    </div>
+    {dim.fields.length>3 && <button className="subtle" onClick={()=>toggle(!expanded)} aria-expanded={expanded}>
+      {expanded?'收起明细':'更多指标'}<ChevronDown/></button>}
+    {dim.id==='reading' && sessions.map(s=><div className="probes" key={s.form}>
+      <b>{s.form}</b>{reading(s).probes.map((v,j)=><span key={j}>第 {j+2} 段后：{v}</span>)}</div>)}
+    <p className="small">{dim.explain}</p>
+  </section>
+}
+function SelfReport({sessions}:{sessions:Session[]}){
+  return <section className="metric">
+    <h2>当时的感受</h2>
+    <p>保留各次自评原文，不计入正确率。</p>
+    {sessions.map(s=><details key={s.form}><summary>{s.form} {stages[s.form]}　{dateText(s.start,true)}　{s.energy}</summary>
+      <dl className="self">
+        <div><dt>目标</dt><dd>{goals[s.goal]}</dd></div>
+        {s.week.map((v,i)=><div key={i}><dt>{meta.self_report.items[i]}</dt><dd>{v}</dd></div>)}
+        <div><dt>设备</dt><dd>{s.form==='A'?'初测':s.changed?'有变动':'与初测相同'}</dd></div>
+        <div><dt>结束确认</dt><dd>{s.post.join('、')}</dd></div>
+        {s.issues.map((q,i)=><div key={i}><dt>{tasks[q.id].title} · {dateText(q.at,true)}</dt><dd>{q.reason}，已重测</dd></div>)}
+      </dl>
+    </details>)}
+  </section>
+}
+
+export function Report({study,go}:{study:Study;go:Navigate}){
+  const sessions=complete(study)
+  const n=sessions.length
+  const last=sessions.at(-1)
+  if (!last) return <main className="wrap centered empty">
+    <ChartNoAxesCombined size={52}/><h1>个人报告</h1>
+    <p>完成首次评估后，这里会显示七个方面的个人记录。</p>
+    <Next onClick={()=>go('home')}>{study.series.length?'继续评估':'开始初测'}</Next>
+  </main>
+  const goal=study.plan?.goal??last.goal
+  const confirm=n===1||n===3
+  const idx=goal===0?0:goal+1
+  const keep=idx===0?1:0
+  return <main className="wrap report">
+    <div className="intro">
+      <div className="titleline"><h1>个人报告</h1><span className="stage">{['初测记录','训练前对照','初步观察','复测对照'][n-1]}</span></div>
+      <div className="tools"><button className="secondary" onClick={()=>window.print()}><Printer/>打印</button><Export study={study}/></div>
+    </div>
+    <section className="summary">
+      <img src={art[goal]} alt=""/>
+      <div><h2>{n===1?'今天的结果已记下。':n===2?'这轮可以试试'+activities[goal]:n===3?'先看看这次复测的变化':'两次复测已完成'}</h2>
+      <p>{n<3?recommendation(sessions,goal):comparison(sessions,idx)}</p>
+      <p>{n===1?'请在一到三天后用同一台电脑再测一次，到时可以看到两次记录。':n===2?practiceTips[goal]:n===3?'请在一到三天后再测一次，确认变化。':'熟悉题型也可能影响表现，前后差异不能单独证明训练效果。'}</p>
+      {confirm && <p className="small">建议再测：{dateRange(last.completed!)}</p>}</div>
+      {n!==4 && <Next onClick={()=>go(confirm?'home':'train')}>{confirm?'评估安排':'选择训练'}</Next>}
+    </section>
+    <div className="highlights">
+      <p><b>本次表现</b>{headline(last,keep)}</p><p><b>关注情境</b>{headline(last,idx)}</p>
+    </div>
+    <div className="report-main">
+      <aside>
+        <h2>评估记录</h2>
+        {sessions.map(s=><div key={s.form} className="logitem">
+          <b>{s.form} {stages[s.form]}</b><span>{dateText(s.completed!,true)}</span></div>)}
+        <p className="small">只与自己的历史记录比较。时间差以毫秒为单位，正值表示多用的时间。“—” 表示有效反应不足。</p>
+      </aside>
+      <div className="metrics">
+        {dimensions.map((d,i)=><Metric key={d.name} i={i} sessions={sessions}/>)}
+        <SelfReport sessions={sessions}/>
+        <p className="small">四套题本的题量和条件分布一致，难度是否相当仍需验证。这些记录不用于医学诊断。</p>
+      </div>
+    </div>
+  </main>
+}
