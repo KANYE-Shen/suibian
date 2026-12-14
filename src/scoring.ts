@@ -1,4 +1,4 @@
-import { trials, texts, type Timed, type Task, type Trial, type Form } from './bank.ts'
+import { texts, type Timed, type Task, type Trial, type Form } from './bank.ts'
 
 export type Press = 'press' | 'left' | 'right'
 export type Response = { key: Press; ms: number } | null
@@ -14,6 +14,8 @@ export interface Attempt {
   data: Observations
   metrics: Stats
   single?: boolean
+  sequence?: Trial[]
+  version?: '1.2' | '1.3'
 }
 export function average(values: number[]) {
   return values.length ? values.reduce((a, b) => a + b, 0) / values.length : null
@@ -31,6 +33,19 @@ export function deviation(values: number[]) {
 }
 export function correct(t: Trial, r: Response) {
   return t.answer === 'hold' || t.answer === null ? !r : t.answer === r?.key
+}
+export function graded(t:Trial) {
+  return t.answer!==null && !('transition' in t && t.transition==='start')
+}
+export function tally(seq:Trial[],data:Response[]) {
+  let right=0,wrong=0,missed=0
+  data.forEach((r,i)=>{
+    const item=seq[i]
+    if(!graded(item))return
+    if(correct(item,r))right++
+    else { wrong++; if(!r)missed++ }
+  })
+  return {right,wrong,missed,done:data.length,unscored:data.length-right-wrong}
 }
 export function singleKey(id: Timed, data: Response[]) {
   return id !== 'sart' && new Set(data.flatMap(r => r ? [r.key] : [])).size === 1
@@ -88,18 +103,18 @@ export function scoreTimed(id: Timed, seq: Trial[], data: Response[]): Stats {
   }
 }
 
-export function measure(form: Form, id: Task, data: Observations): Attempt {
+export function measure(form: Form, id: Task, data: Observations, sequence?:Trial[]): Attempt {
   if (id === 'reading' && !Array.isArray(data)) {
     const questions = texts(form).questions
     if (data.paragraphMs.length !== 3 || data.probes.length !== 2 || data.answers.length !== questions.length)
       throw Error('阅读记录不完整')
-    return { at: Date.now(), data, metrics: {
+    return { at: Date.now(), version:'1.2', data, metrics: {
       correct: questions.filter((q, i) => data.answers[i] === q.answer).length,
       readMs: data.paragraphMs.reduce((s, v) => s + v, 0),
     } }
   }
-  if (id !== 'reading' && Array.isArray(data)) {
-    return { at: Date.now(), data, metrics: scoreTimed(id, trials(form, id), data), single: singleKey(id, data) }
+  if (id !== 'reading' && Array.isArray(data) && sequence) {
+    return { at: Date.now(), version:id==='sart'?'1.3':'1.2', data, sequence, metrics: scoreTimed(id, sequence, data), single: singleKey(id, data) }
   }
   throw Error('题型与响应不符')
 }

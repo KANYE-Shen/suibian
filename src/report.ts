@@ -21,10 +21,10 @@ const acc = ['aHit','bHit']
 const speed = ['delta','bMs','aMs']
 export const dimensions: Dimension[] = [
   {name:'持续注意与反应稳定性',id:'sart',main:'omission',higher:[],lower:['omission','cv','mean'],
-    fields:[['omission','该按时漏按',200],['mean','正确反应均值','ms'],['cv','反应波动系数','%'],['sd','反应时样本标准差','ms']],
+    fields:[['omission','该按时漏按',40],['mean','正确反应均值','ms'],['cv','反应波动系数','%'],['sd','反应时样本标准差','ms']],
     explain:'波动系数是正确反应时间的样本标准差除以均值。单次漏按不能确定走神原因。'},
   {name:'反应抑制',id:'sart',main:'commission',higher:[],lower:['commission','omission','mean'],
-    fields:[['commission','遇到 3 时误按',25],['mean','正确反应均值','ms'],['omission','该按时漏按',200]],
+    fields:[['commission','该停时误按',5],['mean','正确反应均值','ms'],['omission','该按时漏按',40]],
     explain:'误按减少时也要看速度和漏按。整体放慢可能是作答更谨慎。'},
   {name:'抗干扰',id:'flanker',main:'bHit',fields:contrast('一致','冲突'),higher:acc,lower:speed,
     explain:'只比较答对题的反应时间。正值表示两侧方向与中间相反时，用时更长。'},
@@ -64,6 +64,33 @@ export function means(first: Stats, second: Stats): Stats {
   return Object.fromEntries(Object.keys(first).map(k=>[k,first[k]==null || second[k]==null ? null : (first[k]!+second[k]!)/2]))
 }
 export function values(s: Session,id: Task) { return s.results[id]!.metrics }
+export function sartCounts(s:Session) {
+  const {data:raw,sequence}=s.results.sart!
+  if(sequence?.length)return {
+    omission:sequence.filter(t=>t.answer==='press').length,
+    commission:sequence.filter(t=>t.answer==='hold').length,
+  }
+  if(Array.isArray(raw)&&raw.length===36)return {omission:30,commission:6}
+  return Array.isArray(raw) && raw.length===225 ? {omission:200,commission:25} : {omission:40,commission:5}
+}
+export function consistent(id:Task,sessions:Session[]) {
+  return new Set(sessions.map(s=>{
+    const attempt=s.results[id]!
+    return attempt.version??(id==='sart'?sartCounts(s).omission:'original')
+  })).size===1
+}
+function memoryCounts(s:Session){
+  return s.results.two_back!.version==='1.2'?[6,10]:[16,32]
+}
+export function unit(s:Session,id:Task,[key,,type]:Field){
+  if(key==='omission'||key==='commission')return sartCounts(s)[key]
+  if(typeof type!=='number'||s.results[id]?.version!=='1.2')return type
+  if(id==='flanker')return 14
+  if(id==='switch')return 11
+  if(id==='search')return type===32?8:4
+  if(id==='two_back')return memoryCounts(s)[key.startsWith('match')?0:1]
+  return type
+}
 export function reading(s: Session) {return s.results.reading!.data as Reading}
 export const activities = ['呼吸专注','过滤无关线索','分区搜索','短序列更新','看提示分类','分段复述']
 export const practiceTips = [
@@ -80,7 +107,7 @@ function condition(s:Session,goal:number): string[] {
     case 0:return [m.omission!>0?'持续反应中出现漏按':'']
     case 1:return [m.bHit!<m.aHit!?'冲突题答对得更少':'',m.delta!>0?'冲突题用时更长':'']
     case 2:return [m.bMiss!>m.aMiss!?'画面变密时漏找更多':'',m.delta!>0?'密集画面中找到目标用时更长':'']
-    case 3:return [2*m.match!<m.different!?'判断“相同”的正确率较低':'']
+    case 3:return [m.match!/memoryCounts(s)[0]<m.different!/memoryCounts(s)[1]?'判断“相同”的正确率较低':'']
     case 4:return [m.bHit!<m.aHit!?'换规则时答对得更少':'',m.delta!>0?'换规则时用时更长':'']
     case 5:return [reading(s).probes.includes('在想与文章无关的事')?'阅读中自报想到了其他事':'']
     default:return []
@@ -89,6 +116,7 @@ function condition(s:Session,goal:number): string[] {
 export function recommendation(series:Session[],goal:number){
   const [a,b]=series
   const observed=condition(b||a,goal).filter(Boolean)
+  if(b && !consistent(ids[goal],[a,b]))return '两次测试版本不同，暂不比较。保留你选择的“'+goals[goal]+'”。'
   const recurring=b && !b.changed && observed.find(x=>condition(a,goal).includes(x))
   if (!b) return observed.length?'这次'+observed[0]+'。换一天再看是否重复。':'一次记录还不能确定哪些表现会重复。'
   if(recurring) return '训练前两次都观察到：'+recurring+'。这与你想改善的“'+goals[goal]+'”一致。'
@@ -96,21 +124,23 @@ export function recommendation(series:Session[],goal:number){
 }
 export function headline(s:Session,i:number){
   const d=dimensions[i], m=values(s,d.id)
-  if(i===0) return '该按时跟上了 '+(200-m.omission!)+' / 200 次。'
-  if(i===1) return '遇到 3 时，'+(25-m.commission!)+' / 25 次停住了。'
+  if(i===0) return '该按时跟上了 '+format(sartCounts(s).omission-m.omission!,sartCounts(s).omission)+' 次。'
+  if(i===1) return (s.results.sart?.version==='1.3'?'遇到含 3 的数字时，':'遇到单独的 3 时，')+
+    format(sartCounts(s).commission-m.commission!,sartCounts(s).commission)+' 次停住了。'
   if(i===2||i===5) {
     const gap=m.aHit!-m.bHit!
     const what=i===2?'方向冲突':'切换规则'
     return (gap===0?'两种条件答对数相同':what+'时'+(gap>0?'少':'多')+'答对 '+Math.abs(gap)+' 题')+
       (m.delta===null?'，正确反应不足，未计算时间差。':'，'+what+'的用时差为 '+format(m.delta,'delta')+'。')
   }
-  if(i===3) return '稀疏、密集画面中分别找到了 '+m.aHit+' 和 '+m.bHit+' 个目标，每种各有 16 个。'
-  if(i===4) return '判断“相同”的正确率为 '+num(m.match!/16*100)+'%，“不同”为 '+num(m.different!/32*100)+'%。'
+  if(i===3) return '稀疏、密集画面中分别找到了 '+m.aHit+' 和 '+m.bHit+' 个目标，每种各有 '+(s.results.search?.version==='1.2'?4:16)+' 个。'
+  if(i===4) return '判断“相同”的正确率为 '+num(m.match!/memoryCounts(s)[0]*100)+'%，“不同”为 '+num(m.different!/memoryCounts(s)[1]*100)+'%。'
   return '理解题答对 '+m.correct+' / 6 题。两次提问中，'+reading(s).probes.filter(x=>x==='在想与文章无关的事').length+' 次自报在想其他事。'
 }
 export function comparison(series:Session[],i:number) {
   const dim=dimensions[i], [a,b,c,d]=series.map(s=>values(s,dim.id))
   if (!b) return headline(series[0],i)
+  if (!consistent(dim.id,series)) return '不同题量、规则或材料的记录分开显示，不作前后比较。'
   if (series.some(s=>s.changed)) return '继续观察：设备或浏览器有变动，受影响的记录不参与均值比较。'+headline(series.at(-1)!,i)
   if(!c) {
     if (i===1 && b.commission!<a.commission! && b.mean!==null && a.mean!==null && b.mean>a.mean)
@@ -119,7 +149,7 @@ export function comparison(series:Session[],i:number) {
   }
   const pre=means(a,b)
   const field=dim.fields.find(f=>f[0]===dim.main)!
-  const desc=(m:Stats)=>format(m[dim.main],field[2])
+  const desc=(m:Stats)=>format(m[dim.main],unit(series[0],dim.id,field))
   const numbers=field[1]+'：训练前均值 '+desc(pre)+'，'+(d?'训练后均值 '+desc(means(c,d)):'C 为 '+desc(c))+'。'
   if (!d) return '初步观察。'+numbers+'需要 D 再确认。'
   const changes=[...dim.higher,...dim.lower].map(k=>{
@@ -138,8 +168,10 @@ export function comparison(series:Session[],i:number) {
   const down = changes.find(change=>change.dir==='down')
   const up = changes.find(change=>change.dir==='up')
   const missing = changes.find(change=>change.dir==='missing')
-  const describe=([key,name,type]:Field)=>
-    name+'：训练前均值 '+format(pre[key],type)+'，C 为 '+format(c[key],type)+'，D 为 '+format(d[key],type)+'。'
+  const describe=(field:Field)=>{
+    const [key,name]=field,type=unit(series[0],dim.id,field)
+    return name+'：训练前均值 '+format(pre[key],type)+'，C 为 '+format(c[key],type)+'，D 为 '+format(d[key],type)+'。'
+  }
   if (mixed) return '继续观察：两次复测的变化方向相反。'+describe(mixed.field)
   if (down) {
     const [key]=down.field

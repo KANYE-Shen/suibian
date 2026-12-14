@@ -2,28 +2,30 @@ import {useState} from 'react'
 import {ChartNoAxesCombined, ChevronDown, Printer} from 'lucide-react'
 import {goals, meta, no, stages, tasks} from './bank.ts'
 import {complete, dateRange, dateText, type Session, type Study} from './study.ts'
-import {activities, comparison, dimensions, format, headline, means, practiceTips, reading, recommendation, values} from './report.ts'
-import {art, Export, Next, type Navigate} from './ui.tsx'
+import {activities, comparison, consistent, dimensions, format, headline, means, practiceTips, reading, recommendation, unit, values} from './report.ts'
+import {art, Export, Heading, Next, type Navigate} from './ui.tsx'
 
 function Metric({sessions,i}:{sessions:Session[];i:number}){
   const dim=dimensions[i]
   const [expanded,toggle]=useState(false)
   const inputs=sessions.map(s=>values(s,dim.id))
   const columns=sessions.flatMap((s,j)=>{
-    const cols=[{label:s.form+' '+stages[s.form],data:inputs[j],mean:false}]
-    if ((j===1 || j===3) && !s.changed && !sessions[j-1].changed) cols.push({
-      label:j===1?'训练前均值':'训练后均值',data:means(inputs[j-1],inputs[j]),mean:true,
+    const cols=[{label:s.form+' '+stages[s.form],data:inputs[j],mean:false,session:s}]
+    if ((j===1 || j===3) && !s.changed && !sessions[j-1].changed && consistent(dim.id,[sessions[j-1],s])) cols.push({
+      label:j===1?'训练前均值':'训练后均值',data:means(inputs[j-1],inputs[j]),mean:true,session:s,
     })
     return cols
   })
   return <section className="metric">
-    <h3><span className="code">{no(i)}</span>{dim.name}<small>{tasks[dim.id].title}</small></h3>
+    <h3><span className="code">{no(i)}</span>{dim.name}<small>{dim.id==='sart' && sessions.some(s=>s.results.sart!.version!=='1.3')?'数字反应':tasks[dim.id].title}</small></h3>
+    {dim.id==='sart' && sessions.some(s=>s.results.sart!.version!=='1.3') &&
+      <p className="small">{sessions.map(s=>s.form+'：'+(s.results.sart!.version==='1.3'?'含 3 不按':'仅单独的 3 不按')).join('　')}</p>}
     <p>{comparison(sessions,i)}</p>
     <div className="tablebox">
       <table><thead><tr><th>指标</th>{columns.map(c=><th className={c.mean?'mean':''} key={c.label}>{c.label}</th>)}</tr></thead>
-        <tbody>{dim.fields.map(([key,name,type],j)=>
-          <tr className={!expanded && j>2?'extra':''} key={key}>
-            <th>{name}</th>{columns.map(c=><td className={c.mean?'mean':''} key={c.label}>{format(c.data[key],type)}</td>)}</tr>)}</tbody>
+        <tbody>{dim.fields.map((field,j)=>
+          <tr className={!expanded && j>2?'extra':''} key={field[0]}>
+            <th>{field[1]}</th>{columns.map(c=><td className={c.mean?'mean':''} key={c.label}>{format(c.data[field[0]],unit(c.session,dim.id,field))}</td>)}</tr>)}</tbody>
       </table>
     </div>
     {dim.fields.length>3 && <button className="subtle" onClick={()=>toggle(!expanded)} aria-expanded={expanded}>
@@ -49,8 +51,10 @@ function SelfReport({sessions}:{sessions:Session[]}){
   </section>
 }
 
-export function Report({study,go}:{study:Study;go:Navigate}){
-  const sessions=complete(study)
+export function Report({study,go,admin}:{study:Study;go:Navigate;admin:boolean}){
+  const history=complete(study)
+  const [index,select]=useState(history.length-1)
+  const sessions=admin?history.slice(index,index+1):history
   const n=sessions.length
   const last=sessions.at(-1)
   if (!last) return <main className="wrap centered empty">
@@ -64,16 +68,22 @@ export function Report({study,go}:{study:Study;go:Navigate}){
   const keep=idx===0?1:0
   return <main className="wrap report">
     <div className="intro">
-      <div className="titleline"><h1>个人报告</h1><span className="stage">{['初测记录','训练前对照','初步观察','复测对照'][n-1]}</span></div>
+      <div className="titleline"><Heading>个人报告</Heading>
+        {admin?<select aria-label="测试记录" value={index} onChange={ev=>select(Number(ev.target.value))}>
+          {history.map((s,i)=><option key={i} value={i}>第 {i+1} 次初测 · {dateText(s.completed!,true)}</option>).reverse()}
+        </select>:<span className="stage">{['初测记录','训练前对照','初步观察','复测对照'][n-1]}</span>}</div>
       <div className="tools"><button className="secondary" onClick={()=>window.print()}><Printer/>打印</button><Export study={study}/></div>
     </div>
     <section className="summary">
       <img src={art[goal]} alt=""/>
+      {admin ? <><div><h2>第 {index+1} 次初测</h2><p>{goals[goal]} · {dateText(last.completed!,true)}</p></div>
+        <Next onClick={()=>go('home')}>再测一次</Next></>:<>
       <div><h2>{n===1?'今天的结果已记下。':n===2?'这轮可以试试'+activities[goal]:n===3?'先看看这次复测的变化':'两次复测已完成'}</h2>
       <p>{n<3?recommendation(sessions,goal):comparison(sessions,idx)}</p>
       <p>{n===1?'请在一到三天后用同一台电脑再测一次，到时可以看到两次记录。':n===2?practiceTips[goal]:n===3?'请在一到三天后再测一次，确认变化。':'熟悉题型也可能影响表现，前后差异不能单独证明训练效果。'}</p>
       {confirm && <p className="small">建议再测：{dateRange(last.completed!)}</p>}</div>
       {n!==4 && <Next onClick={()=>go(confirm?'home':'train')}>{confirm?'评估安排':'选择训练'}</Next>}
+      </>}
     </section>
     <div className="highlights">
       <p><b>本次表现</b>{headline(last,keep)}</p><p><b>关注情境</b>{headline(last,idx)}</p>

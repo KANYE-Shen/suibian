@@ -15,7 +15,7 @@ const html=`<!doctype html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#f8f9f7">
+<meta name="theme-color" content="#e0e5ec">
 <title>一刻专注 · 专注力基线评估</title>
 <style>${css.code}</style>
 </head>

@@ -1,14 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ids, meta, trials, forms, texts, durationMs, tasks } from '../src/bank.ts'
-import { scoreTimed, measure, singleKey, type Response } from '../src/scoring.ts'
+import { ids, meta, trials, forms, texts, durationMs, tasks, hasThree } from '../src/bank.ts'
+import { scoreTimed, measure, singleKey, tally, type Response } from '../src/scoring.ts'
 
-test('用时与固定顺序', () => {
+test('用时与默认顺序', () => {
   assert.deepEqual(ids,meta.order)
   for (const practice of [false,true]) {
     const durations = ids.flatMap(t => t === 'reading' ? [] : [durationMs(t,practice)])
-    assert.deepEqual(durations,practice ? [20700,12000,20000,20000,18000] : [258750,96000,160000,108000,130000])
-    assert.equal(durations.reduce((n,x)=>n+x),practice ? 90700 : 752750)
+    assert.deepEqual(durations,practice ? [7500,12000,21600,20000,18000] : [45000,42000,43200,44000,46000])
+    assert.equal(durations.reduce((n,x)=>n+x),practice ? 79100 : 220200)
   }
 })
 const keys = ['BDACBD','CADBCA','DBCADB','ACBDAC']
@@ -36,28 +36,58 @@ for (const form of forms) test(form+' 题序、条件和满额原始计数', () 
       } else if ('letter' in t) {
         assert.equal(t.answer,t.position<=2?null:t.letter===seq[i-2].letter?'right':'left')
       } else {
-        assert.equal(t.answer,t.digit===3?'hold':'press')
+        assert.equal(t.answer,String(t.digit).includes('3')?'hold':'press')
         assert.ok(tasks.sart.size_px[t.size_level-1])
       }
       return !t.answer || t.answer==='hold'?null:{key:t.answer,ms:300}
     })
     const s = scoreTimed(id,seq,data)
     if (id==='sart') {
-      assert.equal(data.filter(Boolean).length,200)
+      assert.equal(data.filter(Boolean).length,24)
+      assert.equal(seq.length,36)
+      for(const n of [3,7,6,13,33,23,31,43,21,27])assert.ok(seq.some(t=>t.digit===n))
+      assert.deepEqual(measure(form,id,data,seq).sequence,seq)
+      assert.notDeepEqual(seq,trials(form,id))
+      assert.deepEqual(tally(seq,data),{done:36,right:36,wrong:0,unscored:0,missed:0})
       assert.deepEqual(s,{omission:0,commission:0,mean:300,sd:0,cv:0})
     } else if (id==='two_back') {
-      assert.deepEqual(s,{match:16,different:32,matchTimeout:0,diffTimeout:0,balanced:100})
+      assert.deepEqual(s,{match:6,different:10,matchTimeout:0,diffTimeout:0,balanced:100})
+      assert.deepEqual(tally(seq,data),{done:20,right:16,wrong:0,unscored:4,missed:0})
       const left = data.map(r=>r&&{key:'left',ms:200})
       assert.equal(scoreTimed(id,seq,left).balanced,50)
       assert.ok(singleKey(id,left))
     } else {
-      assert.deepEqual([s.aHit,s.bHit,s.delta],id==='search'?[16,16,0]:[32,32,0])
-      if(id==='search') assert.deepEqual([s.aAbsentHit,s.bAbsentHit],[16,16])
+      assert.deepEqual([s.aHit,s.bHit,s.delta],id==='search'?[4,4,0]:id==='switch'?[11,11,0]:[14,14,0])
+      if(id==='search') assert.deepEqual([s.aAbsentHit,s.bAbsentHit],[4,4])
+      if(id==='switch')assert.equal(tally(seq,data).right,22)
       assert.equal(scoreTimed(id,seq,data.map(()=>null)).delta,null)
     }
   }
 })
 
+test('含 3 才停，短规律中途变换，连续题型受限',()=>{
+  for(const n of [3,13,23,43,...Array.from({length:10},(_,i)=>30+i)])assert.equal(hasThree(n),true)
+  for(const n of [6,7,9,12,21,27])assert.equal(hasThree(n),false)
+  const distinct=new Set()
+  for(let i=0;i<100;i++){
+    const seq=trials('A','sart')
+    const numbers=seq.map(t=>t.digit)
+    assert.equal(new Set(numbers).size,36)
+    assert.equal(seq.filter(t=>t.answer==='hold').length,12)
+    assert.doesNotMatch(seq.map(t=>t.answer[0]).join(''),/hhh|ppppppp/)
+    const at=numbers.indexOf(29)
+    assert.deepEqual(numbers.slice(at-2,at+1),[27,28,29])
+    assert.notEqual(numbers[at+1],30)
+    assert.ok(numbers.some((n,j)=>[1,2,3].every(k=>numbers[j+k]===n+k*3)&&numbers[j+4]!==n+12))
+    distinct.add(numbers.join(','))
+  }
+  assert.ok(distinct.size>90)
+  const demo=trials('practice','sart')
+  assert.deepEqual(demo.map(t=>t.answer),['press','hold','press','hold','press','hold'])
+  const responses=demo.map(t=>[7,13,27].includes(t.digit)?{key:'press',ms:190}:null)
+  const scores=scoreTimed('sart',demo,responses)
+  assert.deepEqual([scores.omission,scores.commission],[1,1])
+})
 test('样本标准差 & 正确次数不足',()=>{
   const seq=trials('A','sart').filter(t=>t.answer==='press').slice(0,2)
   assert.equal(scoreTimed('sart',seq,[{key:'press',ms:100},null]).cv,null)
@@ -72,6 +102,6 @@ test('视觉搜索：漏找、误报和超时互斥，差值不使用无目标�
   assert.equal(s.aAbsentMs,1100)
   const sparse = seq.filter(t=>t.size===8)
   const wrong = scoreTimed('search',sparse,sparse.map((t,i)=>i<2?null:{key:t.answer==='left'?'right':'left',ms:400}))
-  assert.equal(wrong.aMiss+wrong.aFalse,30)
+  assert.equal(wrong.aMiss+wrong.aFalse,6)
   assert.equal(wrong.aAllTimeout,2)
 })

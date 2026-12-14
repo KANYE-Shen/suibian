@@ -37,9 +37,9 @@ export function keyFor(id: Timed, code: string) : Press | undefined {
   if (code === 'ArrowRight') return 'right'
 }
 
-// Schedule against one clock so that rounding to a refresh never accumulates over 225 trials.
+// Schedule against one clock so that rounding to a refresh never accumulates.
 export function runClock(id: Timed, list: Trial[], paint: (frame: Frame) => void,
-    finish: (data: Response[]) => void, lag: () => void) {
+    finish: (data: Response[]) => void, lag: () => void, feedback: (data: Response[]) => void) {
   const timeline = sequence(id, list)
   const data: Response[] = Array(list.length).fill(null)
   let cursor = 0, index = -1, onset = 0, close = 0
@@ -52,12 +52,19 @@ export function runClock(id: Timed, list: Trial[], paint: (frame: Frame) => void
     e.preventDefault()
     if (e.repeat || stopped || index < 0 || data[index] || list[index].answer === null) return
     const at = e.timeStamp
-    if (at >= onset && at < close) data[index] = {key,ms:at-onset}
+    if (at >= onset && at < close) {
+      data[index] = {key,ms:at-onset}
+      feedback(data.slice(0,index+1))
+    }
   }
   function dispose() {
     stopped = true
     cancelAnimationFrame(handle)
     document.removeEventListener('keydown',onKey)
+  }
+  function settle() {
+    if(index>=0 && !data[index])feedback(data.slice(0,index+1))
+    index=-1
   }
   function tick() {
     if (stopped) return
@@ -65,17 +72,16 @@ export function runClock(id: Timed, list: Trial[], paint: (frame: Frame) => void
     origin ??= now
     if (last !== undefined && now - last > maxGap) { dispose(); lag(); return }
     last = now
-    if (now - origin >= timeline.end) { dispose(); finish(data); return }
+    if (now - origin >= timeline.end) { settle(); dispose(); finish(data); return }
     const step = timeline.events[cursor]
     if (step && now - origin >= step.at) {
       cursor++
+      if (step.phase!=='遮罩')settle()
       paint(step)
       if (step.phase === '题目') {
         index = step.index
         onset = performance.now()
         close = onset + tasks[id].window_ms
-      } else if (step.phase !== '遮罩') {
-        index = -1
       }
     }
     handle = requestAnimationFrame(tick)

@@ -3,7 +3,7 @@ import { Check, Flag, Play, Sprout } from 'lucide-react'
 import { goals } from './bank.ts'
 import { complete, dateText, type Study } from './study.ts'
 import { activities, practiceTips, recommendation } from './report.ts'
-import { art, Back, Goals, Modal, Next } from './ui.tsx'
+import { art, Back, Goals, Heading, Modal, Next } from './ui.tsx'
 
 const pick=(n:number)=>Math.floor(Math.random()*n)
 function shuffle<T>(input:T[]) {
@@ -156,21 +156,21 @@ const directions=[
   '每次先读提示，再按形状或填充方式选择。共 16 题。',
   '阅读两段短文，每段结束后用一句话复述。',
 ]
-export function Training({study,save,home}:{study:Study;save:(s:Study)=>void;home:()=>void}) {
+export function Training({study,save,home,admin}:{study:Study;save:(s:Study)=>void;home:()=>void;admin:boolean}) {
   const sessions=complete(study)
   const [goal,setGoal]=useState(study.plan?.goal??sessions.at(-1)?.goal??0)
   const [live,play]=useState(false)
   const [confirm,ask]=useState(false)
   const [result,setResult]=useState('')
   const start=useRef(0)
-  const plan=study.plan
+  const plan=admin?undefined:study.plan
   const {logs}=study
-  if(sessions.length<2)return <main className="wrap empty centered"><Sprout size={50}/>
+  if(!admin&&sessions.length<2)return <main className="wrap empty centered"><Sprout size={50}/>
     <h1>日常训练</h1><p>先在两个不同日期完成 A、B 评估，再选择一个训练方向。</p>
     <Next onClick={home}>返回基线评估</Next>
   </main>
   function begin(){
-    if(!plan)save({...study,plan:{goal,since:Date.now()}})
+    if(!admin && !plan)save({...study,plan:{goal,since:Date.now()}})
     setResult('')
     start.current=Date.now()
     play(true)
@@ -181,31 +181,31 @@ export function Training({study,save,home}:{study:Study;save:(s:Study)=>void;hom
     play(false)
     setResult(result)
   }
-  const recent=logs.slice(-2)
+  const recent=logs.filter(log=>log.goal===goal).slice(-2)
   const pace=recent.length===2 && recent.every(x=>x.result.includes('漏掉 0 / 8，误按 0 / 16'))?1400:1800
   if(live) return <main className="wrap training">
     <Back action={()=>play(false)}>退出练习</Back>
-    {[<Breathe end={end}/>,<Filter end={end} pace={pace}/>,<Find end={end}/>,<Update end={end}/>,<Sort end={end}/>,<Retell end={end} n={logs.length}/>][goal]}
+    {[<Breathe end={end}/>,<Filter end={end} pace={pace}/>,<Find end={end}/>,<Update end={end}/>,<Sort end={end}/>,<Retell end={end} n={logs.filter(log=>log.goal===goal).length}/>][goal]}
   </main>
   return <main className="wrap training">
-    <div className="intro"><div className="titleline"><h1>日常训练</h1>
+    <div className="intro"><div className="titleline"><Heading>日常训练</Heading>
       {plan && <span className="stage">{plan.finished?'本轮完成':'训练中'}</span>}</div>
       {plan && !plan.finished && logs.length>0 && <button className="secondary" onClick={()=>ask(true)}><Flag/>结束本轮训练</button>}
     </div>
-    {!plan && <><h2>这轮想练什么？</h2>
-      <p>{recommendation(sessions,goal)}</p>
-      <Goals selected={goal} select={setGoal}/></>}
+    {!plan && <>{!admin && <><h2>这轮想练什么？</h2>
+      <p>{recommendation(sessions,goal)}</p></>}
+      <Goals selected={goal} select={id=>{setGoal(id);setResult('')}} labels={admin?activities:goals}/></>}
     <section className="summary">
       {plan && <img src={art[goal]} alt=""/>}
       <div><h2>{activities[goal]}</h2><p>{practiceTips[goal]}</p>
       <p className="small">{plan?.finished?goals[goal]:directions[goal]}</p></div>
       {plan?.finished?<Next onClick={home}>{sessions.length===4?'返回评估':'前往复测'}</Next>:
-      <button className="primary" onClick={begin}><Play/>{plan?'开始练习':'选定并开始'}</button>}
+      <button className="primary" onClick={begin}><Play/>{plan||admin?'开始练习':'选定并开始'}</button>}
     </section>
     {result && <p className="success" role="status"><Check/>{result}</p>}
-    {plan && <><h2>训练记录</h2>{!logs.length&&<p>还没有完成的练习。</p>}
+    {(plan || admin && logs.length>0) && <><h2>训练记录</h2>{!logs.length&&<p>还没有完成的练习。</p>}
       {logs.slice().reverse().map(log=><div className="logitem" key={log.at}>
-        <span>{dateText(log.at,true)}</span><span>{log.result}{log.note&&<p>{log.note}</p>}</span><time>{log.seconds} 秒</time></div>)}</>}
+        <span>{dateText(log.at,true)}</span>{admin&&<b>{activities[log.goal]}</b>}<span>{log.result}{log.note&&<p>{log.note}</p>}</span><time>{log.seconds} 秒</time></div>)}</>}
     {confirm && <Modal title="结束这一轮训练？" close={()=>ask(false)}>
       <p>本轮已完成 {logs.length} 次练习。确认后将保留记录，进入 C、D 复测阶段。</p>
       <div className="actions"><button className="subtle" onClick={()=>ask(false)}>继续练习</button>
