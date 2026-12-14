@@ -32,6 +32,7 @@ async function alternateTraining(admin=false){
   for(const index of [1,2,3,4,5]){
     await page.locator('.goal').nth(index).click()
     await click(admin?'开始练习':'选定并开始')
+    assert.equal(await page.locator('.sweep-timer').count(),[1,3].includes(index)?1:0)
     if(index===1){
       for(let row=0;row<24;row++){
         const field=await page.locator('.symbols').innerText()
@@ -62,6 +63,12 @@ async function alternateTraining(admin=false){
       }
     }
     await page.locator('.success').waitFor()
+    assert.equal(await page.locator('.trained').count(),admin?index:1)
+    if(admin)assert.equal(await page.locator('.goal').nth(index).locator('.trained').innerText(),'今日已练')
+    else{
+      await page.locator('.plan-art').hover()
+      await checkHint('.plan-art',true)
+    }
     const log=(await state(admin?adminStorageKey:storageKey)).logs.at(-1)
     assert.ok(log.result.includes(['','漏掉 0 / 8，误按 0 / 16','错点 0 次','答对 6 / 6','答对 16 / 16','复述 2 段'][index]))
     console.log('training',index,log.result)
@@ -119,18 +126,22 @@ async function timed(id,form,mode='normal') {
         const root=document.querySelector('.arena')
         const assert=(cond,msg)=>{if(!cond)throw Error(id+' '+i+' '+msg)}
         assert(root?.dataset.phase==='题目','未显示题目')
+        const dial=root.querySelector('.sweep-timer')
+        assert(dial&&parseFloat(dial.style.getPropertyValue('--sweep'))<.1,'新题倒计时')
         if(id==='sart'){
           const number=Number(root.querySelector('.digit').textContent)
           assert(number>0,'数字')
           if(form!=='practice'){t.digit=number;t.answer=String(number).includes('3')?'hold':'press';actual='Space'}
-          const guide=root.querySelector('.sart-guide')
-          if(form==='practice')assert(guide.innerText.includes(String(t.digit).includes('3')?'不按':'按一次空格'),'练习提示')
-          else assert(!guide,'正式作答不能有提示')
+          assert(!root.querySelector('.sart-guide')&&!/按一次|不按，等下一个/.test(root.innerText),'不得提示操作')
+          assert(parseFloat(getComputedStyle(root.querySelector('.digit')).fontSize)>=76,'数字字号')
         }
-        if(id==='flanker')assert(root.firstElementChild.getAttribute('aria-label')===t.arrows,'箭头')
+        if(id==='flanker')assert(root.querySelector('.arrows').getAttribute('aria-label')===t.arrows,'箭头')
         if(id==='search')assert(root.querySelectorAll('.search-grid svg').length===t.size,'字形个数')
         if(id==='two_back')assert(root.querySelector('.digit').textContent===t.letter,'字母')
-        if(id==='switch')assert(root.innerText.includes(t.rule==='magnitude'?'比大小':'看单双'),'规则')
+        if(id==='switch'){
+          assert(root.innerText.includes(t.rule==='magnitude'?'比大小':'看单双'),'规则')
+          assert([...root.querySelectorAll('.rule>span')].every(el=>el.offsetHeight<parseFloat(getComputedStyle(el).fontSize)*2),'左右提示不换行')
+        }
         send(id==='sart'?'Space':other,true)
       },start+70)
       setTimeout(()=>{
@@ -142,14 +153,23 @@ async function timed(id,form,mode='normal') {
         send(actual)
         if(id!=='sart')send(actual==='ArrowLeft'?'ArrowRight':'ArrowLeft')
       },start+delay)
+      setTimeout(()=>{
+        const value=parseFloat(document.querySelector('.sweep-timer')?.style.getPropertyValue('--sweep'))
+        if(Math.abs(value-.75)>.05 || !Number.isFinite(value))throw Error(id+' timer: '+value)
+      },start+opts.window*.75)
       if(opts.window!==interval)setTimeout(()=>{
         if(document.querySelector('.arena')?.dataset.phase!=='空屏')throw Error(id+' missing blank')
+        if(document.querySelector('.sweep-timer'))throw Error('空屏不应有计时器')
         send('ArrowLeft')
       },start+opts.window+110)
     })
   },params)
   const elapsed=params.duration+params.lead+80
-  if(form==='A' && mode!=='same'){
+  if(practice && id==='sart'){
+    await run(params.lead+370)
+    await snap('digit')
+    await run(elapsed-params.lead-370)
+  }else if(form==='A' && mode!=='same'){
     const sample=preferSample(id,params)
     await run(sample)
     const status=await page.locator('.live-feedback').innerText()
@@ -212,6 +232,9 @@ async function task(id,form,check=false,nextId){
     const s=await session()
     assert.equal(s.issues.at(-1).reason,'切出页面')
     assert.deepEqual(Object.keys(s.results),['sart'])
+    assert.equal(await page.locator('.outline .completed').count(),1)
+    await see('待重测')
+    await snap('task-status')
     await click('继续评估')
     await click('开始正式作答')
   }
@@ -230,7 +253,16 @@ async function task(id,form,check=false,nextId){
     }
     await run(3000)
     const next=(await session()).results
-    if(nextId)await page.locator('.task-summary select').selectOption(nextId)
+    const grid=page.locator('.task-summary .checklist')
+    assert.equal(await grid.locator('.task-tile').count(),6)
+    assert.equal(await grid.locator('.task-done:disabled').count(),Object.keys(next).length)
+    assert.equal(await grid.locator('.just-done .task-circle svg path').evaluate(el=>getComputedStyle(el).animationName),'write')
+    if(nextId){
+      await grid.locator('.task-tile').nth(ids.indexOf(nextId)).click()
+      assert.equal(await grid.locator('[aria-pressed=true] strong').innerText(),tasks[nextId].title)
+      assert.deepEqual((await session()).results,next)
+    }
+    if(form==='B'&&id==='two_back')await snap('next-task')
     await click(Object.keys(next).length===3?'开始休息':Object.keys(next).length===6?'完成评估':'进入下一项')
   }
   const result=(await session()).results[id]
@@ -253,6 +285,71 @@ async function task(id,form,check=false,nextId){
   }
   console.log(form,id,'ok')
 }
+async function checkHint(selector,visible){
+  await page.waitForFunction(([selector,visible])=>{
+    const card=document.querySelector(selector)
+    const alpha=part=>Number(getComputedStyle(card.querySelector(part)).opacity)
+    return alpha('img')===Number(!visible)&&alpha('.goal-description')===Number(visible)
+  },[selector,visible],{polling:50})
+}
+async function checkCards(){
+  const card=page.locator('.goal').first()
+  const selector='.goal:first-child'
+  await page.mouse.move(0,0)
+  await checkHint(selector,false)
+  const box=await card.boundingBox()
+  await card.hover()
+  await checkHint(selector,true)
+  assert.equal((await card.boundingBox()).height,box.height)
+  assert.match(await card.innerText(),/吸气.*呼气/)
+  await snap('training-hover')
+  await page.mouse.move(0,0)
+  await checkHint(selector,false)
+  await page.keyboard.press('Tab')
+  await card.locator('input').focus()
+  await checkHint(selector,true)
+  await page.keyboard.press('ArrowDown')
+  await checkHint('.goal:nth-child(2)',true)
+  await card.click()
+  await checkHint(selector,true)
+  await page.mouse.move(0,0)
+  await checkHint(selector,false)
+  assert.equal(await page.locator('.trained').count(),0)
+  assert.equal(await state(adminStorageKey),null)
+}
+async function checkTouch(){
+  const phone=await browser.newPage({hasTouch:true,isMobile:true,viewport:{width:360,height:800},reducedMotion:'reduce'})
+  phone.setDefaultTimeout(4000)
+  try{
+    await phone.goto(url)
+    await phone.getByLabel('管理员入口').tap()
+    await phone.locator('dialog input').fill('admin')
+    await phone.locator('dialog .primary').tap()
+    await phone.locator('nav button').nth(1).tap()
+    const cards=phone.locator('.goal')
+    for(let i=0;i<6;i++){
+      const target=cards.nth(i)
+      const height=(await target.boundingBox()).height
+      await target.tap()
+      assert.equal(await target.locator('input').isChecked(),true)
+      const visible=await cards.evaluateAll(nodes=>nodes.filter(node=>getComputedStyle(node.querySelector('.goal-description')).opacity==='1').length)
+      assert.equal(visible,1)
+      assert.equal(await target.locator('img').evaluate(node=>getComputedStyle(node).opacity),'0')
+      assert.equal((await target.boundingBox()).height,height)
+      assert.ok(await target.locator('.goal-description').evaluate(el=>el.scrollHeight<=el.clientHeight+1))
+    }
+    assert.equal(await phone.locator('.trained').count(),0)
+    await phone.screenshot({path:folder+'/training-touch.png',fullPage:true})
+    await cards.nth(2).tap()
+    await phone.locator('.primary').tap()
+    for(let i=1;i<=16;i++)await phone.getByRole('button',{name:String(i),exact:true}).tap()
+    await phone.reload()
+    await phone.locator('nav button').nth(1).tap()
+    await cards.nth(2).locator('.trained').waitFor()
+    assert.ok(await phone.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+    await phone.screenshot({path:folder+'/trained-touch.png',fullPage:true})
+  }finally{await phone.close()}
+}
 async function checkAdmin(){
   const user=await state()
   await click('日常训练')
@@ -271,10 +368,29 @@ async function checkAdmin(){
   await see('管理员')
   await snap('admin-train')
   assert.equal(await page.locator('.goal').count(),6)
+  await checkCards()
   await click('开始练习')
   await see('自然呼吸')
+  const ink=()=>page.locator('.breath canvas').evaluate(el=>{
+    const pixels=el.getContext('2d').getImageData(0,0,el.width,el.height).data
+    let n=0
+    for(let i=3;i<pixels.length;i+=4)if(pixels[i]>240)n++
+    return n
+  })
+  await run(400)
+  await see('吸气')
+  const small=await ink()
+  await snap('inhale')
+  await run(3900)
+  await see('呼气')
+  assert.ok(small>0 && await ink()>2*small)
+  await snap('exhale')
+  await run(5500)
+  assert.ok(await ink()<1.2*small)
   await click('退出练习')
+  assert.equal(await page.locator('.trained').count(),0)
   await alternateTraining(true)
+  await snap('training-done')
   assert.equal((await state(adminStorageKey)).logs.length,5)
   assert.equal((await state(adminStorageKey)).plan,undefined)
   await click('基线评估')
@@ -318,10 +434,15 @@ try {
   const strokes=page.locator('.brand .handwriting path')
   assert.deepEqual(await strokes.evaluateAll(xs=>xs.map(x=>getComputedStyle(x).animationDelay)),['0s','1s'])
   const card=page.locator('.goal').first()
+  assert.equal(await page.locator('.outline .task-tile').count(),6)
   const top=(await card.boundingBox()).y
   await card.hover()
   await page.waitForFunction(y=>document.querySelector('.goal').getBoundingClientRect().y===y-4,top,{polling:50})
+  await card.click()
+  assert.equal(await card.locator('.tick path').evaluate(el=>getComputedStyle(el).animationName),'write')
+  assert.equal(await page.locator('.outline .task-done').count(),0)
   await pReduceMotion(true)
+  assert.equal(await card.locator('.tick path').evaluate(el=>getComputedStyle(el).animationName),'none')
   assert.equal((await card.boundingBox()).y,top)
   await page.mouse.move(0,0)
   await click('切换到浅米黄')
@@ -344,6 +465,8 @@ try {
     if(id==='sart')await see('练习全部答对了。')
     else if(id!=='reading')await see('再看一下这 1 题')
     await click('返回首页')
+    assert.equal(await page.locator('.outline .tried').count(),ids.indexOf(id)+1)
+    assert.equal(await page.locator('.outline .completed').count(),0)
   }
   assert.equal(await state(),null)
   await enter('A')
@@ -366,6 +489,7 @@ try {
     if(form==='B'||form==='D'){
       await click('基线评估')
       assert.equal(await button('开始评估').count(),0)
+      assert.equal(await page.locator('.outline .completed').count(),6)
       await page.clock.fastForward(86400000)
       await page.reload()
     }
@@ -384,6 +508,9 @@ try {
     await click('查看报告')
     await page.locator('.metric').first().waitFor()
     assert.equal(await page.locator('.metric h3').count(),7)
+    assert.equal(await page.locator('.breakdown').count(),7)
+    assert.equal(await page.locator('.bar-track').count(),11)
+    assert.doesNotMatch(await readout(),/只与自己的历史记录比较|四套题本的题量/)
     const s=await session()
     console.log('simulated elapsed including survey + breaks + report review (seconds)',(s.completed-s.start)/1000)
     assert.ok(s.completed-s.start<420000)
@@ -409,6 +536,8 @@ try {
     if(form==='C')await see('初步观察')
     if(form==='D'){
       await snap('report-d')
+      await page.locator('.metric').nth(2).getByRole('button',{name:'数据明细'}).click()
+      await page.locator('.metric').nth(2).locator('table').waitFor()
       assert.equal(await page.locator('.metric').nth(2).locator('tbody tr').nth(1).locator('td').last().textContent(),'11 / 14')
       await page.pdf({path:folder+'/report.pdf',preferCSSPageSize:true})
       await page.setViewportSize({width:390,height:844})
@@ -417,7 +546,8 @@ try {
     }
     assert.deepEqual(errors,[])
   }
-  console.log('A/B/C/D + retests + training passed')
+  await checkTouch()
+  console.log('A/B/C/D + retests + training + touch passed')
 } catch(e){
   console.log((await readout()).slice(0,400))
   await snap('failure')

@@ -2,9 +2,36 @@ import {useState} from 'react'
 import {ChartNoAxesCombined, ChevronDown, Printer} from 'lucide-react'
 import {goals, meta, no, stages, tasks} from './bank.ts'
 import {complete, dateRange, dateText, type Session, type Study} from './study.ts'
-import {activities, comparison, consistent, dimensions, format, headline, means, practiceTips, reading, recommendation, unit, values} from './report.ts'
+import {activities, comparison, consistent, dimensions, format, headline, means, num, practiceTips, priorResult, reading, recommendation, resultBars, unit, values} from './report.ts'
 import {art, Export, Heading, Next, type Navigate} from './ui.tsx'
 
+function Breakdown({sessions,i}:{sessions:Session[];i:number}){
+  const last=sessions.at(-1)!
+  const previous=priorResult(sessions,i)
+  return <div className="breakdown" aria-label={last.form+' '+dimensions[i].name}>
+    {resultBars(last,i).map(({label,correct,wrong,timeout,errorLabel,total},j)=>{
+      const delta=previous?correct-previous.rows[j].correct:0
+      return <div className="result-row" key={label}>
+        <div className="bar-label">
+          <span>{label}</span><strong>{num(100*correct/total)}%</strong>
+          {previous&&<span className={delta>0?'positive':delta<0?'negative':'small'}>
+            较 {previous.form} {delta===0?'持平':(delta>0?'多':'少')+'对 '+Math.abs(delta)+' 题'}
+          </span>}
+        </div>
+        <div className="bar-track" aria-hidden>
+          <span className="right-part" style={{flexGrow:correct}}/>
+          <span className="wrong-part" style={{flexGrow:wrong}}/>
+          <span className="late-part" style={{flexGrow:timeout}}/>
+        </div>
+        <div className="bar-counts">
+          <span><i className="right-part"/>答对 {correct}</span>
+          <span><i className="wrong-part"/>{errorLabel} {wrong}</span>
+          {i>=2&&i<=5&&<span><i className="late-part"/>超时 {timeout}</span>}
+        </div>
+      </div>
+    })}
+  </div>
+}
 function Metric({sessions,i}:{sessions:Session[];i:number}){
   const dim=dimensions[i]
   const [expanded,toggle]=useState(false)
@@ -20,19 +47,24 @@ function Metric({sessions,i}:{sessions:Session[];i:number}){
     <h3><span className="code">{no(i)}</span>{dim.name}<small>{dim.id==='sart' && sessions.some(s=>s.results.sart!.version!=='1.3')?'数字反应':tasks[dim.id].title}</small></h3>
     {dim.id==='sart' && sessions.some(s=>s.results.sart!.version!=='1.3') &&
       <p className="small">{sessions.map(s=>s.form+'：'+(s.results.sart!.version==='1.3'?'含 3 不按':'仅单独的 3 不按')).join('　')}</p>}
-    <p>{comparison(sessions,i)}</p>
+    <Breakdown sessions={sessions} i={i}/>
+    <div className="insight">
+      <p>{comparison(sessions,i)}</p>
+      <button className="subtle" onClick={()=>toggle(!expanded)} aria-expanded={expanded} aria-controls={'detail-'+i}>
+        {expanded?'收起明细':'数据明细'}<ChevronDown/></button>
+    </div>
+    <div id={'detail-'+i} className={expanded?'details':'details extra'}>
     <div className="tablebox">
       <table><thead><tr><th>指标</th>{columns.map(c=><th className={c.mean?'mean':''} key={c.label}>{c.label}</th>)}</tr></thead>
-        <tbody>{dim.fields.map((field,j)=>
-          <tr className={!expanded && j>2?'extra':''} key={field[0]}>
+        <tbody>{dim.fields.map(field=>
+          <tr key={field[0]}>
             <th>{field[1]}</th>{columns.map(c=><td className={c.mean?'mean':''} key={c.label}>{format(c.data[field[0]],unit(c.session,dim.id,field))}</td>)}</tr>)}</tbody>
       </table>
     </div>
-    {dim.fields.length>3 && <button className="subtle" onClick={()=>toggle(!expanded)} aria-expanded={expanded}>
-      {expanded?'收起明细':'更多指标'}<ChevronDown/></button>}
     {dim.id==='reading' && sessions.map(s=><div className="probes" key={s.form}>
       <b>{s.form}</b>{reading(s).probes.map((v,j)=><span key={j}>第 {j+2} 段后：{v}</span>)}</div>)}
     <p className="small">{dim.explain}</p>
+    </div>
   </section>
 }
 function SelfReport({sessions}:{sessions:Session[]}){
@@ -93,12 +125,10 @@ export function Report({study,go,admin}:{study:Study;go:Navigate;admin:boolean})
         <h2>评估记录</h2>
         {sessions.map(s=><div key={s.form} className="logitem">
           <b>{s.form} {stages[s.form]}</b><span>{dateText(s.completed!,true)}</span></div>)}
-        <p className="small">只与自己的历史记录比较。时间差以毫秒为单位，正值表示多用的时间。“—” 表示有效反应不足。</p>
       </aside>
       <div className="metrics">
         {dimensions.map((d,i)=><Metric key={d.name} i={i} sessions={sessions}/>)}
         <SelfReport sessions={sessions}/>
-        <p className="small">四套题本的题量和条件分布一致，难度是否相当仍需验证。这些记录不用于医学诊断。</p>
       </div>
     </div>
   </main>

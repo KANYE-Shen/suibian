@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { comparison, consistent, headline, means, recommendation, sartCounts } from '../src/report.ts'
+import { comparison, consistent, headline, means, priorResult, recommendation, resultBars, sartCounts } from '../src/report.ts'
+import { measure } from '../src/scoring.ts'
 import { trials } from '../src/bank.ts'
 import { startSession, record } from '../src/study.ts'
 import type { Form } from '../src/bank.ts'
@@ -34,10 +35,30 @@ test('同样 36 题的两套数字规则不合并，分母取自当次题序',()
   Object.assign(fresh.results.sart!,{data:Array(36).fill(null),version:'1.3',sequence:trials('B','sart')})
   assert.deepEqual(sartCounts(legacy),{omission:30,commission:6})
   assert.deepEqual(sartCounts(fresh),{omission:24,commission:12})
+  assert.deepEqual(resultBars(fresh,0),[{label:'该按时按下',correct:22,wrong:2,timeout:0,total:24,errorLabel:'漏按'}])
+  assert.deepEqual(resultBars(fresh,1),[{label:'该停时停住',correct:9,wrong:3,timeout:0,total:12,errorLabel:'误按'}])
+  assert.equal(resultBars(legacy,1)[0].total,6)
+  assert.equal(priorResult([legacy,fresh],1),undefined)
   assert.match(headline(fresh,1),/含 3.*9 \/ 12/)
   assert.equal(consistent('sart',[legacy,fresh]),false)
   assert.equal(consistent('flanker',[legacy,fresh]),true)
   assert.match(comparison([legacy,fresh],1),/不作前后比较/)
+})
+test('图中按错、超时分列；参照题不进入柱长，设备或口径变化时不标涨跌',()=>{
+  for(const [id,i,totals] of [
+    ['flanker',2,[14,14]],['search',3,[8,8]],['two_back',4,[6,10]],['switch',5,[11,11]],
+  ] as const){
+    const sequence=trials('A',id)
+    const data=sequence.map((t,j)=>j%3===0?null:{key:(t.answer==='right'?'left':'right') as 'left'|'right',ms:400})
+    const a=record(A,id,measure('A',id,data,sequence))
+    const rows=resultBars(a,i)
+    assert.deepEqual(rows.map(r=>r.total),totals)
+    assert.ok(rows.every(r=>r.correct===0&&r.timeout>0&&r.wrong>0&&r.wrong+r.timeout===r.total))
+    const b={...a,form:'B' as const}
+    assert.deepEqual(priorResult([a,b],i),{form:'A',rows})
+    assert.equal(priorResult([a,{...b,changed:true}],i),undefined)
+    assert.equal(priorResult([a],i),undefined)
+  }
 })
 test('保留单次、逐指标取均值，并保留缺测',()=>{
   assert.match(comparison([A],2),/少答对 6 题/)

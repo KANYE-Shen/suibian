@@ -35,7 +35,7 @@ function Verdict({item,response}:{item:Trial;response:Response}){
 function KeyHints({id,item,answer}:{id:Timed;item:Trial;answer?:Response}){
   if(!item) return null
   const state=(key:string)=>answer?.key===key?(correct(item,answer)?'hit':'miss'):''
-  if(id==='sart')return <div className="keys"><kbd className={state('press')}><Space/>空格</kbd><span>含 3 不按，其他按一次</span></div>
+  if(id==='sart')return <div className="keys"><kbd className={state('press')}><Space/>空格</kbd></div>
   if(!item.answer)return <div className="keys">记住这个字母，暂时不按</div>
   if('rule' in item)return <div className="keys">
     <kbd className={state('left')}><ArrowLeft/></kbd><span>{item.transition==='start'?'首题作参照':'看上方提示'}</span>

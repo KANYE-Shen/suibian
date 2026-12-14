@@ -33,16 +33,6 @@ export function Stimulus({frame,t}:{frame:Frame;t?:Trial}){
     <span>{meanings.right} →</span>
   </div>
 }
-export function SartGuide({item,pressed}:{item:Trial;pressed:boolean}){
-  if(!('size_level' in item)) return null
-  const stop=item.answer==='hold'
-  return <div className="sart-guide">
-    <strong className={stop?'wait-for-next':'press-once'}>
-      {stop?<Hand/>:pressed?<CircleCheck/>:<Space/>}
-      {item.digit} · {stop ? (pressed?'这一题不该按':'不按，等下一个') : (pressed?'已按，等下一个':'按一次空格')}
-    </strong>
-  </div>
-}
 export function SartRules(){
   return <div className="sart-rules">
     <div className="wait-for-next"><b>含有 3</b><strong><Hand/>不按键</strong><span>3、13、23、30 到 39、43</span></div>

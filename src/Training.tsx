@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Flag, Play, Sprout } from 'lucide-react'
 import { goals } from './bank.ts'
-import { complete, dateText, type Study } from './study.ts'
+import { complete, dateText, sameDay, type Study } from './study.ts'
 import { activities, practiceTips, recommendation } from './report.ts'
-import { art, Back, Goals, Heading, Modal, Next } from './ui.tsx'
+import { AsideLine, Back, GoalArt, Goals, Heading, Modal, Next } from './ui.tsx'
+import { SweepTimer } from './SweepTimer.tsx'
+import { Breath } from './Breath.tsx'
 
 const pick=(n:number)=>Math.floor(Math.random()*n)
 function shuffle<T>(input:T[]) {
@@ -17,23 +19,23 @@ function shuffle<T>(input:T[]) {
 type End = (result:string,note?:string)=>void
 function Breathe({end}:{end:End}) {
   const [round,set]=useState(1), [length,duration]=useState(20)
-  const [left,tick]=useState(length)
+  const [running,play]=useState(true)
   const total=useRef(0)
   useEffect(()=>{
-    if(left<=0)return
-    const timer=setTimeout(()=>tick(left-1),1000)
+    if(!running)return
+    const timer=setTimeout(()=>play(false),length*1000)
     return ()=>clearTimeout(timer)
-  },[left])
+  },[running,length])
   function rate(step:number){
     total.current+=length
     if(round===3) return end('自然呼吸 3 轮，共 '+total.current+' 秒')
     const next=Math.max(10,length+step)
-    set(round+1);duration(next);tick(next)
+    set(round+1);duration(next);play(true)
   }
-  return <section className="centered exercise">
+  return <section className="centered exercise breathing">
     <span className="eyebrow">第 {round} 轮 / 3</span>
-    {left>0?<><h2>自然呼吸</h2><div className="breath"><Sprout size={58}/></div>
-      <p>留意鼻尖或胸腹的感觉。发现分心，就轻轻把注意带回来。</p></>
+    {running?<><h2>自然呼吸</h2><Breath seconds={length}/>
+      <p>按舒服的节奏呼吸，留意鼻尖或胸腹的感觉。</p></>
     :<><h2>这段时间感觉如何？</h2>
       <div className="tools">
         <button className="secondary" onClick={()=>rate(5)}>能跟上呼吸</button>
@@ -70,7 +72,7 @@ function Filter({end,pace}:{end:End;pace:number}){
   },[i,pace,rows])
   return <section className="centered exercise">
     <h2>找到相邻的 ★ ●</h2>
-    <div className="symbols">{rows[i].text}</div>
+    <div className="symbols">{rows[i].text}<SweepTimer key={i} duration={pace}/></div>
     <button className="secondary" onClick={answer}>{selected?<Check/>:'空格'} 找到了</button>
   </section>
 }
@@ -91,13 +93,14 @@ function Find({end}:{end:End}){
     <p>从左上角开始，按区域依次扫视。</p>
   </section>
 }
+const digitMs=950
 function Update({end}:{end:End}){
   const [seq]=useState(()=>Array.from({length:6},()=>shuffle([1,2,3,4,5,6,7,8,9]).slice(0,5)))
   const [i,row]=useState(0), [j,pos]=useState(0)
   const [hits,count]=useState(0)
   useEffect(()=>{
     if(j===5)return
-    const timer=setTimeout(()=>pos(j+1),950)
+    const timer=setTimeout(()=>pos(j+1),digitMs)
     return ()=>clearTimeout(timer)
   },[j])
   function choose(n:number){
@@ -109,7 +112,7 @@ function Update({end}:{end:End}){
     <span>第 {i+1} 组 / 6</span>
     <h2>{j!==5?'记住最后两个数字':'倒数第二个数字是？'}</h2>
     {j===5?<div className="number-grid recall">{[1,2,3,4,5,6,7,8,9].map(n=>
-      <button key={n} onClick={()=>choose(n)}>{n}</button>)}</div>:<b className="digit">{seq[i][j]}</b>}
+      <button key={n} onClick={()=>choose(n)}>{n}</button>)}</div>:<b className="digit">{seq[i][j]}<SweepTimer key={j} duration={digitMs}/></b>}
   </section>
 }
 function Sort({end}:{end:End}) {
@@ -148,6 +151,22 @@ function Retell({end,n}:{end:End;n:number}){
     <Next disabled={!text.trim()} onClick={next}>{i===0?'下一段':'完成复述'}</Next>
   </section>
 }
+const asides=[
+  '想法可以路过，不用每个都请进来。',
+  '星星在等搭子，咱们先别急。',
+  '16 又不会跑，先找到 1。',
+  '给新数字腾个位，前面的先下班。',
+  '手指，等脑子说完再出发。',
+  '一句话就好，今天不写小作文。',
+]
+const descriptions=[
+  '圆变大时吸气，变小时呼气。',
+  '星星右边紧挨圆点时按空格。',
+  '按顺序点出 1 到 16。',
+  '记住数字，选出倒数第二个。',
+  '按提示判断形状或填充。',
+  '每读完一段，用一句话复述。',
+]
 const directions=[
   '从 20 秒开始，做 3 轮。每轮结束时根据感受调整下一轮长度。',
   '每行都有一颗星。仅当星星右边紧挨着实心圆（★ ●）时，按一次空格。共 24 行。',
@@ -160,11 +179,13 @@ export function Training({study,save,home,admin}:{study:Study;save:(s:Study)=>vo
   const sessions=complete(study)
   const [goal,setGoal]=useState(study.plan?.goal??sessions.at(-1)?.goal??0)
   const [live,play]=useState(false)
+  const [revealed,reveal]=useState(false)
   const [confirm,ask]=useState(false)
   const [result,setResult]=useState('')
   const start=useRef(0)
   const plan=admin?undefined:study.plan
   const {logs}=study
+  const today=new Set(logs.filter(log=>sameDay(log.at)).map(log=>log.goal))
   if(!admin&&sessions.length<2)return <main className="wrap empty centered"><Sprout size={50}/>
     <h1>日常训练</h1><p>先在两个不同日期完成 A、B 评估，再选择一个训练方向。</p>
     <Next onClick={home}>返回基线评估</Next>
@@ -172,6 +193,7 @@ export function Training({study,save,home,admin}:{study:Study;save:(s:Study)=>vo
   function begin(){
     if(!admin && !plan)save({...study,plan:{goal,since:Date.now()}})
     setResult('')
+    reveal(false)
     start.current=Date.now()
     play(true)
   }
@@ -190,14 +212,20 @@ export function Training({study,save,home,admin}:{study:Study;save:(s:Study)=>vo
   return <main className="wrap training">
     <div className="intro"><div className="titleline"><Heading>日常训练</Heading>
       {plan && <span className="stage">{plan.finished?'本轮完成':'训练中'}</span>}</div>
+      {(!plan||!logs.length||plan.finished)&&<AsideLine>{result?'今日份专注，已签收。':asides[goal]}</AsideLine>}
       {plan && !plan.finished && logs.length>0 && <button className="secondary" onClick={()=>ask(true)}><Flag/>结束本轮训练</button>}
     </div>
     {!plan && <>{!admin && <><h2>这轮想练什么？</h2>
       <p>{recommendation(sessions,goal)}</p></>}
-      <Goals selected={goal} select={id=>{setGoal(id);setResult('')}} labels={admin?activities:goals}/></>}
+      <Goals selected={goal} select={id=>{setGoal(id);setResult('')}} labels={admin?activities:goals}
+        descriptions={descriptions} today={today}/></>}
     <section className="summary">
-      {plan && <img src={art[goal]} alt=""/>}
-      <div><h2>{activities[goal]}</h2><p>{practiceTips[goal]}</p>
+      {plan && <button className="plan-art" data-revealed={revealed||undefined}
+        onClick={()=>reveal(true)} onBlur={()=>reveal(false)}
+        onPointerLeave={ev=>{if(ev.pointerType==='mouse')reveal(false)}}>
+        <GoalArt id={goal} description={descriptions[goal]}/>
+      </button>}
+      <div><h2>{activities[goal]}{plan && today.has(goal)&&<span className="trained"><Check aria-hidden/>今日已练</span>}</h2><p>{practiceTips[goal]}</p>
       <p className="small">{plan?.finished?goals[goal]:directions[goal]}</p></div>
       {plan?.finished?<Next onClick={home}>{sessions.length===4?'返回评估':'前往复测'}</Next>:
       <button className="primary" onClick={begin}><Play/>{plan||admin?'开始练习':'选定并开始'}</button>}

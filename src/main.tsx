@@ -4,7 +4,7 @@ import {Export, Footer, Home, TopBar, type Tab} from './ui.tsx'
 import {Assessment} from './Assessment.tsx'
 import {Report} from './Report.tsx'
 import {Training} from './Training.tsx'
-import {totalMs,type Task} from './bank.ts'
+import {ids,totalMs,type Task} from './bank.ts'
 import {adminStorageKey, ongoing, readStudy, startSession, storageKey, updateSession, type Study} from './study.ts'
 
 function load(key:string){
@@ -29,6 +29,18 @@ function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Ta
   const [error,fail]=useState('')
   const [testing,test]=useState(false)
   const [preview,tryTask]=useState<Task>()
+  const practiceKey=key+'.tried'
+  const [tried,setTried]=useState(()=>{
+    if(!study)return []
+    const list=sessionStorage.getItem(practiceKey)?.split(',')??[]
+    return ids.filter(id=>list.includes(id))
+  })
+  function practiced(id:Task) {
+    if(tried.includes(id))return
+    const list=[...tried,id]
+    setTried(list)
+    sessionStorage.setItem(practiceKey,list.join(','))
+  }
   function go(t:Tab) {
     test(false)
     tryTask(undefined)
@@ -55,14 +67,18 @@ function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Ta
     try {localStorage.setItem(key,JSON.stringify(s))}
     catch {fail('浏览器未能保存这次记录。请先导出记录，再检查浏览器的存储设置。')}
   }
-  if(preview) return <Assessment preview={preview} session={startSession('A',0,[],'',false)} save={()=>{}} exit={()=>go('home')}/>
-  if(testing && current) return <Assessment session={current} save={s=>{
+  if(preview) return <Assessment preview={preview} practiced={practiced} session={startSession('A',0,[],'',false)} save={()=>{}} exit={()=>go('home')}/>
+  if(testing && current) return <Assessment session={current} practiced={practiced} save={s=>{
     save(updateSession(study,s))
-    if (s.completed) go('report')
+    if (s.completed) {
+      sessionStorage.removeItem(practiceKey)
+      setTried([])
+      go('report')
+    }
   }} exit={()=>go('home')}/>
   return <>
     <TopBar tab={tab} go={go} admin={admin}/>
-    {tab==='home'?<Home study={study} go={go} admin={admin} resume={()=>{
+    {tab==='home'?<Home study={study} go={go} admin={admin} tried={tried} resume={()=>{
       if(current&&!current.deadline)save(updateSession(study,{...current,deadline:Date.now()+totalMs,restUntil:undefined}))
       test(true)
     }} tryTask={id=>{tryTask(id);window.scrollTo(0,0)}}

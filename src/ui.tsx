@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Check, ChevronRight, CircleHelp, ClipboardList, Clock3, Coffee, Download, FileChartColumn, Keyboard, LockKeyhole, LogOut, RotateCcw, Shield, Sprout, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, CircleHelp, ClipboardList, Clock3, Coffee, Download, FileChartColumn, Keyboard, LockKeyhole, LogOut, RotateCcw, Shield, Smile, Sprout, X } from 'lucide-react'
 import { estimatedTime, forms, goals, ids, lengthLabels, meta, no, preview, stages, tasks, trials, totalMs, details, type Form, type Task } from './bank.ts'
 import { available, dateRange, latest, nextForm, ongoing, startSession, type Session, type Study } from './study.ts'
 import a from './art/goal0.webp'
@@ -86,7 +86,7 @@ export function TopBar({tab,go,admin}:{tab:Tab;go:Navigate;admin:boolean}) {
       <dl className="guide">{['开始训练前，留下第一次记录。','隔 1 至 3 天再测一次，之后选择训练方向。','完成一轮训练后复测，例如第 4 周。','隔 1 至 3 天再测，看看变化能否重复。'].map((text,i)=>
         <div key={text}><dt>{forms[i]} {stages[forms[i]]}</dt><dd>{text}</dd></div>)}</dl>
       <p>尽量在相近时段使用同一台电脑、键盘和浏览器。练习可选，正式作答中请勿切出页面。</p>
-      <p className="small">中文成人试用版 1.3。结果只用于个人前后比较，不用于医学诊断。</p>
+      <p className="small">中文成人试用版 1.4。结果只用于个人前后比较，不用于医学诊断。</p>
     </Modal>}
   </div></header>
 }
@@ -95,7 +95,7 @@ export function Footer({admin,toggle}:{admin:boolean;toggle:()=>void}) {
   const [error,fail]=useState(false)
   return <footer className="wrap between">
     <span><LockKeyhole/>{admin?'管理员测试记录单独保存在本机':'记录仅保存在本机浏览器'}</span>
-    <span>中文成人试用版 1.3</span>
+    <span>中文成人试用版 1.4</span>
     {admin?<button className="access exit-admin" onClick={toggle}><LogOut/>退出管理模式</button>:
       <button className="access" aria-label="管理员入口" title="管理员入口" onClick={()=>{fail(false);show(true)}}><Shield/></button>}
     {open && <Modal title="管理员模式" close={()=>show(false)}>
@@ -114,9 +114,12 @@ export function Footer({admin,toggle}:{admin:boolean;toggle:()=>void}) {
   </footer>
 }
 export function TaskChoice({label,options,value,choose}:{label:string;options:readonly Task[];value:Task;choose:(id:Task)=>void}){
+  const done=ids.filter(id=>!options.includes(id))
   return <label className="task-choice">{label}
     <select value={value} onChange={ev=>choose(ev.target.value as Task)}>
       {options.map(id=><option key={id} value={id}>{tasks[id].title}</option>)}
+      {done.length>0 && <optgroup label="已完成" disabled>{done.map(id=>
+        <option key={id} value={id}>✓ {tasks[id].title}</option>)}</optgroup>}
     </select></label>
 }
 export function Next({children,onClick,disabled=false}:{children:React.ReactNode; onClick:()=>void;disabled?:boolean}) {
@@ -142,27 +145,80 @@ export function Export({study}:{study:Study}){
 export function Options({name,items,value,change}:{name:string;items:string[];value:string;change:(v:string)=>void}){
   return <div className="segments">{items.map(v=><label className="hover-lift" key={v}><input type="radio" name={name} value={v} checked={v===value} onChange={()=>change(v)}/><span>{v}</span></label>)}</div>
 }
-export function Goals({selected,select,labels=goals}:{selected:number;select:(id:number)=>void;labels?:string[]}) {
+export function GoalArt({id,description}:{id:number;description:string}){
+  return <span className="goal-art">
+    <img src={art[id]} width="128" height="100" alt=""/>
+    <span className="goal-description">{description}</span>
+  </span>
+}
+type GoalOptions = {
+  selected:number
+  select:(id:number)=>void
+  labels?:string[]
+  descriptions?:string[]
+  today?:Set<number>
+}
+export function Goals({selected,select,labels=goals,descriptions,today}:GoalOptions) {
+  const [revealed,reveal]=useState<number>()
   return <div className="goals">{labels.map((goal,i)=>
-    <label className="goal hover-lift" key={goal}>
-      <input type="radio" name="goal" checked={i===selected} onChange={()=>select(i)}/>
-      <span className="tick">{i===selected && <Check size={13} strokeWidth={3}/>}</span>
-      <img src={art[i]} width="128" height="100" alt=""/>
+    <label className="goal hover-lift" key={goal} data-revealed={i===revealed||undefined}
+      onPointerLeave={ev=>{if(ev.pointerType==='mouse')reveal(undefined)}}>
+      <input type="radio" name="goal" checked={i===selected} onChange={()=>select(i)}
+        onClick={()=>{if(descriptions)reveal(i)}} onBlur={()=>reveal(undefined)}/>
+      {descriptions?<GoalArt id={i} description={descriptions[i]}/>:<img src={art[i]} width="128" height="100" alt=""/>}
       <strong>{goal}</strong>
+      <span className="tick" aria-hidden>{i===selected && <Check/>}</span>
+      {today?.has(i)&&<span className="trained"><Check aria-hidden/>今日已练</span>}
     </label>)}</div>
 }
-function Outline({session,tryTask}:{session?:Session;tryTask:(id:Task)=>void}){
+export function Completed(){
+  return <span className="completed"><Check aria-hidden/>已完成</span>
+}
+export function AsideLine({children}:{children:string}){
+  return <span className="aside-line"><Smile aria-hidden/>{children}</span>
+}
+type ChecklistProps={
+  session?:Session
+  tried?:Task[]
+  previewTask?:(id:Task)=>void
+  choose?:(id:Task)=>void
+  selected?:Task
+}
+export function TaskGrid({session,tried,previewTask,choose,selected}:ChecklistProps){
+  const count=ids.filter(id=>session?.results[id]).length
+  return <div className="checklist">
+    <div className="between">
+      <h2>{session?.completed?session.form+' · 上次评估':'任务清单'}</h2>
+      <span className="task-count">已完成 {count} / {ids.length}</span>
+    </div>
+    <ol>{ids.map((id,i)=>{
+      const done=!!session?.results[id]
+      const pending=session?.pending?.id===id
+      const retry=session?.issues.some(issue=>issue.id===id)
+      const active=selected===id&&!done
+      const state=done?'已完成':pending?'待确认':retry?'待重测':tried?.includes(id)?'已试练':''
+      const action=previewTask??choose
+      return <li key={id}><button
+        className={'task-tile'+(done?' task-done':'')+(session?.summary===id?' just-done':'')}
+        aria-pressed={choose&&!done?active:undefined} aria-haspopup={previewTask?'dialog':undefined}
+        disabled={!action||(!previewTask&&done)} onClick={()=>action?.(id)}>
+        <strong>{tasks[id].title}</strong>
+        <span className="task-state">
+          <span className="task-circle" aria-hidden>
+            {done||active||state==='已试练'?<Check/>:pending?<Clock3/>:retry?<RotateCcw/>:null}
+          </span>
+          {done?<span className="completed">已完成</span>:state?<span className={state==='已试练'?'tried':'retry'}>{state}</span>:
+            active&&choose?<span>下一项</span>:<time>{lengthLabels[i]}</time>}
+        </span>
+      </button></li>
+    })}</ol>
+  </div>
+}
+function Outline({session,tryTask,tried}:{session?:Session;tryTask:(id:Task)=>void;tried:Task[]}){
   const [opened,open]=useState<Task>()
   return <aside className="outline">
-    <div className="between"><h2>本次任务</h2><span className="small">单项试练</span></div>
-    <ol>{ids.map((id,i)=>
-      <li key={id}><button onClick={()=>open(id)}>
-        <span className="number">{session?.results[id]?<Check/>:no(i)}</span>
-        <span>{tasks[id].title}</span>
-        <time>{lengthLabels[i]}</time><ChevronRight/>
-      </button></li>
-    )}</ol>
-    <div className="break"><Coffee size={17}/>做完任意三项，可休息 10 秒</div>
+    <TaskGrid session={session} tried={tried} previewTask={open} selected={opened}/>
+    {!session?.completed && !session?.breakTaken && <div className="break"><Coffee size={17}/>做完任意三项，可休息 10 秒</div>}
     {opened && <Modal title={tasks[opened].title} close={()=>open(undefined)}>
       <p>{preview[ids.indexOf(opened)]}。</p><p>{tasks[opened].cue}</p>
       <p className="small">{details[opened]}</p>
@@ -170,7 +226,7 @@ function Outline({session,tryTask}:{session?:Session;tryTask:(id:Task)=>void}){
     </Modal>}
   </aside>
 }
-export function Home({study,go,begin,resume,tryTask,admin}:{study:Study;go:Navigate;begin:(s:Session)=>void;resume:()=>void;tryTask:(id:Task)=>void;admin:boolean}){
+export function Home({study,go,begin,resume,tryTask,admin,tried}:{study:Study;go:Navigate;begin:(s:Session)=>void;resume:()=>void;tryTask:(id:Task)=>void;admin:boolean;tried:Task[]}){
   const [fresh,restart]=useState(false)
   const form=admin?'A':nextForm(study), current=fresh?undefined:ongoing(study), last=latest(study)
   const [first,pick]=useState<Task>(ids[0])
@@ -234,16 +290,17 @@ export function Home({study,go,begin,resume,tryTask,admin}:{study:Study;go:Navig
       : <section className="choose">
         <fieldset>
           <legend>你现在最想改善什么？</legend>
-          <p>六项任务可以自选顺序，每项都能先试练。</p>
+          <p>六项任务顺序自选，每项都能先试练。</p>
           <Goals selected={goal} select={i=>{setGoal(i);fail('')}}/>
         </fieldset>
         <div className="actions">
           {fresh ? <Back action={()=>restart(false)}>返回上次评估</Back> :
+            !admin&&!error&&goal===-1?<AsideLine>脑子开了十个标签页？先看这一个。</AsideLine>:
             <span className={error?'error shake':'hint'} role="status">{error || (admin?'初测可重复进行，日常训练已开放。':'中途退出后，已完成的项目会保留。')}</span>}
           <Next onClick={()=>goal===-1?fail('请先选一个想改善的情境。'):goSurvey(true)}>开始评估</Next>
         </div>
       </section>}
-      <Outline session={current} tryTask={tryTask}/>
+      <Outline session={current??(!ok||admin&&!fresh?last:undefined)} tryTask={tryTask} tried={tried}/>
     </div>
   </main>
 }

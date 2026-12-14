@@ -8,7 +8,7 @@ export const forms = Object.keys(bank.forms) as Form[]
 export const stages = { A: '初测', B: '确认', C: '复测', D: '确认' }
 export const tasks = {
   ...bank.tasks,
-  sart: {...bank.tasks.sart, digit_ms:500, mask_ms:750, window_ms:1250,
+  sart: {...bank.tasks.sart, digit_ms:500, mask_ms:750, window_ms:1250, size_px:[76,90,104,118,132],
     title:'含 3 不按',
     cue:'数字里有 3 就不按，例如 3、13、23、30 到 39。没有 3 就按一次空格，例如 6、7、21、27。',
     report:'含 3 的数字不按，其他数字按一次空格，分列误按和漏按。'},

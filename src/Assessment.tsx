@@ -5,8 +5,9 @@ import { ids, meta, no, tasks, texts, trials, totalMs, type Form, type Passage, 
 import { measure, type Observations, type Reading, type Response } from './scoring.ts'
 import { abandoned, breakDue, continueAfterSummary, finish, interrupted, invalidate, misunderstood, nextTask, record, remaining, stutter, type Session } from './study.ts'
 import { beginMs, prepareMs, runClock, type Frame } from './timing.ts'
-import { Brand, Budget, Next, Stage, TaskChoice, useBudget } from './ui.tsx'
-import { Instructions, Review, SartGuide, Stimulus } from './stimuli.tsx'
+import { Brand, Budget, Completed, Next, Stage, TaskGrid, useBudget } from './ui.tsx'
+import { Instructions, Review, Stimulus } from './stimuli.tsx'
+import { SweepTimer } from './SweepTimer.tsx'
 import {LiveFeedback,Progress,Result} from './Feedback.tsx'
 
 function Rest({until,done}:{until:number;done:()=>void}){
@@ -15,8 +16,10 @@ function Rest({until,done}:{until:number;done:()=>void}){
   useEffect(()=>{ const timer=setInterval(()=>tick(remaining()),200);return ()=>clearInterval(timer) },[until])
   return <section className="centered">
     <Coffee size={52}/><h1>中场休息</h1>
-    <p>已经完成三项。放松一下，看看远处。</p>
-    <strong className="rest-clock">{Math.floor(seconds/60)}:{String(seconds%60).padStart(2,'0')}</strong>
+    <p>三项打勾。眼睛看远点，手指放个小假。</p>
+    <strong className="rest-clock">{Math.floor(seconds/60)}:{String(seconds%60).padStart(2,'0')}
+      {seconds>0 && <SweepTimer duration={meta.break_seconds*1000} until={until}/>}
+    </strong>
     <Next onClick={done}>{seconds>0?'跳过休息':'进入后半程'}</Next>
   </section>
 }
@@ -88,15 +91,19 @@ function ReadingTask({passage,done}:{passage:Passage;done:(d:Reading)=>void}) {
 function TimedTask({id,form,done,lag}:{id:Timed;form:Form|'practice';done:(data:Response[],sequence:Trial[])=>void;lag:()=>void}){
   const [frame,setFrame] = useState<Frame>({at:0,phase:'准备',index:-1})
   const [responses,mark]=useState<Response[]>([])
-  const guide=id==='sart' && form==='practice'
   const [list]=useState(()=>trials(form,id))
   const hooks = useRef({done,lag})
   hooks.current = {done,lag}
   useLayoutEffect(()=> runClock(id,list,f=>flushSync(()=>setFrame(f)),
     data=>hooks.current.done(data,list),()=>hooks.current.lag(),mark),[id,list])
+  const active=frame.phase==='题目'||frame.phase==='遮罩'
+  const visible=id==='sart'?tasks.sart.digit_ms:id==='two_back'?tasks.two_back.letter_ms:undefined
   return <div className="arena" data-phase={frame.phase}>
-    <Stimulus frame={frame} t={list[frame.index]}/>
-    {guide && frame.index>=0 && <SartGuide item={list[frame.index]} pressed={!!responses[frame.index]}/>}
+    <div className={'stimulus '+(active?id:'')}>
+      <Stimulus frame={frame} t={list[frame.index]}/>
+      {active && <SweepTimer key={frame.index} duration={tasks[id].window_ms} visible={visible}/>}
+      {frame.phase==='重新开始记' && <SweepTimer duration={tasks.two_back.between_blocks_ms}/>}
+    </div>
     <LiveFeedback id={id} seq={list} index={frame.index} data={responses} practice={form==='practice'}/>
   </div>
 }
@@ -134,7 +141,7 @@ function Post({session,save}:{session:Session;save:(s:Session)=>void}){
 }
 
 type Screen='intro'|'practice'|'review'|'formal'|'stopped'
-export function Assessment({session,save,exit,preview}:{session:Session;save:(s:Session)=>void;exit:()=>void;preview?:Task}){
+export function Assessment({session,save,exit,preview,practiced}:{session:Session;save:(s:Session)=>void;exit:()=>void;preview?:Task;practiced:(id:Task)=>void}){
   const [screen,show]=useState<Screen>(preview?'practice':'intro')
   const [demo,setDemo]=useState<Observations>()
   const [stopped,setStopped]=useState('')
@@ -162,7 +169,7 @@ export function Assessment({session,save,exit,preview}:{session:Session;save:(s:
     if(guard.current||!id) return
     if(!preview && session.deadline && Date.now()>session.deadline)return
     guard.current=true
-    if(screen==='practice'){setDemo(data);change('review');return}
+    if(screen==='practice'){practiced(id);setDemo(data);change('review');return}
     const attempt=measure(session.form,id,data,sequence)
     const confirm=attempt.single || Array.isArray(data) && data.every(v=>!v)
     const updated=confirm ? {...session, active:undefined, pending:{id,attempt}} : record(session,id,attempt)
@@ -200,7 +207,7 @@ export function Assessment({session,save,exit,preview}:{session:Session;save:(s:
     if(expired)return <section className="instructions">
       <div className="eyebrow">本轮已结束 · 7 分钟</div><h1>已完成 {Object.keys(session.results).length} / 6 项</h1>
       <p>已完成的项目会保留。未完成的项目不计错，可以另行补测。</p>
-      {ids.map(t=>session.results[t]&&<div className="logitem" key={t}><b>{tasks[t].title}</b><span>已完成</span></div>)}
+      <TaskGrid session={session}/>
       <div className="actions"><button className="subtle" onClick={exit}>回到首页</button>
         <Next onClick={()=>save({...session,summary:undefined,restUntil:undefined,deadline:Date.now()+totalMs})}>另开一轮补测</Next></div>
     </section>
@@ -208,11 +215,12 @@ export function Assessment({session,save,exit,preview}:{session:Session;save:(s:
       const completed=session.summary
       const takeBreak=breakDue(session)
       return <section className="instructions task-summary">
-        <div className="eyebrow">本项结果</div>
+        <div className="between"><span className="eyebrow">本项结果</span><Completed/></div>
         <h1>{tasks[completed].title}</h1>
         <Result id={completed} attempt={session.results[completed]!} form={session.form}/>
+        <TaskGrid session={session} selected={id} choose={choose}/>
         <div className="actions">
-          {id?<TaskChoice label="下一项" options={options} value={id} choose={choose}/>:<span className="small">最后确认本次状态</span>}
+          <span>{id?'下一项：'+tasks[id].title:'最后确认本次状态'}</span>
           <Next onClick={()=>{save(continueAfterSummary(session));window.scrollTo(0,0)}}>{takeBreak?'开始休息':id?'进入下一项':'完成评估'}</Next>
         </div>
       </section>

@@ -92,6 +92,49 @@ export function unit(s:Session,id:Task,[key,,type]:Field){
   return type
 }
 export function reading(s: Session) {return s.results.reading!.data as Reading}
+export interface ResultBar {
+  label:string
+  correct:number
+  wrong:number
+  timeout:number
+  total:number
+  errorLabel:string
+}
+// Show conditions separately: a single total would hide interference and switching costs.
+export function resultBars(s:Session,i:number):ResultBar[]{
+  const dim=dimensions[i]
+  const m=values(s,dim.id)
+  function count(key:string){
+    return unit(s,dim.id,dim.fields.find(f=>f[0]===key)!) as number
+  }
+  function bar(label:string,correct:number,total:number,timeout=0,errorLabel='答错'){
+    return {label,correct,wrong:total-correct-timeout,timeout,total,errorLabel}
+  }
+  switch(dim.id){
+    case 'sart':{
+      const press=dim.main==='omission'
+      const total=count(dim.main)
+      return [bar(press?'该按时按下':'该停时停住',total-m[dim.main]!,total,0,press?'漏按':'误按')]
+    }
+    case 'flanker':
+    case 'switch':{
+      const [first,second]=dim.id==='flanker'?['方向一致','方向冲突']:['沿用规则','切换规则']
+      return [bar(first,m.aHit!,count('aHit'),m.aTimeout!),bar(second,m.bHit!,count('bHit'),m.bTimeout!)]
+    }
+    case 'search':
+      return [bar('稀疏画面',m.aHit!+m.aAbsentHit!,count('aAllTimeout'),m.aAllTimeout!),
+        bar('密集画面',m.bHit!+m.bAbsentHit!,count('bAllTimeout'),m.bAllTimeout!)]
+    case 'two_back':
+      return [bar('字母相同',m.match!,count('match'),m.matchTimeout!),bar('字母不同',m.different!,count('different'),m.diffTimeout!)]
+    case 'reading':
+      return [bar('理解题',m.correct!,count('correct'))]
+  }
+}
+export function priorResult(sessions:Session[],i:number){
+  const [previous,current]=sessions.slice(-2)
+  if(!current || previous.changed || current.changed || !consistent(dimensions[i].id,[previous,current]))return
+  return {form:previous.form,rows:resultBars(previous,i)}
+}
 export const activities = ['呼吸专注','过滤无关线索','分区搜索','短序列更新','看提示分类','分段复述']
 export const practiceTips = [
   '留意鼻尖或胸腹的感觉，发现分心时把注意带回呼吸。',
@@ -131,7 +174,8 @@ export function headline(s:Session,i:number){
     const gap=m.aHit!-m.bHit!
     const what=i===2?'方向冲突':'切换规则'
     return (gap===0?'两种条件答对数相同':what+'时'+(gap>0?'少':'多')+'答对 '+Math.abs(gap)+' 题')+
-      (m.delta===null?'，正确反应不足，未计算时间差。':'，'+what+'的用时差为 '+format(m.delta,'delta')+'。')
+      (m.delta===null?'，正确反应不足，未计算时间差。':m.delta===0?'，用时相同。':
+        '，'+(gap===0?what+'时':'')+(m.delta!>0?'慢':'快')+'了 '+format(Math.abs(m.delta!),'ms')+'。')
   }
   if(i===3) return '稀疏、密集画面中分别找到了 '+m.aHit+' 和 '+m.bHit+' 个目标，每种各有 '+(s.results.search?.version==='1.2'?4:16)+' 个。'
   if(i===4) return '判断“相同”的正确率为 '+num(m.match!/memoryCounts(s)[0]*100)+'%，“不同”为 '+num(m.different!/memoryCounts(s)[1]*100)+'%。'
