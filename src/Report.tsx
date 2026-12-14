@@ -3,7 +3,7 @@ import {ChartNoAxesCombined, ChevronDown, Printer} from 'lucide-react'
 import {goals, ids, meta, no, stages, tasks} from './bank.ts'
 import {complete, dateRange, dateText, type Session, type Study} from './study.ts'
 import {activities, comparison, consistent, dimensions, format, headline, means, num, practiceTips, priorResult, reading, recommendation, resultBars, unit, values} from './report.ts'
-import {art, Export, Heading, Next, type Navigate} from './ui.tsx'
+import {Artwork, Export, Heading, Next, type Navigate} from './ui.tsx'
 
 function Breakdown({sessions,i}:{sessions:Session[];i:number}){
   const last=sessions.at(-1)!
@@ -108,7 +108,7 @@ export function Report({study,go,admin}:{study:Study;go:Navigate;admin:boolean})
       <div className="tools"><button className="secondary" onClick={()=>window.print()}><Printer/>打印</button><Export study={study}/></div>
     </div>
     <section className="summary">
-      <img src={art[goal]} alt=""/>
+      <Artwork id={goal} key={goal}/>
       {admin ? <><div><h2>第 {index+1} 次初测</h2><p>{goals[goal]} · {dateText(last.completed!,true)}</p></div>
         <Next onClick={()=>go('home')}>再测一次</Next></>:<>
       <div><h2>{n===1?'今天的结果已记下。':n===2?'这轮可以试试'+activities[goal]:n===3?'先看看这次复测的变化':'两次复测已完成'}</h2>

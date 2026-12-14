@@ -17,10 +17,17 @@ const html=`<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#e0e5ec">
 <title>一刻专注 · 专注力基线评估</title>
+<script>try{document.documentElement.dataset.theme=localStorage.getItem('suibian.theme')==='cream'?'cream':'mist'}catch{}</script>
 <style>${css.code}</style>
+<noscript><style>.boot{display:none}</style></noscript>
 </head>
 <body>
-<div id="app"></div>
+<div id="app">
+  <div class="boot" role="status" aria-label="正在加载一刻专注">
+    <strong>一刻专注</strong>
+    <div class="progress-bar"><div class="progress-bar-fill"></div></div>
+  </div>
+</div>
 <noscript>请在电脑浏览器中启用 JavaScript 后打开评估。</noscript>
 <script>${result.outputFiles[0].text}</script>
 <!-- ${notices.join('\n').replaceAll('--','—')} -->

@@ -89,6 +89,4 @@ function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Ta
   </>
 }
 
-try { document.documentElement.dataset.theme=localStorage.getItem('suibian.theme')==='cream'?'cream':'mist' }
-catch { /* Workspace handles unavailable storage. */ }
 createRoot(document.getElementById('app')!).render(<App/>)

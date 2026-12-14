@@ -2,7 +2,7 @@
 import { chromium } from 'playwright-core'
 import { strict as assert } from 'node:assert'
 import { pathToFileURL } from 'node:url'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { ids, forms, tasks, texts, trials, goals, meta, durationMs, trialMs } from '../src/bank.ts'
 import { storageKey, adminStorageKey } from '../src/study.ts'
 import { prepareMs, beginMs } from '../src/timing.ts'
@@ -320,6 +320,51 @@ async function checkCards(){
   assert.equal(await page.locator('.trained').count(),0)
   assert.equal(await state(adminStorageKey),null)
 }
+async function checkLoading(){
+  const sample=await browser.newPage({viewport:{width:1280,height:760}})
+  sample.setDefaultTimeout(4000)
+  try{
+    const html=await readFile('index.html','utf8')
+    // Only the bytes before the bundled script have arrived.
+    await sample.setContent(html.slice(0,html.lastIndexOf('<script>')))
+    const fill=sample.locator('.boot .progress-bar-fill')
+    assert.deepEqual(await fill.evaluate(el=>{
+      const style=getComputedStyle(el)
+      return [style.height,style.animationName,style.animationDuration]
+    }),['4px','progress-fill, progress-shimmer','2s, 1.5s'])
+    await fill.evaluate(el=>el.getAnimations().forEach(a=>{a.pause();a.currentTime=1000}))
+    const fraction=await fill.evaluate(el=>el.offsetWidth/el.parentElement.offsetWidth)
+    assert.ok(Math.abs(fraction-.5)<.02)
+    await sample.screenshot({path:folder+'/loading.png'})
+    await sample.emulateMedia({reducedMotion:'reduce'})
+    assert.ok(await fill.evaluate(el=>getComputedStyle(el).animationName==='none'&&el.offsetWidth===el.parentElement.offsetWidth))
+    await sample.emulateMedia({reducedMotion:'no-preference'})
+    // Split a single embedded illustration out of the test copy to control delivery.
+    const [source]=html.match(/data:image\/webp;base64,[A-Za-z0-9+/=]+/)
+    const imageRequest=Promise.withResolvers()
+    await sample.route('https://loading.test/**',route=>{
+      const path=new URL(route.request().url()).pathname
+      if(path==='/')return route.fulfill({contentType:'text/html; charset=utf-8',body:html.replace(source,'/delayed.webp')})
+      if(path==='/delayed.webp')return imageRequest.resolve(route)
+      return route.abort()
+    })
+    await sample.goto('https://loading.test/',{waitUntil:'domcontentloaded'})
+    await sample.locator('.focus-choices').waitFor()
+    assert.equal(await sample.locator('.boot').count(),0)
+    await sample.waitForFunction(()=>document.querySelectorAll('.art-slot .progress-bar').length===1)
+    const pending=sample.locator('.art-slot:has(.progress-bar)')
+    const pos=await pending.boundingBox()
+    const img=await pending.locator('img').elementHandle()
+    await sample.screenshot({path:folder+'/image-loading.png',animations:'disabled'})
+    await (await imageRequest.promise).fulfill({contentType:'image/webp',body:Buffer.from(source.split(',')[1],'base64')})
+    await sample.locator('.progress-bar').waitFor({state:'detached'})
+    assert.ok(await img.isVisible())
+    assert.deepEqual(await img.evaluate(el=>{const {x,y,width,height}=el.parentElement.getBoundingClientRect();return {x,y,width,height}}),pos)
+    await img.dispatchEvent('error')
+    await sample.locator('.art-slot>svg').waitFor()
+    assert.equal(await sample.locator('.progress-bar').count(),0)
+  }finally{await sample.close()}
+}
 async function checkTouch(){
   const phone=await browser.newPage({hasTouch:true,isMobile:true,viewport:{width:360,height:800},reducedMotion:'reduce'})
   phone.setDefaultTimeout(4000)
@@ -439,6 +484,7 @@ async function checkAdmin(){
   console.log('Admin: six activities, repeat attempts, isolated storage, resume passed')
 }
 try {
+  await checkLoading()
   await page.clock.install({time:new Date('2026-12-14T09:00:00+08:00')})
   await page.clock.pauseAt(new Date('2026-12-14T09:01:00+08:00'))
   await page.goto(url)

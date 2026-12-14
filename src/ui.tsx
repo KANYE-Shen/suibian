@@ -8,7 +8,16 @@ import c from './art/goal2.webp'
 import d from './art/goal3.webp'
 import e from './art/goal4.webp'
 import f from './art/goal5.webp'
-export const art = [a,b,c,d,e,f]
+const art = [a,b,c,d,e,f]
+export function Artwork({id}:{id:number}){
+  const [state,set]=useState<'pending'|'ready'|'error'>('pending')
+  return <span className="art-slot" aria-hidden>
+    <img src={art[id]} width="128" height="100" alt="" style={{visibility:state==='ready'?'visible':'hidden'}}
+      onLoad={()=>set('ready')} onError={()=>set('error')}/>
+    {state==='pending'&&<span className="progress-bar"><span className="progress-bar-fill"/></span>}
+    {state==='error'&&<Target size={40}/>}
+  </span>
+}
 const sections = { home: '基线评估', train: '日常训练', report: '个人报告' }
 export type Tab = keyof typeof sections
 export type Navigate = (tab: Tab) => void
@@ -147,7 +156,7 @@ export function Options({name,items,value,change}:{name:string;items:string[];va
 }
 export function GoalArt({id,description}:{id:number;description:string}){
   return <span className="goal-art">
-    <img src={art[id]} width="128" height="100" alt=""/>
+    <Artwork key={id} id={id}/>
     <span className="goal-description">{description}</span>
   </span>
 }
@@ -182,7 +191,7 @@ function FocusChoices({goal,select,open,tried}:{goal:number;select:(i:number)=>v
           <input type="radio" name="goal" value={id} id={'focus-'+id} checked={goal===i} onChange={()=>select(i)}
             aria-label={goals[i]} aria-describedby={'task-'+id}/>
           <span className="tick" aria-hidden/>
-          <img src={art[i]} width="128" height="100" alt=""/>
+          <Artwork id={i}/>
           <strong>{goals[i]}</strong>
         </label>
         <div className="focus-task">
@@ -293,7 +302,7 @@ export function Home({study,go,begin,resume,tryTask,admin,tried,draft,setDraft}:
     {current||!ok?<div className="home-body">
     {current?<section className="returning">
         <h2>继续本次评估</h2>
-        <img src={art[current.goal]} alt=""/>
+        <Artwork id={current.goal}/>
         <h3>{goals[current.goal]} · {tasks[ids[current.goal]].title}</h3>
         <p>已完成 {Object.keys(current.results).length} 项。请尽量使用同一台电脑和键盘。</p>
         <Next onClick={resume}>继续评估</Next>
@@ -301,7 +310,7 @@ export function Home({study,go,begin,resume,tryTask,admin,tried,draft,setDraft}:
       </section>
       : <section className="returning">
         <h2>{form==='C'?'完成一轮训练后再复测':form?'下一次评估':'四次评估已完成'}</h2>
-        <img src={art[study.plan?.goal ?? last!.goal]} alt=""/>
+        <Artwork id={study.plan?.goal ?? last!.goal}/>
         <h3>{goals[study.plan?.goal ?? last!.goal]}</h3>
         <p>{form==='C'?'建议围绕一个目标练习，例如持续四周。':form?'请在 '+dateRange(last!.completed!)+' 使用同一台电脑再测一次。':'回顾训练前后的变化，看看哪些表现值得继续观察。'}</p>
         <Next onClick={()=>go(form==='C'?'train':'report')}>{form==='C'?'日常训练':'查看个人报告'}</Next>
