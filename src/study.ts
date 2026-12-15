@@ -1,5 +1,6 @@
 import { ids, meta, totalMs, type Form, type Task } from './bank.ts'
 import type { Attempt } from './scoring.ts'
+import type { Account, Ticket } from './account.ts'
 
 export const storageKey = 'suibian.focus-zh-1.0'
 export const adminStorageKey = storageKey+'.admin'
@@ -9,6 +10,8 @@ export const stutter = '设备有卡顿'
 export const misunderstood = '规则没理解'
 export type Issue = { id: Task; reason: string; at: number; attempt?: Attempt }
 export interface Session {
+  ticket?: Ticket
+  focusLosses?: {at:number; id:Task; phase:string}[]
   form: Form
   goal: number
   week: string[]
@@ -31,18 +34,22 @@ export type PracticeLog = {goal: number; at: number; seconds: number; result: st
 export type Plan = {goal: number; since: number; finished?: number}
 export type Study = {
   series: Session[]
+  guests?: Session[]
+  account?: Account
   plan?: Plan
   logs: PracticeLog[]
 }
 export function emptyStudy(): Study { return {series: [], logs: []} }
 export function latest(study: Study) { return study.series.at(-1) }
 export function ongoing(study: Study) {
+  const guest=study.guests?.at(-1)
+  if(guest&&!guest.completed)return guest
   const last = latest(study)
   return last && !last.completed ? last : undefined
 }
 export function complete(study: Study) { return study.series.filter(s => s.completed) }
 export function startSession(form: Form, goal: number, week: string[], energy: string, changed: boolean, start=Date.now()): Session {
-  return {form, goal, week, energy, changed, start, deadline:start+totalMs, results: {}, issues: [], post: []}
+  return {form, goal, week, energy, changed, start, deadline:start+totalMs, results: {}, issues: [], post: [], focusLosses:[]}
 }
 export function remaining(s:Session) { return ids.filter(id=>!s.results[id]) }
 export function nextTask(s: Session) {
@@ -50,9 +57,11 @@ export function nextTask(s: Session) {
   return selected && !s.results[selected] ? selected : remaining(s)[0]
 }
 export function updateSession(study: Study, session: Session): Study {
-  const last=latest(study)
-  const prev=last?.start===session.start && last.form===session.form ? study.series.slice(0,-1) : study.series
-  return {...study, series: [...prev, session]}
+  const field=session.ticket?.person==='guest'?'guests':'series'
+  const history=study[field]??[]
+  const last=history.at(-1)
+  const replace=last?.start===session.start && last.form===session.form
+  return {...study,[field]:[...(replace?history.slice(0,-1):history),session]}
 }
 export function record(s: Session, id: Task, attempt: Attempt): Session {
   const results={...s.results,[id]:attempt}
@@ -77,6 +86,8 @@ export function readStudy(key=storageKey): Study {
   if (!raw) return emptyStudy()
   const study: Study = JSON.parse(raw)
   if (!Array.isArray(study.series) || !Array.isArray(study.logs)) throw Error('记录格式不符')
+  if(study.guests&&!Array.isArray(study.guests))throw Error('访客记录格式不符')
+  if(study.account&&(!Array.isArray(study.account.days)||!Array.isArray(study.account.orders)))throw Error('积分记录格式不符')
   const current = ongoing(study)
   // Older versions could leave all six results waiting for the closing questionnaire.
   if(current && !nextTask(current)){

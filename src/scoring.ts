@@ -4,6 +4,7 @@ export type Press = 'press' | 'left' | 'right'
 export type Response = { key: Press; ms: number } | null
 export interface Reading {
   answers: string[]
+  answerMs?: number[]
   paragraphMs: number[]
   probes: string[]
 }

@@ -5,7 +5,8 @@ const result = await build({
   charset:'utf8',minify:true,loader:{'.webp':'dataurl'},legalComments:'inline',
   define:{'process.env.NODE_ENV':'"production"'},
 })
-const css=await transform(await readFile('src/style.css','utf8'),{loader:'css',minify:true,charset:'utf8'})
+const styles=await Promise.all(['src/style.css','src/experience.css'].map(path=>readFile(path,'utf8')))
+const css=await transform(styles.join('\n'),{loader:'css',minify:true,charset:'utf8'})
 const notices=[]
 for (const mod of ['react','react-dom','scheduler','lucide-react']){
   notices.push(mod+'\n'+await readFile('node_modules/'+mod+'/LICENSE','utf8'))

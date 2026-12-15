@@ -7,6 +7,7 @@ import { AsideLine, Back, GoalArt, Goals, Heading, Modal, Next } from './ui.tsx'
 import { SweepTimer } from './SweepTimer.tsx'
 import { Breath } from './Breath.tsx'
 import { Cue, useAnswer } from './Feedback.tsx'
+import { canTrain } from './account.ts'
 
 const pick=(n:number)=>Math.floor(Math.random()*n)
 function shuffle<T>(input:T[]) {
@@ -209,7 +210,7 @@ export function Training({study,save,home,admin}:{study:Study;save:(s:Study)=>vo
   const {logs}=study
   const roundLogs=plan?logs.filter(log=>log.at>=plan.since):[]
   const today=new Set(logs.filter(log=>sameDay(log.at)).map(log=>log.goal))
-  if(!admin&&!sessions.length)return <main className="wrap empty centered"><Sprout size={50}/>
+  if(!admin&&!canTrain(study))return <main className="wrap empty centered"><Sprout size={50}/>
     <h1>日常训练</h1><p>完成一次基线评估后，就能开始日常训练。</p>
     <Next onClick={home}>返回基线评估</Next>
   </main>

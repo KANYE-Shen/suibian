@@ -5,6 +5,8 @@ import {complete, dateText, type Session, type Study} from './study.ts'
 import {activities, dimensions, format, headline, num, practiceTips, reading, resultBars, unit, values} from './report.ts'
 import {Artwork, Export, Heading, Next, type Navigate} from './ui.tsx'
 import {MistakeList} from './Feedback.tsx'
+import {participant} from './account.ts'
+import {Portrait} from './Portrait.tsx'
 
 function Breakdown({last,i}:{last:Session;i:number}){
   return <div className="breakdown" aria-label={dimensions[i].name}>
@@ -70,33 +72,44 @@ function SelfReport({session:s}:{session:Session}){
   </section>
 }
 
-export function Report({study,go,admin}:{study:Study;go:Navigate;admin:boolean}){
-  const history=complete(study)
-  const [index,select]=useState(history.length-1)
+type ReportProps={study:Study;go:Navigate;admin:boolean;guest:boolean;switchGuest:(guest:boolean)=>void;unlock?:React.ReactNode}
+export function Report({study,go,admin,guest,switchGuest,unlock}:ReportProps){
+  const guests=study.guests?.filter(x=>x.completed)??[]
+  const history=guest?guests:complete(study)
+  const [picked,select]=useState<number>()
+  const index=picked??history.length-1
   const last=history[index]
+  const tabs=guests.length>0&&<div className="switcher report-switch" role="group" aria-label="报告归属">
+    <button aria-pressed={!guest} onClick={()=>{select(undefined);switchGuest(false)}}>我的报告</button>
+    <button aria-pressed={guest} onClick={()=>{select(undefined);switchGuest(true)}}>访客报告 · {guests.length}</button>
+  </div>
   if (!last) return <main className="wrap centered empty">
     <ChartNoAxesCombined size={52}/><h1>个人报告</h1>
+    {tabs}
     <p>完成首次评估后，这里会显示七个方面的个人记录。</p>
     <Next onClick={()=>go('home')}>{study.series.length?'继续评估':'开始初测'}</Next>
   </main>
   const goal=last.goal
   const focus=dimensions.findIndex(dim=>dim.id===ids[last.goal])
   const keep=focus===0?1:0
+  const exported=guest?{series:[last],logs:[]}:{series:study.series,logs:study.logs,plan:study.plan}
   return <main className="wrap report">
     <div className="intro">
-      <div className="titleline"><Heading>个人报告</Heading>
+      <div className="titleline"><Heading>{guest?'访客报告':'个人报告'}</Heading>
         {(admin||history.length>1)?<select aria-label="测试记录" value={index} onChange={ev=>select(Number(ev.target.value))}>
-          {history.map((s,i)=><option key={i} value={i}>第 {i+1} 次评估 · {dateText(s.completed!,true)}</option>).reverse()}
-        </select>:<span className="stage">基线评估</span>}</div>
-      <div className="tools"><button className="secondary" onClick={()=>window.print()}><Printer/>打印</button><Export study={study}/></div>
+          {history.map((s,i)=><option key={i} value={i}>{s.ticket?participant(s.ticket)+' · ':''}第 {i+1} 次评估 · {dateText(s.completed!,true)}</option>).reverse()}
+        </select>:<span className="stage">{last.ticket?participant(last.ticket):'基线评估'}</span>}</div>
+      <div className="tools">{unlock}<button className="secondary" onClick={()=>window.print()}><Printer/>打印</button><Export study={exported}/></div>
     </div>
+    {tabs}
     <section className="summary">
       <Artwork id={goal} key={goal}/>
-      <div><h2>{admin?'第 '+(index+1)+' 次初测':'六项评估已完成'}</h2>
+      <div><h2>{admin?'第 '+(index+1)+' 次初测':(last.ticket?participant(last.ticket)+' · ':'')+'六项评估已完成'}</h2>
         <p>{goals[goal]} · {dateText(last.completed!,true)}</p>
         {!admin&&<p>推荐练习：{activities[goal]}。{practiceTips[goal]}</p>}</div>
-      {admin?<Next onClick={()=>go('home')}>再测一次</Next>:<Next onClick={()=>go('train')}>日常训练</Next>}
+      {admin?<Next onClick={()=>go('home')}>再测一次</Next>:guest?<Next onClick={()=>go('home')}>返回首页</Next>:<Next onClick={()=>go('train')}>日常训练</Next>}
     </section>
+    <Portrait session={last}/>
     <div className="highlights">
       <p><b>本次重点：{goals[last.goal]}</b>{tasks[ids[last.goal]].title}：{headline(last,focus)}</p>
       <p><b>本次表现</b>{headline(last,keep)}</p>
@@ -108,7 +121,7 @@ export function Report({study,go,admin}:{study:Study;go:Navigate;admin:boolean})
           <Check className="positive" size={18} aria-hidden/><span>{id==='sart'&&last.results.sart!.version!=='1.3'?'数字反应':tasks[id].title}</span></div>)}
       </aside>
       <div className="metrics">
-        {dimensions.map((d,i)=><Metric key={index+d.name} i={i} last={last}/>)}
+        {dimensions.map((d,i)=><Metric key={last.start+d.name} i={i} last={last}/>)}
         <SelfReport session={last}/>
       </div>
     </div>

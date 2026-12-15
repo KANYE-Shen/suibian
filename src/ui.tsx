@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Check, CircleHelp, ClipboardList, Clock3, Coffee, Download, FileChartColumn, Keyboard, LockKeyhole, LogOut, Play, RotateCcw, Shield, Smile, Sprout, Target, Trash2, Undo2, X } from 'lucide-react'
 import { estimatedTime, goals, ids, lengthLabels, meta, no, preview, tasks, trials, totalMs, details, type Task } from './bank.ts'
 import { latest, ongoing, startSession, type Session, type Study } from './study.ts'
+import {participant} from './account.ts'
 import a from './art/goal0.webp'
 import b from './art/goal1.webp'
 import c from './art/goal2.webp'
@@ -61,15 +62,15 @@ function ThemeSwitch(){
     localStorage.setItem('suibian.theme',theme)
   }}><span className="swatch"/><span>{cream?'浅灰蓝':'浅米黄'}</span></button>
 }
-export function Modal({title,close,children}:{title:string;close:()=>void;children:React.ReactNode}){
+export function Modal({title,close,children,className}:{title:string;close:()=>void;children:React.ReactNode;className?:string}){
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(()=>{
     const node = ref.current!
     node.showModal()
-    node.querySelector('input')?.focus()
+    node.querySelector<HTMLInputElement>('input[type=password]')?.focus()
     return () => node.close()
   },[])
-  return <dialog ref={ref} onCancel={close} onClick={ev=>{if(ev.target===ref.current) close()}} aria-label={title}>
+  return <dialog ref={ref} className={className} onCancel={close} onClick={ev=>{if(ev.target===ref.current) close()}} aria-label={title}>
     <div className="dialog-inside">
       <header className="between"><h2>{title}</h2><button className="icon" aria-label="关闭" onClick={close}><X/></button></header>
       {children}
@@ -83,7 +84,7 @@ export function ResetNotice({undo,close}:{undo:()=>void;close:()=>void}){
     <button aria-label="关闭提示" onClick={close}><X/></button>
   </div>
 }
-export function TopBar({tab,go,admin,clearAdmin}:{tab:Tab;go:Navigate;admin:boolean;clearAdmin?:()=>void}) {
+export function TopBar({tab,go,admin,clearAdmin,wallet}:{tab:Tab;go:Navigate;admin:boolean;clearAdmin?:()=>void;wallet?:React.ReactNode}) {
   const [help, setHelp] = useState(false)
   const icons = {home: ClipboardList,train: Sprout,report: FileChartColumn}
   return <header className="topbar"><div className="wrap top-inner">
@@ -96,6 +97,7 @@ export function TopBar({tab,go,admin,clearAdmin}:{tab:Tab;go:Navigate;admin:bool
       return <button key={t} onClick={()=>go(t)} aria-current={tab===t?'page':undefined}><Icon/>{sections[t]}</button>
     })}</nav>
     <div className="help tools">
+      {wallet}
       {admin&&<button className="clear-admin" aria-label="一键清除数据" disabled={!clearAdmin}
         title={clearAdmin?'只清除本机管理员的评估、试练和训练记录':'暂无管理员数据'} onClick={clearAdmin}>
         <Trash2 aria-hidden/><span>一键清除数据</span>
@@ -107,7 +109,8 @@ export function TopBar({tab,go,admin,clearAdmin}:{tab:Tab;go:Navigate;admin:bool
       <p>选定目标后点「开始评估」，本轮限时 7 分钟，包含自评、练习、休息与答题。时间到后已完成项目保留，余下的可以另行补测。</p>
       <p>六项完成后直接查看个人报告，当天就能开始日常训练。</p>
       <p>尽量在相近时段使用同一台电脑、键盘和浏览器。练习可选，正式作答中请勿切出页面。</p>
-      <p className="small">中文成人试用版 1.7。结果只用于个人前后比较，不用于医学诊断。</p>
+      {!admin&&<p>首次本人评估免费。签到每天领 80 积分；再次评估可用 300 积分兑换，或体验模拟支付。访客报告单独保存。</p>}
+      <p className="small">中文成人试用版 1.8。结果仅供个人参考，不用于医学诊断。</p>
     </Modal>}
   </div></header>
 }
@@ -116,7 +119,7 @@ export function Footer({admin,toggle}:{admin:boolean;toggle:()=>void}) {
   const [error,fail]=useState(false)
   return <footer className="wrap between">
     <span><LockKeyhole/>{admin?'管理员测试记录单独保存在本机':'记录仅保存在本机浏览器'}</span>
-    <span>中文成人试用版 1.7</span>
+    <span>中文成人试用版 1.8</span>
     {admin?<button className="access exit-admin" onClick={toggle}><LogOut/>退出管理模式</button>:
       <button className="access" aria-label="管理员入口" title="管理员入口" onClick={()=>{fail(false);show(true)}}><Shield/></button>}
     {open && <Modal title="管理员模式" close={()=>show(false)}>
@@ -260,20 +263,21 @@ export function TaskGrid({session,tried,previewTask,choose,selected}:ChecklistPr
 export type FocusDraft={goal:number;fresh:boolean}
 type HomeProps={
   study:Study;go:Navigate;begin:(s:Session)=>void;resume:()=>void;tryTask:(id:Task)=>void;admin:boolean;tried:Task[]
-  draft?:FocusDraft;setDraft:(draft:FocusDraft)=>void;notice?:React.ReactNode
+  draft?:FocusDraft;setDraft:(draft:FocusDraft)=>void;notice?:React.ReactNode;unlock?:React.ReactNode
 }
-export function Home({study,go,begin,resume,tryTask,admin,tried,draft,setDraft,notice}:HomeProps){
+export function Home({study,go,begin,resume,tryTask,admin,tried,draft,setDraft,notice,unlock}:HomeProps){
   const fresh=draft?.fresh??false
   const [opened,open]=useState<Task>()
   const current=fresh?undefined:ongoing(study), last=latest(study)
   const [first,pick]=useState<Task>(ids[0])
-  const goal=draft?.goal??last?.goal??-1
+  const ticket=study.account?.ticket
+  const goal=draft?.goal??(ticket?-1:last?.goal??-1)
   const [survey,setSurvey]=useState(0)
   const left=useBudget(survey?survey+totalMs:undefined)
   const [week,weekSet]=useState(['','',''])
   const [energy,setEnergy]=useState('')
   const [error,fail]=useState('')
-  const canBegin=admin||!last?.completed
+  const canBegin=admin||!!ticket||!last?.completed
   const goSurvey=(v:boolean)=>{fail('');setSurvey(v?Date.now():0);window.scrollTo(0,0)}
   if(survey && !left)return <main className="wrap centered"><h1>本轮时间已到</h1>
     <p>还未开始正式作答，没有生成评估记录。</p><Next onClick={()=>goSurvey(false)}>返回首页</Next></main>
@@ -298,11 +302,13 @@ export function Home({study,go,begin,resume,tryTask,admin,tried,draft,setDraft,n
   return <main className="wrap overview">
     <div className="intro">
       <div className="titleline"><Heading>专注力基线评估</Heading></div>
-      {notice??<div className="facts"><span><Clock3/>{estimatedTime}</span><span><Keyboard/>电脑键盘作答</span></div>}
+      {notice??<div className="facts"><span><Clock3/>{estimatedTime}</span><span><Keyboard/>电脑键盘作答</span>
+        {ticket?<strong className="ticket-label">{participant(ticket)} · 已解锁</strong>:!current&&unlock}</div>}
     </div>
     {current||!canBegin?<div className="home-body">
     {current?<section className="returning">
         <h2>继续本次评估</h2>
+        {current.ticket&&<strong className="ticket-label">{participant(current.ticket)} · 已解锁</strong>}
         <Artwork id={current.goal}/>
         <h3>{goals[current.goal]} · {tasks[ids[current.goal]].title}</h3>
         <p>已完成 {Object.keys(current.results).length} 项。请尽量使用同一台电脑和键盘。</p>

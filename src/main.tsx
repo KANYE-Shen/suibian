@@ -4,6 +4,8 @@ import {Export, Footer, Home, ResetNotice, TopBar, type FocusDraft, type Tab} fr
 import {Assessment} from './Assessment.tsx'
 import {Report} from './Report.tsx'
 import {Training} from './Training.tsx'
+import {accountOf,beginAssessment,dateKey} from './account.ts'
+import {CheckIn,Checkout,UnlockButton,WalletButton} from './AccountUI.tsx'
 import {ids,totalMs,type Task} from './bank.ts'
 import {adminStorageKey, emptyStudy, ongoing, readStudy, startSession, storageKey, updateSession, type Study} from './study.ts'
 
@@ -26,6 +28,13 @@ function App(){
 function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Tab;view:(t:Tab)=>void}){
   const key=admin?adminStorageKey:storageKey
   const [study,setStudy]=useState(()=>load(key))
+  const [guests,showGuests]=useState(false)
+  const noticeKey=key+'.signInShown'
+  const [panel,open]=useState<'rewards'|'unlock'|undefined>(()=>{
+    if(admin||!study||ongoing(study)||study.account?.ticket)return
+    const today=dateKey(Date.now())
+    if(!accountOf(study).days.includes(today)&&sessionStorage.getItem(noticeKey)!==today)return 'rewards'
+  })
   const [error,fail]=useState('')
   const [testing,test]=useState(false)
   const [draft,setDraft]=useState<FocusDraft>()
@@ -50,6 +59,7 @@ function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Ta
     sessionStorage.setItem(practiceKey,list.join(','))
   }
   function go(t:Tab) {
+    showGuests(false)
     setBackup(undefined)
     test(false)
     tryTask(undefined)
@@ -118,18 +128,33 @@ function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Ta
       sessionStorage.removeItem(practiceKey)
       setTried([])
       go('report')
+      showGuests(s.ticket?.person==='guest')
     }
   }} exit={()=>go('home')}/>
+  const account=accountOf(study)
+  const unlock=!admin&&!current&&!account.ticket&&<UnlockButton account={account} open={()=>open('unlock')}/>
+  function startUnlocked(){
+    open(undefined)
+    resetHome(n=>n+1)
+    setDraft(undefined)
+    go('home')
+  }
   return <>
-    <TopBar tab={tab} go={go} admin={admin} clearAdmin={canClear?clearAdmin:undefined}/>
+    <TopBar tab={tab} go={go} admin={admin} clearAdmin={canClear?clearAdmin:undefined}
+      wallet={!admin&&<WalletButton account={account} open={()=>open('rewards')}/>}/>
+    {panel==='rewards'&&<CheckIn study={study} save={save} close={()=>{
+      sessionStorage.setItem(noticeKey,dateKey(Date.now()))
+      open(undefined)
+    }}/>}
+    {panel==='unlock'&&<Checkout study={study} save={save} close={()=>open(undefined)} start={startUnlocked}/>}
     {tab==='home'?<Home key={homeKey} study={study} go={go} admin={admin} tried={tried} draft={draft}
-      notice={backup?<ResetNotice undo={undoClear} close={()=>setBackup(undefined)}/>:undefined}
+      unlock={unlock} notice={backup?<ResetNotice undo={undoClear} close={()=>setBackup(undefined)}/>:undefined}
       setDraft={next=>{setBackup(undefined);setDraft(next)}} resume={()=>{
       if(current&&!current.deadline)save(updateSession(study,{...current,deadline:Date.now()+totalMs,restUntil:undefined}))
       test(true)
     }} tryTask={id=>{setBackup(undefined);tryTask(id);window.scrollTo(0,0)}}
-      begin={s=>{setDraft(undefined);save(updateSession(study,s));test(true);window.scrollTo(0,0)}}/>:
-      tab==='report'?<Report study={study} go={go} admin={admin}/>:<Training study={study} save={save} home={()=>go('home')} admin={admin}/>}
+      begin={s=>{setDraft(undefined);save(beginAssessment(study,s));test(true);window.scrollTo(0,0)}}/>:
+      tab==='report'?<Report key={guests?'guests':'owner'} study={study} go={go} admin={admin} unlock={unlock} guest={guests} switchGuest={showGuests}/>:<Training study={study} save={save} home={()=>go('home')} admin={admin}/>}
     <Footer admin={admin} toggle={toggle}/>
   </>
 }

@@ -31,7 +31,7 @@ function ReadingTask({passage,done,onFinal}:{passage:Passage;done:(d:Reading)=>v
   const [ready]=useState(inputGuard)
   const {verdict,respond}=useAnswer(phase+index)
   const entered=useRef(0)
-  const record=useRef<Reading>({answers:[],paragraphMs:[],probes:[]})
+  const record=useRef<Reading>({answers:[],answerMs:[],paragraphMs:[],probes:[]})
   useEffect(()=>{
     const first=setTimeout(()=>show('开始'),prepareMs)
     const second=setTimeout(()=>show('text'),prepareMs+beginMs)
@@ -65,6 +65,7 @@ function ReadingTask({passage,done,onFinal}:{passage:Passage;done:(d:Reading)=>v
       if(index===passage.questions.length-1){done(record.current);return}
       set('');move(index+1)
     })){
+      record.current.answerMs!.push(performance.now()-entered.current)
       if(index===passage.questions.length-1)onFinal()
       set(value)
     }
@@ -128,18 +129,20 @@ export function Assessment({session,save,exit,preview,practiced}:{session:Sessio
   }
   const live=screen==='formal'||screen==='practice'
   const guard=useRef(false)
+  const away=useRef(false)
   function change(s:Screen) {show(s);window.scrollTo(0,0)}
   function start(formal:boolean){
     if(!id)return
+    away.current=false
     guard.current=false
     if(formal) save({...session, active:id})
     change(formal?'formal':'practice')
   }
-  function stop(reason:string){
+  function stop(reason:string,source=session){
     if(guard.current||!id||!live) return
     finalAt.current=0
     guard.current=true
-    if(screen==='formal') save(invalidate(session,id,reason))
+    if(screen==='formal') save(invalidate(source,id,reason))
     setStopped(reason);change('stopped')
   }
   function done(data:Observations,sequence?:Trial[]){
@@ -164,17 +167,30 @@ export function Assessment({session,save,exit,preview,practiced}:{session:Sessio
     change('intro')
   },[expired])
   useEffect(()=>{
-    if(!live) return
-    const blur=()=>stop(interrupted)
-    const hidden=()=>{if(document.hidden)blur()}
+    if(!id||expired)return
+    function blur(){
+      if(away.current||!id)return
+      away.current=true
+      if(preview||screen==='practice'){stop(interrupted);return}
+      const phase=session.summary?'summary':session.restUntil?'break':screen
+      const old=session.focusLosses??session.issues.filter(x=>x.reason===interrupted)
+        .map(x=>({at:x.at,id:x.id,phase:'formal'}))
+      const next={...session,focusLosses:[...old,{at:Date.now(),id:session.summary??id,phase}]}
+      if(live)stop(interrupted,next)
+      else save(next)
+    }
+    const focus=()=>{if(!document.hidden)away.current=false}
+    const hidden=()=>{if(document.hidden)blur();else if(document.hasFocus())focus()}
     const esc=(e:KeyboardEvent)=>{if(e.key==='Escape') stop(abandoned)}
     const unload=()=>stop(abandoned)
     window.addEventListener('blur',blur)
+    window.addEventListener('focus',focus)
     document.addEventListener('visibilitychange',hidden)
     document.addEventListener('keydown',esc)
     window.addEventListener('pagehide',unload)
     return ()=>{
       window.removeEventListener('blur',blur)
+      window.removeEventListener('focus',focus)
       document.removeEventListener('visibilitychange',hidden)
       document.removeEventListener('keydown',esc)
       window.removeEventListener('pagehide',unload)
