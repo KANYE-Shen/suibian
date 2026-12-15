@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Check, CircleHelp, ClipboardList, Clock3, Coffee, Download, FileChartColumn, Keyboard, LockKeyhole, LogOut, Play, RotateCcw, Shield, Smile, Sprout, Target, X } from 'lucide-react'
-import { estimatedTime, forms, goals, ids, lengthLabels, meta, no, preview, stages, tasks, trials, totalMs, details, type Form, type Task } from './bank.ts'
-import { available, dateRange, latest, nextForm, ongoing, startSession, type Session, type Study } from './study.ts'
+import { estimatedTime, goals, ids, lengthLabels, meta, no, preview, tasks, trials, totalMs, details, type Task } from './bank.ts'
+import { latest, ongoing, startSession, type Session, type Study } from './study.ts'
 import a from './art/goal0.webp'
 import b from './art/goal1.webp'
 import c from './art/goal2.webp'
@@ -91,11 +91,9 @@ export function TopBar({tab,go,admin}:{tab:Tab;go:Navigate;admin:boolean}) {
     {help && <Modal title="评估说明" close={()=>setHelp(false)}>
       <p>六项任务可自选顺序。请在安静的地方使用电脑，关闭消息提醒。按平常节奏作答，速度和准确同样重要。</p>
       <p>选定目标后点「开始评估」，本轮限时 7 分钟，包含自评、练习、休息与答题。时间到后已完成项目保留，余下的可以另行补测。</p>
-      <h3>四次测量</h3>
-      <dl className="guide">{['开始训练前，留下第一次记录。','隔 1 至 3 天再测一次，之后选择训练方向。','完成一轮训练后复测，例如第 4 周。','隔 1 至 3 天再测，看看变化能否重复。'].map((text,i)=>
-        <div key={text}><dt>{forms[i]} {stages[forms[i]]}</dt><dd>{text}</dd></div>)}</dl>
+      <p>六项完成后直接查看个人报告，当天就能开始日常训练。</p>
       <p>尽量在相近时段使用同一台电脑、键盘和浏览器。练习可选，正式作答中请勿切出页面。</p>
-      <p className="small">中文成人试用版 1.5。结果只用于个人前后比较，不用于医学诊断。</p>
+      <p className="small">中文成人试用版 1.6。结果只用于个人前后比较，不用于医学诊断。</p>
     </Modal>}
   </div></header>
 }
@@ -104,7 +102,7 @@ export function Footer({admin,toggle}:{admin:boolean;toggle:()=>void}) {
   const [error,fail]=useState(false)
   return <footer className="wrap between">
     <span><LockKeyhole/>{admin?'管理员测试记录单独保存在本机':'记录仅保存在本机浏览器'}</span>
-    <span>中文成人试用版 1.5</span>
+    <span>中文成人试用版 1.6</span>
     {admin?<button className="access exit-admin" onClick={toggle}><LogOut/>退出管理模式</button>:
       <button className="access" aria-label="管理员入口" title="管理员入口" onClick={()=>{fail(false);show(true)}}><Shield/></button>}
     {open && <Modal title="管理员模式" close={()=>show(false)}>
@@ -136,9 +134,6 @@ export function Next({children,onClick,disabled=false}:{children:React.ReactNode
 }
 export function Back({action,children='上一步'}:{action:()=>void;children?:React.ReactNode}) {
   return <button className="subtle" onClick={action}><ArrowLeft/>{children}</button>
-}
-export function Stage({form}:{form:Form}) {
-  return <span className="stage">{form} · {stages[form]}</span>
 }
 export function download(data: unknown,filename: string){
   const url = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}))
@@ -222,7 +217,7 @@ export function TaskGrid({session,tried,previewTask,choose,selected}:ChecklistPr
   const count=ids.filter(id=>session?.results[id]).length
   return <div className="checklist">
     <div className="between">
-      <h2>{session?.completed?session.form+' · 上次评估':'任务清单'}</h2>
+      <h2>{session?.completed?'已完成的评估':'任务清单'}</h2>
       <span className="task-count">已完成 {count} / {ids.length}</span>
     </div>
     <ol>{ids.map((id,i)=>{
@@ -256,27 +251,20 @@ type HomeProps={
 export function Home({study,go,begin,resume,tryTask,admin,tried,draft,setDraft}:HomeProps){
   const fresh=draft?.fresh??false
   const [opened,open]=useState<Task>()
-  const form=admin?'A':nextForm(study), current=fresh?undefined:ongoing(study), last=latest(study)
+  const current=fresh?undefined:ongoing(study), last=latest(study)
   const [first,pick]=useState<Task>(ids[0])
   const goal=draft?.goal??last?.goal??-1
   const [survey,setSurvey]=useState(0)
   const left=useBudget(survey?survey+totalMs:undefined)
   const [week,weekSet]=useState(['','',''])
   const [energy,setEnergy]=useState('')
-  const [device,setDevice]=useState('')
   const [error,fail]=useState('')
-  const [ok,ready]=useState(admin||available(study))
-  const deviceOptions=['与初测相同','更换过设备或浏览器']
-  useEffect(()=>{
-    if (ok || form!=='B' && form!=='D') return
-    const timer=setInterval(()=>ready(available(study)),1000)
-    return ()=>clearInterval(timer)
-  },[ok,form,study])
+  const canBegin=admin||!last?.completed
   const goSurvey=(v:boolean)=>{fail('');setSurvey(v?Date.now():0);window.scrollTo(0,0)}
   if(survey && !left)return <main className="wrap centered"><h1>本轮时间已到</h1>
     <p>还未开始正式作答，没有生成评估记录。</p><Next onClick={()=>goSurvey(false)}>返回首页</Next></main>
-  if (survey && form) return <main className="wrap measure">
-    <div className="titleline"><h1>开始前的状态</h1><Stage form={form}/><Budget seconds={left}/></div>
+  if (survey) return <main className="wrap measure">
+    <div className="titleline"><h1>开始前的状态</h1><Budget seconds={left}/></div>
     <p className="lede">回想过去一周，遇到下列情境时，描述的情况有多常见？</p>
     <div className="questions" onChange={()=>fail('')}>
       {meta.self_report.items.map((q,i)=><fieldset key={q}>
@@ -284,22 +272,21 @@ export function Home({study,go,begin,resume,tryTask,admin,tried,draft,setDraft}:
         <Options name={'q'+i} items={meta.self_report.options} value={week[i]} change={v=>weekSet(week.map((w,j)=>j===i?v:w))}/>
       </fieldset>)}
       <fieldset><legend>你此刻的精力如何？</legend><Options name="energy" items={meta.state_pre} value={energy} change={setEnergy}/></fieldset>
-      {form!=='A' && <fieldset><legend>电脑、键盘和浏览器与初测时相同吗？</legend><Options name="same" items={deviceOptions} value={device} change={setDevice}/></fieldset>}
     </div>
     {error && <p role="alert" className="shake">{error}</p>}
     <div className="actions"><Back action={()=>goSurvey(false)}/>
       <TaskChoice label="先做哪一项？" options={ids} value={first} choose={pick}/>
       <Next onClick={()=>{
-        if (week.includes('') || !energy || form!=='A' && !device) {fail('请完成以上各项选择。');return}
-        begin({...startSession(form,goal,week,energy,device===deviceOptions[1],survey),selected:first})
+        if (week.includes('') || !energy ) {fail('请完成以上各项选择。');return}
+        begin({...startSession('A',goal,week,energy,false,survey),selected:first})
       }}>进入第一项</Next></div>
   </main>
   return <main className="wrap overview">
     <div className="intro">
-      <div className="titleline"><Heading>专注力基线评估</Heading>{form && <Stage form={form}/>}</div>
+      <div className="titleline"><Heading>专注力基线评估</Heading></div>
       <div className="facts"><span><Clock3/>{estimatedTime}</span><span><Keyboard/>电脑键盘作答</span></div>
     </div>
-    {current||!ok?<div className="home-body">
+    {current||!canBegin?<div className="home-body">
     {current?<section className="returning">
         <h2>继续本次评估</h2>
         <Artwork id={current.goal}/>
@@ -309,11 +296,11 @@ export function Home({study,go,begin,resume,tryTask,admin,tried,draft,setDraft}:
         {admin && <button className="secondary" onClick={()=>setDraft({fresh:true,goal:current.goal})}><RotateCcw/>另开一次初测</button>}
       </section>
       : <section className="returning">
-        <h2>{form==='C'?'完成一轮训练后再复测':form?'下一次评估':'四次评估已完成'}</h2>
-        <Artwork id={study.plan?.goal ?? last!.goal}/>
-        <h3>{goals[study.plan?.goal ?? last!.goal]}</h3>
-        <p>{form==='C'?'建议围绕一个目标练习，例如持续四周。':form?'请在 '+dateRange(last!.completed!)+' 使用同一台电脑再测一次。':'回顾训练前后的变化，看看哪些表现值得继续观察。'}</p>
-        <Next onClick={()=>go(form==='C'?'train':'report')}>{form==='C'?'日常训练':'查看个人报告'}</Next>
+        <h2>基线评估已完成</h2>
+        <Artwork id={last!.goal}/>
+        <h3>{goals[last!.goal]}</h3>
+        <Next onClick={()=>go('report')}>查看个人报告</Next>
+        <button className="secondary" onClick={()=>go('train')}><Sprout/>日常训练</button>
       </section>}
       <aside className="outline">
         <TaskGrid session={current??last} tried={tried} previewTask={open}/>

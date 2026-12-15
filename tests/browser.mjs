@@ -3,7 +3,7 @@ import { chromium } from 'playwright-core'
 import { strict as assert } from 'node:assert'
 import { pathToFileURL } from 'node:url'
 import { mkdir, readFile } from 'node:fs/promises'
-import { ids, forms, tasks, texts, trials, goals, meta, durationMs, trialMs } from '../src/bank.ts'
+import { ids, forms, tasks, texts, trials, goals, feedbackMs } from '../src/bank.ts'
 import { storageKey, adminStorageKey } from '../src/study.ts'
 import { prepareMs, beginMs } from '../src/timing.ts'
 
@@ -24,11 +24,9 @@ const state = async (key=storageKey) => page.evaluate(k=>JSON.parse(localStorage
 let adminActive=false
 const session = async () => (await state(adminActive?adminStorageKey:storageKey)).series.at(-1)
 const run = async ms => page.clock.runFor(ms)
-const waitForm = async () => page.locator('.instructions').waitFor()
 const readout=async()=>page.locator('body').innerText()
 
 async function alternateTraining(admin=false){
-  const baseline=await state()
   for(const index of [1,2,3,4,5]){
     await page.locator('.goal').nth(index).click()
     await click(admin?'开始练习':'选定并开始')
@@ -36,23 +34,34 @@ async function alternateTraining(admin=false){
     if(index===1){
       for(let row=0;row<24;row++){
         const field=await page.locator('.symbols').innerText()
-        if(field.includes('★ ●'))await page.keyboard.press('Space')
-        await run(1800)
+        if(field.includes('★ ●')){
+          await run(180)
+          await page.keyboard.press('Space')
+        }else await run(1800)
+        await run(feedbackMs)
       }
     }else if(index===2){
-      for(let i=1;i<=16;i++)await click(String(i))
+      for(let i=1;i<=16;i++){
+        await run(180)
+        await click(String(i))
+        await run(feedbackMs)
+      }
     }else if(index===3){
       for(let i=0;i<6;i++){
         for(let k=0;k<3;k++)await run(950)
         const answer=await page.locator('.digit').innerText()
         for(let k=0;k<2;k++)await run(950)
+        await run(180)
         await click(answer)
+        await run(feedbackMs)
       }
     }else if(index===4){
       for(let i=0;i<16;i++){
+        await run(180)
         const attrs=await page.locator('.training-shape').getAttribute('class')
         const cue=await page.locator('.exercise h2').innerText()
         await click(cue==='看形状'?(attrs.includes('round')?'圆形':'方形'):(attrs.includes('solid')?'实心':'空心'))
+        await run(feedbackMs)
       }
     }else{
       for(let i=0;i<2;i++){
@@ -73,154 +82,203 @@ async function alternateTraining(admin=false){
     assert.ok(log.result.includes(['','漏掉 0 / 8，误按 0 / 16','错点 0 次','答对 6 / 6','答对 16 / 16','复述 2 段'][index]))
     console.log('training',index,log.result)
     if(admin)continue
-    await page.evaluate(([key,data])=>localStorage.setItem(key,JSON.stringify(data)),[storageKey,baseline])
-    await page.reload()
-    await page.getByRole('navigation').getByText('日常训练').click()
+    await click('结束本轮训练')
+    await click('结束本轮')
   }
 }
 
-async function enter(form,first='sart',focus=1) {
-  await see(form+' · '+({A:'初测',B:'确认',C:'复测',D:'确认'})[form])
+async function enter(first='sart',focus=1) {
   await page.getByText(goals[focus],{exact:true}).first().click()
   assert.match(await page.locator('.focus-summary').innerText(),new RegExp(tasks[ids[focus]].title))
   await click('开始评估')
   await run(16000)
-  for(const i of [0,1,2,3,...(form==='A'?[]:[4])])
-    await page.locator('.segments').nth(i).locator('label').nth(i===4?0:1).click()
+  assert.equal(await page.locator('.segments').count(),4)
+  for(const i of [0,1,2,3])await page.locator('.segments').nth(i).locator('label').nth(1).click()
   await page.locator('.measure select').selectOption(first)
   if(first==='switch')await snap('survey')
   await click('进入第一项')
   assert.equal((await session()).goal,focus)
   assert.equal((await session()).selected,first)
 }
+
+// Seek the real CSS animation independently of the virtual task clock.
+async function checkEffect(verdict,name) {
+  const samples=await page.evaluate(verdict=>{
+    const html=document.documentElement
+    const ink=document.querySelector('.question-ink')
+    const target=verdict==='correct'?html:ink
+    const type=verdict==='correct'?'grass':'nudge'
+    const animation=target.getAnimations().find(a=>a.animationName===type)
+    if(!animation)throw Error('Missing feedback animation: '+type)
+    animation.pause()
+    return [0,77,192,309,55].map(ms=>{
+      animation.currentTime=ms
+      return {bg:getComputedStyle(html).backgroundColor,ink:getComputedStyle(ink).color,
+        offset:getComputedStyle(ink).translate}
+    })
+  },verdict)
+  const base=await page.locator('html').getAttribute('data-theme')==='cream'?'rgb(244, 239, 222)':'rgb(224, 229, 236)'
+  assert.equal(samples[0].bg,base)
+  if(verdict==='correct'){
+    assert.equal(samples[1].bg,'rgb(164, 223, 120)')
+    const channels=c=>c.match(/\d+/g).map(Number)
+    const middle=channels(samples[2].bg)
+    const start=channels(base)
+    channels(samples[1].bg).forEach((n,i)=>assert.ok(Math.abs(middle[i]-(n+start[i])/2)<2))
+    assert.equal(samples[3].bg,base)
+  }else{
+    assert.ok(samples.every(s=>s.bg===base && s.ink==='rgb(196, 37, 54)'))
+    assert.notEqual(samples[1].offset,samples[2].offset)
+  }
+  await page.screenshot({path:folder+'/'+name+'.png'})
+}
+
 async function timed(id,form,mode='normal') {
   const list=trials(form,id)
   const cfg=tasks[id]
   const practice=form==='practice'
-  const params={list,id,lead:prepareMs+beginMs,interval:trialMs(id),gap:tasks.two_back.between_blocks_ms,
-    duration:durationMs(id,practice),mode,form,window:cfg.window_ms}
-  await page.locator('.arena').waitFor()
-  // Interleave virtual time with real DOM key events, including repeats and keys in blank screens.
-  await page.evaluate(opts=>{
-    window.testAnswers=[]
-    let errors=0
-    const {lead,interval,gap,id,list,mode,form}=opts
-    const noGo= t=>!t.answer||t.answer==='hold'
-    const send=(code,repeat=false)=>{
-      const e=new KeyboardEvent('keydown',{code,key:code,bubbles:true,cancelable:true,repeat})
-      Object.defineProperty(e,'timeStamp',{value:performance.now()})
-      document.dispatchEvent(e)
-    }
-    list.forEach((t,i)=>{
-      const start=lead+i*interval+(t.block===2?gap:0)
-      const code=t.answer==='press'?'Space':t.answer==='left'?'ArrowLeft':'ArrowRight'
-      const other=code==='ArrowLeft'?'ArrowRight':'ArrowLeft'
-      let delay=id==='sart'?615:id==='two_back'?810:400
-      if(t.condition==='opposite')delay+=form==='A'||form==='B'?90:65
-      if(t.size===16)delay+=155
-      if(t.transition==='switch')delay+=50
-      let actual=code
-      if(mode==='same')actual='ArrowLeft'
-      if(id==='flanker' && form!=='practice' && t.condition==='opposite' && errors<(form==='A'||form==='B'?6:3)){
-        actual=other
-        errors++
-      }
-      setTimeout(()=>{
-        const root=document.querySelector('.arena')
-        const assert=(cond,msg)=>{if(!cond)throw Error(id+' '+i+' '+msg)}
-        assert(root?.dataset.phase==='题目','未显示题目')
-        const dial=root.querySelector('.sweep-timer')
-        assert(dial&&parseFloat(dial.style.getPropertyValue('--sweep'))<.1,'新题倒计时')
-        if(id==='sart'){
-          const number=Number(root.querySelector('.digit').textContent)
-          assert(number>0,'数字')
-          if(form!=='practice'){t.digit=number;t.answer=String(number).includes('3')?'hold':'press';actual='Space'}
-          assert(!root.querySelector('.sart-guide')&&!/按一次|不按，等下一个/.test(root.innerText),'不得提示操作')
-          assert(parseFloat(getComputedStyle(root.querySelector('.digit')).fontSize)>=76,'数字字号')
-        }
-        if(id==='flanker')assert(root.querySelector('.arrows').getAttribute('aria-label')===t.arrows,'箭头')
-        if(id==='search')assert(root.querySelectorAll('.search-grid svg').length===t.size,'字形个数')
-        if(id==='two_back')assert(root.querySelector('.digit').textContent===t.letter,'字母')
-        if(id==='switch'){
-          assert(root.innerText.includes(t.rule==='magnitude'?'比大小':'看单双'),'规则')
-          assert([...root.querySelectorAll('.rule>span')].every(el=>el.offsetHeight<parseFloat(getComputedStyle(el).fontSize)*2),'左右提示不换行')
-        }
-        send(id==='sart'?'Space':other,true)
-      },start+70)
-      setTimeout(()=>{
-        if(noGo(t)) return
-        if(mode==='wrong' && i===(id==='two_back'?2:id==='switch'?1:0))return
-        if(id==='sart' || id==='two_back'){
-          if(document.querySelector('.arena')?.dataset.phase!=='遮罩')throw Error(id+' missing mask')
-        }
-        send(actual)
-        if(id!=='sart')send(actual==='ArrowLeft'?'ArrowRight':'ArrowLeft')
-      },start+delay)
-      setTimeout(()=>{
-        const value=parseFloat(document.querySelector('.sweep-timer')?.style.getPropertyValue('--sweep'))
-        if(Math.abs(value-.75)>.05 || !Number.isFinite(value))throw Error(id+' timer: '+value)
-      },start+opts.window*.75)
-      if(opts.window!==interval)setTimeout(()=>{
-        if(document.querySelector('.arena')?.dataset.phase!=='空屏')throw Error(id+' missing blank')
-        if(document.querySelector('.sweep-timer'))throw Error('空屏不应有计时器')
-        send('ArrowLeft')
-      },start+opts.window+110)
+  const arena=page.locator('.arena')
+  await arena.waitFor()
+  // Synthetic timestamps use the same clock as the app. No changes to production code.
+  await page.evaluate(()=>{
+    const root=document.querySelector('.arena')
+    const observer=new MutationObserver(()=>{
+      if(root.dataset.phase==='题目')window.onset=performance.now()
     })
-  },params)
-  const elapsed=params.duration+params.lead+80
-  if(practice && id==='sart'){
-    await run(params.lead+370)
-    await snap('digit')
-    await run(elapsed-params.lead-370)
-  }else if(form==='A' && mode!=='same'){
-    const sample=preferSample(id,params)
-    await run(sample)
-    const status=await page.locator('.live-feedback').innerText()
-    assert.doesNotMatch(status,/已完成|剩余|第.*题|\//)
-    assert.match(status,/答对/)
-    assert.match(status,/答错/)
-    assert.ok(Number(await page.locator('progress').getAttribute('value'))>0)
-    await snap('live-'+id)
-    await run(elapsed-sample)
-  }else await run(elapsed)
-  await waitForm()
-  if (errors.length)throw Error(errors[0])
-}
-function preferSample(id,params){
-  return params.lead+params.interval*4+(id==='two_back'?900:760)
+    observer.observe(root,{attributes:true,attributeFilter:['data-phase']})
+    window.sendKey=(code,flags={})=>{
+      const event=new KeyboardEvent('keydown',{code,key:code,bubbles:true,cancelable:true,...flags})
+      Object.defineProperty(event,'timeStamp',{value:performance.now()})
+      document.dispatchEvent(event)
+    }
+  })
+  const send=code=>page.evaluate(code=>window.sendKey(code),code)
+  const waitUntil=async ms=>{
+    const age=await page.evaluate(()=>performance.now()-window.onset)
+    assert.ok(Number.isFinite(age)&&age<=ms,id+' onset '+age+' ms, expected by '+ms)
+    await run(Math.round(ms-age))
+  }
+  await run(prepareMs+beginMs+60)
+  let mistakes=0
+  for(const [i,t] of list.entries()){
+    if(i>0 && t.position===1){
+      assert.equal(await arena.getAttribute('data-phase'),'重新开始记')
+      await run(tasks.two_back.between_blocks_ms)
+    }
+    const number=await arena.evaluate((root,{id,t,i})=>{
+      const check=(cond,msg)=>{if(!cond)throw Error(id+' '+i+' '+msg)}
+      check(root.dataset.phase==='题目','未显示题目：'+root.dataset.phase)
+      const dial=root.querySelector('.sweep-timer')
+      check(dial&&parseFloat(dial.style.getPropertyValue('--sweep'))<.1,'新题倒计时')
+      check(!root.querySelector('.scoreline,.verdict,[data-feedback]'),'不显示旧反馈')
+      check(!/已完成|剩余|答对|答错|第.*题|\//.test(root.querySelector('.live-feedback').innerText),'只保留按键和进度')
+      check(root.querySelector('progress').value===i,'题目进度')
+      check(getComputedStyle(document.documentElement).animationName==='none','绿底未复原')
+      if(id==='sart'){
+        const number=Number(root.querySelector('.digit').textContent)
+        check(number>0,'数字')
+        check(!root.querySelector('.sart-guide')&&!/按一次|不按，等下一个/.test(root.innerText),'不得提示操作')
+        check(parseFloat(getComputedStyle(root.querySelector('.digit')).fontSize)>=76,'数字字号')
+        return number
+      }
+      if(id==='flanker')check(root.querySelector('.arrows').getAttribute('aria-label')===t.arrows,'箭头')
+      if(id==='search')check(root.querySelectorAll('.search-grid svg').length===t.size,'字形个数')
+      if(id==='two_back')check(root.querySelector('.digit').textContent===t.letter,'字母')
+      if(id==='switch'){
+        check(root.innerText.includes(t.rule==='magnitude'?'比大小':'看单双'),'规则')
+        check([...root.querySelectorAll('.rule>span')].every(el=>el.offsetHeight<parseFloat(getComputedStyle(el).fontSize)*2),'左右提示不换行')
+      }
+    },{id,t,i})
+    if(id==='sart')t.answer=String(number).includes('3')?'hold':'press'
+    const key=id==='sart'?'Space':t.answer==='left'?'ArrowLeft':'ArrowRight'
+    const other=key==='ArrowLeft'?'ArrowRight':'ArrowLeft'
+    const bad=mode==='wrong' && i===(id==='two_back'?2:id==='switch'?1:0)
+    const timeout=bad&&id==='search'
+    let actual=mode==='same'?'ArrowLeft':key
+    if((bad&&!timeout)||(id==='flanker'&&!practice&&t.condition==='opposite'&&mistakes<6)){
+      actual=other
+      mistakes++
+    }
+    // Too early, repeated, modified and too closely spaced keystrokes are all ignored.
+    await send(key)
+    await waitUntil(125)
+    await send(key)
+    await waitUntil(315)
+    await page.evaluate(key=>{
+      window.sendKey(key,{repeat:true})
+      window.sendKey(key,{ctrlKey:true})
+    },key)
+    assert.equal(await arena.getAttribute('data-phase'),'题目')
+    if(practice && !i)await snap('live-'+id)
+    if(!t.answer || t.answer==='hold' || timeout){
+      if(!t.answer)await send(key)
+      await waitUntil(Math.floor(cfg.window_ms*.75))
+      const tick=await arena.locator('.sweep-timer').evaluate(el=>parseFloat(el.style.getPropertyValue('--sweep')))
+      assert.ok(Math.abs(tick-.75)<.03)
+      await waitUntil(cfg.window_ms+36)
+      if(!t.answer)continue
+    }else{
+      const delay=id==='sart'?(practice&&i===0?380:615):id==='two_back'?810:
+        400+(t.condition==='opposite'?90:0)+(t.size===16?155:0)+(t.transition==='switch'?50:0)
+      await waitUntil(delay)
+      if(delay>=(cfg.digit_ms??cfg.letter_ms??Infinity))assert.equal(await arena.getAttribute('data-phase'),'遮罩')
+      await send(actual)
+      await send(id==='sart'?key:other)
+    }
+    const verdict=timeout||actual!==key?'wrong':'correct'
+    assert.equal(await arena.getAttribute('data-phase'),'反馈')
+    assert.equal(await arena.locator('.answer-cue').getAttribute('data-feedback'),verdict)
+    assert.equal(await arena.locator('.sweep-timer').count(),0)
+    assert.equal(await arena.locator('progress').getAttribute('value'),String(i+1))
+    if(id==='sart'||id==='two_back')assert.equal(await arena.locator('.digit').innerText(),String(number??t.letter))
+    if(practice && (verdict==='wrong'||(id==='sart'&&i===0)))await checkEffect(verdict,id+'-'+verdict)
+    if(i===0){
+      await run(250)
+      await send(key)
+      assert.equal(await arena.getAttribute('data-phase'),'反馈')
+      await run(feedbackMs-250+(timeout||t.answer==='hold'?0:36))
+    }else await run(feedbackMs+(timeout||t.answer==='hold'?0:36))
+  }
+  await page.locator('.instructions,.report').first().waitFor()
+  if(errors.length)throw Error(errors[0])
 }
 
-async function read(form){
+async function read(form,nearDeadline=false){
   const practice=form==='practice'
   const passage=texts(form)
-  await run(2000)
+  await run(1750)
   for(const [i,p] of passage.paragraphs.entries()){
     await see(p)
     await run(8000)
     await click(i===passage.paragraphs.length-1?'读完了':'下一段')
-    if(i>0){
+    if(!practice && i>0){
       await see(tasks.reading.probe)
       await run(3200)
       await page.getByText(tasks.reading.options[i],{exact:true}).click()
-      await click('继续')
+      assert.equal(await page.locator('[data-feedback]').count(),0)
     }
   }
   for(const [i,q] of passage.questions.entries()){
     await see(q.question)
-    await run(5200)
+    const final=nearDeadline && i===passage.questions.length-1
+    if(final){
+      const deadline=(await session()).deadline
+      await page.clock.fastForward(deadline-(await page.evaluate(()=>Date.now()))-120)
+    }else await run(5200)
     assert.ok(!(await readout()).includes(passage.paragraphs[0]))
-    await page.locator('.quiz label').nth('ABCD'.indexOf(q.answer)).click()
-    await click('提交答案')
-    if(i===passage.questions.length-1)break
-    await page.locator('.quiz [role=status]').waitFor()
-    if(i===2 && form==='A'){
-      assert.doesNotMatch(await page.locator('.quiz').innerText(),/已完成|剩余|第.*题|\//)
-      await snap('quiz')
-    }
-    await run(1700)
-    await click('下一题')
+    const buttons=page.locator('.quiz fieldset button')
+    const index=('ABCD'.indexOf(q.answer)+Number(practice||final))%4
+    assert.equal(await button('提交答案').count(),0)
+    if(i===2)await snap('quiz')
+    await buttons.nth(index).click()
+    await buttons.nth((index+1)%4).evaluate(b=>b.click())
+    assert.equal(await page.locator('.quiz .chosen b').textContent(),'ABCD'[index])
+    const verdict=practice||final?'wrong':'correct'
+    assert.equal(await page.locator('.quiz .answer-cue').getAttribute('data-feedback'),verdict)
+    if(i===0)await checkEffect(verdict,'reading-'+verdict)
+    await run(feedbackMs)
   }
-  await waitForm()
+  await page.locator('.instructions,.report').first().waitFor()
 }
 async function task(id,form,check=false,nextId){
   await page.getByRole('heading',{name:tasks[id].title,exact:true}).waitFor()
@@ -241,12 +299,25 @@ async function task(id,form,check=false,nextId){
     await click('继续评估')
     await click('开始正式作答')
   }
-  if(id==='reading')await read(form)
+  const nearDeadline=id==='reading'&&adminActive&&(await state(adminStorageKey)).series.filter(s=>s.completed).length===1
+  if(id==='reading')await read(form,nearDeadline)
   else await timed(id,form,check&&id==='switch'?'same':'normal')
-  if(check && id==='switch'){
-    await see('这项只使用了一个方向键')
-    await click('已理解，保留记录')
-  } else {
+  const saved=await session()
+  if(Object.keys(saved.results).length===6){
+    await page.locator('.report').waitFor()
+    assert.ok(saved.completed)
+    assert.deepEqual(saved.post,[])
+    assert.equal(saved.summary,undefined)
+    if(nearDeadline){
+      assert.equal(saved.deadline-saved.completed,120)
+      const details=page.locator('.metric').nth(6)
+      await details.getByRole('button',{name:'数据明细'}).click()
+      await details.locator('.mistake-list summary').click()
+      const row=await details.locator('.mistake-list tbody td').allTextContents()
+      assert.equal(row[1],texts(form).questions.at(-1).question)
+      assert.equal(row[3],texts(form).questions.at(-1).answer)
+    }
+  }else{
     await page.locator('.task-summary').waitFor()
     const numbers=(await page.locator('.result-totals b').allTextContents()).map(parseFloat)
     assert.equal(numbers[0]+numbers[1],id==='two_back'?16:id==='switch'?22:id==='reading'?6:trials(form,id).length)
@@ -265,8 +336,8 @@ async function task(id,form,check=false,nextId){
       assert.equal(await grid.locator('[aria-pressed=true] strong').innerText(),tasks[nextId].title)
       assert.deepEqual((await session()).results,next)
     }
-    if(form==='B'&&id==='two_back')await snap('next-task')
-    await click(Object.keys(next).length===3?'开始休息':Object.keys(next).length===6?'完成评估':'进入下一项')
+    if(check&&id==='two_back')await snap('next-task')
+    await click(Object.keys(next).length===3?'开始休息':'进入下一项')
   }
   const result=(await session()).results[id]
   assert.ok(result,id+' missing')
@@ -277,7 +348,7 @@ async function task(id,form,check=false,nextId){
   if(id==='flanker')assert.deepEqual([m.aHit,m.bHit],[14,form==='A'||form==='B'?8:11])
   if(id==='search')assert.deepEqual([m.aHit,m.bHit,m.aFalse,m.bFalse],[4,4,0,0])
   if(id==='reading'){
-    assert.equal(m.correct,6)
+    assert.equal(m.correct,nearDeadline?5:6)
     assert.ok(m.readMs>23900 && m.readMs<24800,'纯阅读计时 '+m.readMs)
     assert.deepEqual(result.data.probes,tasks.reading.options.slice(1))
   }
@@ -396,7 +467,17 @@ async function checkTouch(){
     await phone.screenshot({path:folder+'/training-touch.png',fullPage:true})
     await cards.nth(2).tap()
     await phone.locator('.primary').tap()
-    for(let i=1;i<=16;i++)await phone.getByRole('button',{name:String(i),exact:true}).tap()
+    for(let i=1;i<=16;i++){
+      await phone.waitForTimeout(160)
+      await phone.getByRole('button',{name:String(i===1?2:i),exact:true}).tap()
+      if(i===1){
+        assert.equal(await phone.locator('.answer-cue').getAttribute('data-feedback'),'wrong')
+        assert.deepEqual(await phone.locator('.question-ink').evaluate(el=>[getComputedStyle(el).animationName,getComputedStyle(el).color]),['none','rgb(196, 37, 54)'])
+        await phone.getByRole('button',{name:'1',exact:true}).tap()
+      }
+      await phone.waitForTimeout(feedbackMs+25)
+    }
+    assert.match(await phone.locator('.success').innerText(),/错点 1 次/)
     await phone.reload()
     await phone.locator('nav button').nth(1).tap()
     await cards.nth(2).locator('.trained').waitFor()
@@ -407,7 +488,7 @@ async function checkTouch(){
 async function checkAdmin(){
   const user=await state()
   await click('日常训练')
-  await see('先在两个不同日期完成 A、B 评估，再选择一个训练方向。')
+  await see('完成一次基线评估后，就能开始日常训练。')
   await click('管理员入口')
   await snap('access')
   const code=page.locator('dialog input')
@@ -451,7 +532,7 @@ async function checkAdmin(){
   await page.getByText(goals[1],{exact:true}).first().click()
   await page.mouse.move(0,0)
   await snap('focus-admin')
-  await enter('A','switch')
+  await enter('switch')
   await page.getByRole('heading',{name:tasks.switch.title}).waitFor()
   await page.locator('.task-heading select').selectOption('search')
   await click('退出评估')
@@ -461,11 +542,9 @@ async function checkAdmin(){
   await click('退出评估')
   await click('另开一次初测')
   for(let i=1;i<=2;i++){
-    await enter('A')
+    await enter()
     await snap('rules')
     for(const id of ids)await task(id,'A')
-    await page.getByText('全程顺利',{exact:true}).click()
-    await click('查看报告')
     await see('第 '+i+' 次初测')
     if(i===1)await click('再测一次')
   }
@@ -526,6 +605,8 @@ try {
   await page.setViewportSize({width:1366,height:820})
   await page.locator('.goal>label').nth(1).click()
   for(const id of ids){
+    if(id==='two_back')await click('切换到浅米黄')
+    if(id==='switch')await click('切换到浅灰蓝')
     await page.locator('.focus-task button').nth(ids.indexOf(id)).click()
     assert.equal(await page.locator('dialog h2').innerText(),tasks[id].title)
     await page.locator('dialog .primary').click()
@@ -540,7 +621,8 @@ try {
     assert.equal(await page.locator('.goal input:checked').getAttribute('value'),'flanker')
   }
   assert.equal(await state(),null)
-  await enter('A')
+  await click('切换到浅米黄')
+  await enter()
   await task('sart','A')
   await page.clock.fastForward((await session()).deadline-(await page.evaluate(()=>Date.now()))-4000)
   await click('开始正式作答')
@@ -554,75 +636,60 @@ try {
   await page.getByRole('heading',{name:tasks.flanker.title}).waitFor()
   await click('退出评估')
   await checkAdmin()
+  await click('退出评估')
+  await click('切换到浅灰蓝')
   await page.evaluate(k=>localStorage.removeItem(k),storageKey)
   await page.reload()
-  for (const form of forms) {
-    if(form==='B'||form==='D'){
-      await click('基线评估')
-      assert.equal(await button('开始评估').count(),0)
-      assert.equal(await page.locator('.outline .completed').count(),6)
-      await page.clock.fastForward(86400000)
-      await page.reload()
-    }
-    const order=form==='B'?['reading','two_back','switch','flanker','sart','search']:ids
-    const focus=form==='C'?5:1
-    await enter(form,order[0],focus)
-    for(const [i,id] of order.entries()) await task(id,form,form==='A',order[i+1])
-    if(form==='A'){
-      await page.getByText('规则没理解',{exact:true}).click()
-      await page.locator('.affected label').nth(4).click()
-      await click('保存并重测')
-      assert.equal(Object.keys((await session()).results).length,5)
-      await task('switch',form)
-    }
-    await page.getByText('全程顺利',{exact:true}).click()
-    await run(4500)
-    await click('查看报告')
-    await page.locator('.metric').first().waitFor()
-    const highlight=await page.locator('.highlights p').first().innerText()
-    assert.ok(highlight.includes(goals[focus])&&highlight.includes(tasks[ids[focus]].title))
-    if(form==='C')assert.equal((await state()).plan.goal,0)
-    assert.equal(await page.locator('.metric h3').count(),7)
-    assert.equal(await page.locator('.breakdown').count(),7)
-    assert.equal(await page.locator('.bar-track').count(),11)
-    assert.doesNotMatch(await readout(),/只与自己的历史记录比较|四套题本的题量/)
-    const s=await session()
-    console.log('simulated elapsed including survey + breaks + report review (seconds)',(s.completed-s.start)/1000)
-    assert.ok(s.completed-s.start<420000)
-    if(form==='A'){
-      await snap('report-a')
-      assert.ok((await readout()).includes('该按时跟上了 24 / 24 次。'))
-      assert.equal((await session()).results.sart.data.length,36)
-    }
-    if(form==='B'){
-      await click('选择训练')
-      await snap('train')
-      await alternateTraining()
-      await page.locator('.goal').nth(0).click()
-      await click('选定并开始')
-      for(let i=0;i<3;i++){
-        for(let t=0;t<20;t++)await run(1010)
-        await click('走神后回来了')
-      }
-      await click('结束本轮训练')
-      await click('结束本轮')
-      await page.clock.fastForward(28*86400000)
-    }
-    if(form==='C')await see('初步观察')
-    if(form==='D'){
-      await snap('report-d')
-      await page.locator('.metric').nth(2).getByRole('button',{name:'数据明细'}).click()
-      await page.locator('.metric').nth(2).locator('table').waitFor()
-      assert.equal(await page.locator('.metric').nth(2).locator('tbody tr').nth(1).locator('td').last().textContent(),'11 / 14')
-      await page.pdf({path:folder+'/report.pdf',preferCSSPageSize:true})
-      await page.setViewportSize({width:390,height:844})
-      await snap('report-phone')
-      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
-    }
-    assert.deepEqual(errors,[])
+  const order=['sart','flanker','reading','switch','two_back','search']
+  const focus=1
+  await enter(order[0],focus)
+  for(const [i,id] of order.entries())await task(id,'A',true,order[i+1])
+  await see('六项评估已完成')
+  const highlight=await page.locator('.highlights p').first().innerText()
+  assert.ok(highlight.includes(goals[focus])&&highlight.includes(tasks[ids[focus]].title))
+  assert.equal(await page.locator('.metric h3').count(),7)
+  assert.equal(await page.locator('.breakdown').count(),7)
+  assert.equal(await page.locator('.bar-track').count(),11)
+  assert.doesNotMatch(await readout(),/只与自己的历史记录比较|四套题本的题量|全程顺利|结束确认|A、B|B 确认|复测/)
+  const s=await session()
+  console.log('One assessment including survey, interruption and breaks (seconds)',(s.completed-s.start)/1000)
+  assert.ok(s.completed-s.start<420000)
+  await snap('report')
+  assert.ok((await readout()).includes('该按时跟上了 24 / 24 次。'))
+  assert.equal(s.results.sart.data.length,36)
+  await page.locator('.metric').nth(2).getByRole('button',{name:'数据明细'}).click()
+  const contrast=page.locator('.metric').nth(2)
+  assert.equal(await contrast.locator('.tablebox tbody tr').nth(1).locator('td').last().textContent(),'8 / 14')
+  assert.equal(await contrast.locator('.mistake-list tbody tr').count(),6)
+  await page.pdf({path:folder+'/report.pdf',preferCSSPageSize:true})
+  await page.setViewportSize({width:390,height:844})
+  await snap('report-phone')
+  await contrast.locator('.mistake-list summary').click()
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+  await page.setViewportSize({width:1366,height:820})
+  await page.locator('.report .summary .primary').click()
+  await snap('train')
+  await alternateTraining()
+  await page.locator('.goal').nth(0).click()
+  await click('选定并开始')
+  for(let i=0;i<3;i++){
+    await run(20100)
+    await click('走神后回来了')
   }
+  await click('结束本轮训练')
+  await click('结束本轮')
+  assert.equal(await page.locator('.goal').count(),6)
+  assert.equal((await state()).logs.length,6)
+  await page.reload()
+  await see('基线评估已完成')
+  assert.equal(await button('开始评估').count(),0)
+  assert.equal(await page.locator('.outline .completed').count(),6)
+  await click('查看个人报告')
+  await see('六项评估已完成')
+  assert.equal((await state()).series.length,1)
+  assert.deepEqual(errors,[])
   await checkTouch()
-  console.log('A/B/C/D + retests + training + touch passed')
+  console.log('Direct report, automatic answers, input guard, training and touch passed')
 } catch(e){
   console.log((await readout()).slice(0,400))
   await snap('failure')

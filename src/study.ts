@@ -1,4 +1,4 @@
-import { forms, ids, meta, totalMs, type Form, type Task } from './bank.ts'
+import { ids, meta, totalMs, type Form, type Task } from './bank.ts'
 import type { Attempt } from './scoring.ts'
 
 export const storageKey = 'suibian.focus-zh-1.0'
@@ -41,9 +41,6 @@ export function ongoing(study: Study) {
   return last && !last.completed ? last : undefined
 }
 export function complete(study: Study) { return study.series.filter(s => s.completed) }
-export function nextForm(study: Study): Form | undefined {
-  return forms[complete(study).length]
-}
 export function startSession(form: Form, goal: number, week: string[], energy: string, changed: boolean, start=Date.now()): Session {
   return {form, goal, week, energy, changed, start, deadline:start+totalMs, results: {}, issues: [], post: []}
 }
@@ -58,7 +55,9 @@ export function updateSession(study: Study, session: Session): Study {
   return {...study, series: [...prev, session]}
 }
 export function record(s: Session, id: Task, attempt: Attempt): Session {
-  return { ...s, selected:undefined, active: undefined, pending: undefined, summary:id, results: {...s.results,[id]: attempt} }
+  const results={...s.results,[id]:attempt}
+  const completed=ids.every(t=>results[t])?attempt.at:undefined
+  return {...s,selected:undefined,active:undefined,pending:undefined,results,completed,summary:completed?undefined:id}
 }
 export function breakDue(s:Session) {
   return !s.breakTaken && Object.keys(s.results).length===3
@@ -73,19 +72,19 @@ export function invalidate(s: Session, id: Task, reason: string) {
   delete results[id]
   return {...s, selected:id, active: undefined, pending: undefined, summary:undefined, results, issues: [...s.issues, {id, reason, at: Date.now(), attempt}]}
 }
-export function finish(s: Session, reasons: Partial<Record<Task, string>>): Session {
-  if (nextTask(s)) throw Error('还有未完成的项目')
-  const affected = ids.filter(id => reasons[id])
-  if (affected.length === 0) return {...s, completed: Date.now(), post: [...s.post,meta.state_post[0]]}
-  const after = affected.reduce((state, id) => invalidate(state,id,reasons[id]!),s)
-  return {...after, post: [...s.post,...new Set(affected.map(id => reasons[id]!))]}
-}
 export function readStudy(key=storageKey): Study {
   const raw = localStorage.getItem(key)
   if (!raw) return emptyStudy()
   const study: Study = JSON.parse(raw)
   if (!Array.isArray(study.series) || !Array.isArray(study.logs)) throw Error('记录格式不符')
   const current = ongoing(study)
+  // Older versions could leave all six results waiting for the closing questionnaire.
+  if(current && !nextTask(current)){
+    const completed=Math.max(current.start,...ids.map(id=>current.results[id]!.at))
+    const updated=updateSession(study,{...current,completed,summary:undefined})
+    localStorage.setItem(key,JSON.stringify(updated))
+    return updated
+  }
   if (current?.active) {
     const updated = updateSession(study, invalidate(current, current.active, abandoned))
     localStorage.setItem(key, JSON.stringify(updated))
@@ -102,19 +101,3 @@ function day(ms: number) {
   return Date.UTC(d.getFullYear(),d.getMonth(),d.getDate()) / 86400000
 }
 export function sameDay(ms: number) { return day(Date.now()) === day(ms) }
-export function dateRange(ms: number) {
-  const at = (offset: number) => {
-    const d = new Date(ms)
-    d.setDate(d.getDate() + offset)
-    return dateText(+d)
-  }
-  return at(1) + ' 至 ' + at(3)
-}
-export function available(study: Study): boolean {
-  if (ongoing(study)) return true
-  const next = nextForm(study)
-  if (next === 'A') return true
-  if (!next) return false
-  if (next === 'C') return Boolean(study.plan?.finished)
-  return day(Date.now()) > day(latest(study)!.completed!)
-}

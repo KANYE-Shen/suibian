@@ -3,12 +3,12 @@ import assert from 'node:assert/strict'
 import { ids, meta, trials, forms, texts, durationMs, tasks, hasThree } from '../src/bank.ts'
 import { scoreTimed, measure, singleKey, tally, type Response } from '../src/scoring.ts'
 
-test('用时与默认顺序', () => {
+test('各题均等到超时时的作答与反馈时长，不含准备提示', () => {
   assert.deepEqual(ids,meta.order)
   for (const practice of [false,true]) {
     const durations = ids.flatMap(t => t === 'reading' ? [] : [durationMs(t,practice)])
-    assert.deepEqual(durations,practice ? [7500,12000,21600,20000,18000] : [45000,42000,43200,44000,46000])
-    assert.equal(durations.reduce((n,x)=>n+x),practice ? 79100 : 220200)
+    assert.deepEqual(durations,practice ? [9420,12160,21760,22560,17280] : [56520,42560,43520,49120,44160])
+    assert.equal(durations.reduce((n,x)=>n+x),practice ? 83180 : 235880)
   }
 })
 const keys = ['BDACBD','CADBCA','DBCADB','ACBDAC']

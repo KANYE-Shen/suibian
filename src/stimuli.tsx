@@ -15,12 +15,11 @@ function Arrows({row}:{row:string}) {
   return <div className="arrows" aria-label={row}>{[...row].map((x,i)=>x==='←'?<ArrowLeft key={i}/>:<ArrowRight key={i}/>)}</div>
 }
 export function Stimulus({frame,t}:{frame:Frame;t?:Trial}){
-  if(frame.phase==='空屏') return null
   if(frame.phase==='遮罩') {
     if (t && 'letter' in t) return <><span className="point"/>{!t.answer && <span className="watch">只看</span>}</>
     return <span className="crossed"/>
   }
-  if (frame.phase!=='题目' || !t) return <span className="prepare">{frame.phase}</span>
+  if ((frame.phase!=='题目' && frame.phase!=='反馈') || !t) return <span className="prepare">{frame.phase}</span>
   if ('size_level' in t) return <span className="digit" style={{fontSize:tasks.sart.size_px[t.size_level-1]}}>{t.digit}</span>
   if ('arrows' in t) return <Arrows row={t.arrows}/>
   if ('cells' in t) return <SearchGrid cells={t.cells}/>

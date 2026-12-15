@@ -27,7 +27,7 @@ export const dimensions: Dimension[] = [
     fields:[['commission','该停时误按',5],['mean','正确反应均值','ms'],['omission','该按时漏按',40]],
     explain:'误按减少时也要看速度和漏按。整体放慢可能是作答更谨慎。'},
   {name:'抗干扰',id:'flanker',main:'bHit',fields:contrast('一致','冲突'),higher:acc,lower:speed,
-    explain:'只比较答对题的反应时间。正值表示两侧方向与中间相反时，用时更长。'},
+    explain:'只比较答对题的反应时间。'},
   {name:'视觉搜索',id:'search',main:'bMiss',higher:['aHit','bHit','aAbsentHit','bAbsentHit'],
     lower:['aMiss','bMiss','aFalse','bFalse','aAllTimeout','bAllTimeout',...speed],
     fields:[

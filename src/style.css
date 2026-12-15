@@ -204,7 +204,7 @@ main.measure {max-width:870px}
 .segments {display:flex;gap:12px}
 .segments label {position:relative;display:flex;flex:1 0 auto;padding:0 8px;justify-content:center;min-height:46px;align-items:center;
   font-size:15px;border-radius:16px;box-shadow:var(--near)}
-.segments label:has(:checked),.quiz label:has(:checked),.reasons label:has(:checked) {
+.segments label:has(:checked) {
   color:var(--accent);font-weight:600;box-shadow:var(--pressed)
 }
 
@@ -277,12 +277,11 @@ kbd {font-family:inherit;font-size:15px;font-weight:500;box-shadow:var(--near);b
 }
 .live-feedback {position:absolute;bottom:5svh;width:min(730px,90%);color:var(--ink)}
 .reaction,.keys,.scoreline,.scoreline span,.keys kbd,.verdict {display:flex;align-items:center;gap:8px}
-.reaction {display:grid;grid-template-columns:1fr auto;min-height:48px;margin-bottom:18px}
+.reaction {justify-content:center;min-height:48px;margin-bottom:16px}
 .keys {gap:12px;font-size:15px;color:var(--muted)}
 .keys kbd {min-width:58px;min-height:40px;justify-content:center;color:var(--ink)}
 .keys svg,.verdict svg {width:19px;height:19px}
-.keys .hit,.quiz label.hit,.quiz label.hit:has(:checked) {color:var(--positive);box-shadow:var(--pressed)}
-.keys .miss,.quiz label.miss,.quiz label.miss:has(:checked) {color:var(--negative);box-shadow:var(--pressed)}
+.keys [data-pressed=true] {box-shadow:var(--pressed)}
 .verdict {font-weight:600}
 .positive,.quiz p.positive,.scoreline span:first-child {color:var(--positive)}
 .negative,.quiz p.negative,.scoreline span:last-child {color:var(--negative)}
@@ -303,11 +302,7 @@ progress::-moz-progress-bar {background:var(--accent)}
 .mistake-list td:nth-child(2) {white-space:normal;font-size:17px}
 .instructions .progress-panel {margin:20px 0}
 .live .quiz {margin:76px auto 32px}
-.live .quiz .actions {margin:16px 0;padding:0;border:0}
-.live .quiz>p {font-size:16px;line-height:1.6;margin-top:12px}
-
-
-.live .quiz label:has(:disabled){cursor:default}
+.live .quiz>p {margin:16px 0}
 .prepare {font-size:36px;font-weight:600}
 .digit {font:500 78px/1 Arial,sans-serif}
 .crossed {position:relative;display:grid;place-items:center;width:82px;height:82px;border:4px solid;border-radius:50%}
@@ -330,19 +325,18 @@ progress::-moz-progress-bar {background:var(--accent)}
 .passage {margin:110px auto 60px}
 .passage>p {font-size:22px;line-height:2.1;color:var(--ink);text-align:justify}
 .quiz legend {padding:18px 0 22px;font-size:24px}
-.quiz label,.reasons label {display:flex;align-items:center;box-shadow:var(--near);min-height:54px;padding:12px 20px;gap:15px;border-radius:16px}
-.quiz label+label {margin-top:16px}
-.quiz label b {font-family:Arial;color:var(--muted)}
-.reasons {display:grid;grid-template-columns:repeat(2,1fr);gap:16px;margin:24px 0}
-.affected {display:flex;align-items:center;justify-content:space-between;min-height:58px;border-bottom:1px solid var(--line)}
-.affected label {display:flex;align-items:center;gap:12px;min-height:44px}
+.quiz fieldset button {display:flex;width:100%;justify-content:flex-start;box-shadow:var(--near);min-height:54px;padding:12px 20px;gap:15px;border-radius:16px;white-space:normal;text-align:left}
+.quiz fieldset button+button {margin-top:16px}
+.quiz fieldset button b {font-family:Arial}
+.quiz .chosen {box-shadow:var(--pressed);font-weight:600}
+.quiz progress {margin-top:28px}
 select {width:auto;min-height:44px;max-width:100%}
 option {background:var(--base)}
 .task-choice {display:inline-flex;align-items:center;gap:12px;color:var(--muted);font-size:15px}
 .task-choice select {color:var(--ink);font-weight:600}
 .task-heading {flex-wrap:wrap}
 
-/* Longitudinal report */
+/* Personal report */
 .summary {display:flex;gap:28px;padding:0 0 30px;border-bottom:1px solid var(--line);align-items:center}
 .summary div {flex:1;min-width:0}
 .summary img {width:142px}
@@ -353,6 +347,8 @@ option {background:var(--base)}
 .report-main {display:grid;grid-template-columns:210px minmax(0,1fr);gap:52px}
 .report-main aside {position:sticky;top:20px;align-self:start}
 .report-main aside h2 {font-size:19px}
+.report-main aside .logitem {align-items:center;justify-content:flex-start;gap:8px}
+.metric .mistake-list {margin-top:12px}
 .metric {padding:0 0 30px;margin-bottom:26px;border-bottom:1px solid var(--line)}
 .metric small {display:inline-block;font-size:14px;margin-left:14px}
 .metric>p {margin:12px 0}
@@ -441,7 +437,7 @@ summary {padding:14px 0;min-height:48px;border-bottom:1px solid var(--line)}
 .recall {grid-template-columns:repeat(3,72px)}
 .training-shape {width:85px;height:85px;border:4px solid}
 .training-shape.round {border-radius:50%}
-.training-shape.solid {background:var(--ink)}
+.training-shape.solid {background:currentColor}
 
 @media(max-width:1100px) {
   .access:not(.exit-admin) {position:absolute;right:0;bottom:14px}
@@ -494,7 +490,7 @@ summary {padding:14px 0;min-height:48px;border-bottom:1px solid var(--line)}
   .highlights {flex-direction:column;gap:14px}
 }
 @media(max-width:760px) {
-  .reaction {display:flex;flex-direction:column;gap:10px;justify-content:flex-start;min-height:84px;margin-bottom:4px}
+
   .live-feedback {bottom:3svh}
   .keys {font-size:14px}
   .test-bar {flex-wrap:wrap;gap:6px}
@@ -569,8 +565,8 @@ summary {padding:14px 0;min-height:48px;border-bottom:1px solid var(--line)}
   .rule {font-size:17px}
   .rule strong {font-size:20px}
   .arrows svg {width:52px;height:52px}
-  .reasons {gap:12px}
-  .reasons label {padding:8px;gap:7px}
+
+
   .passage>p {font-size:19px}
   .logitem {flex-wrap:wrap}
   .test-bar>div {gap:8px}
@@ -628,13 +624,34 @@ summary {padding:14px 0;min-height:48px;border-bottom:1px solid var(--line)}
   .stimulus.sart {height:98px}
   .sart .digit {transform:scale(.8)}
   .switch .sweep-timer {top:-35px}
-  .reaction {display:grid;grid-template-columns:auto auto;min-height:40px;justify-content:space-between}
+
   .keys,.verdict {font-size:13px}
   .rule strong {bottom:100%}
   .rule .digit {font-size:55px}
   .arena .search-grid {width:min(70vw,calc(100svh - 185px))}
 }
-/* Feedback is confined to controls, never to timed stimuli. */
+/* One feedback interval precedes the next question. Only correct answers tint the page. */
+.answer-cue {position:fixed;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+:root:has(.answer-cue[data-feedback=correct]) {animation:grass 320ms linear}
+@keyframes grass {
+  0% {background-color:var(--base);animation-timing-function:cubic-bezier(.2,.9,.34,1.45)}
+  24% {background-color:#a4df78;animation-timing-function:linear}
+  96%,100% {background-color:var(--base)}
+}
+:is(.arena,.quiz,.exercise):has(.answer-cue[data-feedback=wrong]) :is(.question-ink,.chosen) {
+  color:#c42536;animation:nudge 280ms ease-out
+}
+@keyframes nudge {
+  0%,100% {translate:0}
+  18% {translate:-5px 0}
+  38% {translate:5px 0}
+  58% {translate:-3px 0}
+  78% {translate:2px 0}
+}
+@media(prefers-reduced-motion:reduce){
+  :root:has(.answer-cue[data-feedback=correct]) {animation:none;background-color:color-mix(in srgb,#a4df78 55%,var(--base))}
+  :is(.arena,.quiz,.exercise):has(.answer-cue[data-feedback=wrong]) :is(.question-ink,.chosen) {animation:none}
+}
 @keyframes shake {
   0%,100% {transform:translateX(0)}
   10%,50% {transform:translateX(-10px)}

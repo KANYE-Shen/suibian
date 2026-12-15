@@ -1,5 +1,7 @@
+import {useLayoutEffect, useRef, useState} from 'react'
+import {inputGuard, type Frame, type Verdict} from './timing.ts'
 import {ArrowLeft,ArrowRight,Check,Clock3,Space,X} from 'lucide-react'
-import {texts,no, type Trial, type Timed, type Task, type Form} from './bank.ts'
+import {feedbackMs,texts,no, type Trial, type Timed, type Task, type Form} from './bank.ts'
 import {correct,graded,tally,type Attempt,type Response} from './scoring.ts'
 
 type Totals={done:number;right:number;wrong:number}
@@ -18,7 +20,7 @@ function pressedName(key?:string|null) {
   if(key==='right')return '右键'
   return '未按'
 }
-function Verdict({item,response}:{item:Trial;response:Response}){
+function LastAnswer({item,response}:{item:Trial;response:Response}){
   const ok=correct(item,response)
   const missed=!response&&!ok
   const title='size_level' in item ? '数字 '+item.digit+' · ' : ''
@@ -32,32 +34,47 @@ function Verdict({item,response}:{item:Trial;response:Response}){
     {title}{detail}{!graded(item)?'（参照）':''}
   </span>
 }
-function KeyHints({id,item,answer}:{id:Timed;item:Trial;answer?:Response}){
-  if(!item) return null
-  const state=(key:string)=>answer?.key===key?(correct(item,answer)?'hit':'miss'):''
-  if(id==='sart')return <div className="keys"><kbd className={state('press')}><Space/>空格</kbd></div>
-  if(!item.answer)return <div className="keys">记住这个字母，暂时不按</div>
-  if('rule' in item)return <div className="keys">
-    <kbd className={state('left')}><ArrowLeft/></kbd><span>{item.transition==='start'?'首题作参照':'看上方提示'}</span>
-    <kbd className={state('right')}><ArrowRight/></kbd>
-  </div>
-  const words=id==='search'?['没有 T','有 T']:id==='two_back'?['不同','相同']:['向左','向右']
-  return <div className="keys"><kbd className={state('left')}><ArrowLeft/>{words[0]}</kbd>
-    <kbd className={state('right')}>{words[1]}<ArrowRight/></kbd></div>
+// Discrete answers (reading and daily practice) share the keyboard tasks' lockout.
+export function useAnswer(step:string|number){
+  const [verdict,show]=useState<Verdict>()
+  const [accepts]=useState(inputGuard)
+  const onset=useRef(0)
+  const timer=useRef<number|undefined>(undefined)
+  useLayoutEffect(()=>{
+    onset.current=performance.now()
+    return ()=>{window.clearTimeout(timer.current);timer.current=undefined}
+  },[step])
+  function respond(ok:boolean,advance:()=>void,automatic=false){
+    if((!automatic&&!accepts(performance.now(),onset.current))||timer.current!==undefined)return
+    show(ok?'correct':'wrong')
+    timer.current=window.setTimeout(()=>{
+      timer.current=undefined
+      show(undefined)
+      advance()
+    },feedbackMs)
+    return true
+  }
+  return {verdict,respond}
 }
-export function LiveFeedback({id,seq,index,data,practice}:{id:Timed;seq:Trial[];index:number;data:Response[];practice:boolean}){
-  const item=seq[index]
-  const previous=data.length-1
-  const last=seq[previous]
-  const totals=tally(seq,data)
+export function Cue({verdict}:{verdict?:Verdict}){
+  return <span className="answer-cue" role="status" data-feedback={verdict}>{verdict==='correct'?'答对':verdict?'答错':''}</span>
+}
+
+function KeyHints({id,item,press}:{id:Timed;item?:Trial;press?:Frame['press']}){
+  if(!item) return null
+  if(id==='sart')return <div className="keys"><kbd data-pressed={!!press}><Space/>空格</kbd></div>
+  if(!item.answer)return null
+  const words=id==='search'?['没有 T','有 T']:id==='two_back'?['不同','相同']:id==='switch'?['','']:['向左','向右']
+  return <div className="keys"><kbd data-pressed={press==='left'}><ArrowLeft/>{words[0]}</kbd>
+    {'transition' in item && item.transition==='start' && <span>首题作参照</span>}
+    <kbd data-pressed={press==='right'}>{words[1]}<ArrowRight/></kbd></div>
+}
+export function LiveFeedback({id,seq,frame}:{id:Timed;seq:Trial[];frame:Frame}){
   return <div className="live-feedback">
     <div className="reaction">
-      <KeyHints id={id} item={item} answer={data[index]}/>
-      {last && last.answer?
-        <Verdict item={last} response={data[previous]}/>:
-        <span className="small">{item && !item.answer?'只看，不计分':practice?'练习':'正式作答'}</span>}
+      {frame.phase!=='重新开始记'&&<KeyHints id={id} item={seq[frame.index]} press={frame.press}/>}
     </div>
-    <Progress totals={totals} total={seq.length}/>
+    <progress aria-label="作答进度" value={Math.max(0,frame.index+Number(frame.phase==='反馈'))} max={seq.length}/>
   </div>
 }
 
@@ -71,6 +88,24 @@ function describe(item:Trial,seq:Trial[],i:number) {
   if ('arrows' in item)return item.arrows
   return (item.rule==='parity'?'看单双':'比大小')+'，'+item.digit
 }
+export function MistakeList({attempt,form,filter}:{attempt:Attempt;form:Form;filter?:'hold'|'press'}){
+  const {data,sequence:seq}=attempt
+  if(Array.isArray(data)&&!seq)return null
+  const mistakes=Array.isArray(data)?data.flatMap((r,i)=>{
+    const t=seq![i]
+    if((filter&&filter!==t.answer)||!graded(t)||correct(t,r))return []
+    return [{num:i+1,question:describe(t,seq!,i),given:pressedName(r?.key),expected:pressedName(t.answer)}]
+  }):texts(form).questions.flatMap((q,i)=>q.answer===data.answers[i]?[]:
+    [{num:i+1,question:q.question,given:data.answers[i],expected:q.answer}])
+  if(!mistakes.length)return null
+  return <details className="mistake-list">
+      <summary>查看 {mistakes.length} 道错题</summary>
+      <div className="review"><table><thead><tr><th>题号</th><th>题目</th><th>你的答案</th><th>正确答案</th></tr></thead>
+        <tbody>{mistakes.map(row=><tr key={row.num}><td>{no(row.num-1)}</td><td>{row.question}</td>
+          <td>{row.given}</td><td>{row.expected}</td></tr>)}</tbody>
+      </table></div>
+    </details>
+}
 export function Result({id,attempt,form}:{id:Task;attempt:Attempt;form:Form}){
   const {data,sequence:seq,metrics:m}=attempt
   if(Array.isArray(data)&&!seq)return null
@@ -79,12 +114,6 @@ export function Result({id,attempt,form}:{id:Task;attempt:Attempt;form:Form}){
   }
   const {right,wrong,unscored,missed,done}=totals
   const finalQuestion=texts(form).questions.at(-1)!
-  const mistakes=Array.isArray(data)?data.flatMap((r,i)=>{
-    const t=seq![i]
-    if(!graded(t)||correct(t,r))return []
-    return [{num:i+1,question:describe(t,seq!,i),given:pressedName(r?.key),expected:pressedName(t.answer)}]
-  }):texts(form).questions.flatMap((q,i)=>q.answer===data.answers[i]?[]:
-    [{num:i+1,question:q.question,given:data.answers[i],expected:q.answer}])
   return <>
     <progress aria-label="作答进度" value={done} max={done}/>
     <div className="result-totals">
@@ -93,7 +122,7 @@ export function Result({id,attempt,form}:{id:Task;attempt:Attempt;form:Form}){
       <span>正确率<b>{Math.round(right/(right+wrong)*100)}%</b></span>
     </div>
     <div className="last-answer">
-      {Array.isArray(data)?<Verdict item={seq![done-1]} response={data[done-1]}/>:
+      {Array.isArray(data)?<LastAnswer item={seq![done-1]} response={data[done-1]}/>:
         <span className={data.answers.at(-1)===finalQuestion.answer?'positive':'negative'}>
           <b>最后一题{data.answers.at(-1)===finalQuestion.answer?'答对了':'答错了，正确答案是 '+finalQuestion.answer}。</b>
           {finalQuestion.explanation}
@@ -103,12 +132,6 @@ export function Result({id,attempt,form}:{id:Task;attempt:Attempt;form:Form}){
       <p>阅读用时 {Math.round(m.readMs!/1000)} 秒。两次阅读状态不计分。</p>:
       <p>{unscored>0?(id==='two_back'?'每组前两个字母只看，':'首题只作参照，')+'共 '+(done-unscored)+' 题计分。':''}
         答错 {wrong} 题，其中超时 {missed} 题。</p>}
-    {mistakes.length>0 && <details className="mistake-list">
-      <summary>查看 {mistakes.length} 道错题</summary>
-      <div className="review"><table><thead><tr><th>题号</th><th>题目</th><th>你的答案</th><th>正确答案</th></tr></thead>
-        <tbody>{mistakes.map(row=><tr key={row.num}><td>{no(row.num-1)}</td><td>{row.question}</td>
-          <td>{row.given}</td><td>{row.expected}</td></tr>)}</tbody>
-      </table></div>
-    </details>}
+    <MistakeList attempt={attempt} form={form}/>
   </>
 }

@@ -1,14 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Coffee, LogOut, RotateCcw } from 'lucide-react'
-import { ids, meta, no, tasks, texts, trials, totalMs, type Form, type Passage, type Task, type Timed, type Trial } from './bank.ts'
+import { meta, tasks, texts, trials, totalMs, type Form, type Passage, type Task, type Timed, type Trial } from './bank.ts'
 import { measure, type Observations, type Reading, type Response } from './scoring.ts'
-import { abandoned, breakDue, continueAfterSummary, finish, interrupted, invalidate, misunderstood, nextTask, record, remaining, stutter, type Session } from './study.ts'
-import { beginMs, prepareMs, runClock, type Frame } from './timing.ts'
-import { Brand, Budget, Completed, Next, Stage, TaskGrid, useBudget } from './ui.tsx'
+import { abandoned, breakDue, continueAfterSummary, interrupted, invalidate, misunderstood, nextTask, record, remaining, stutter, type Session } from './study.ts'
+import { beginMs, inputGuard, prepareMs, runClock, type Frame } from './timing.ts'
+import { Brand, Budget, Completed, Next, TaskGrid, useBudget } from './ui.tsx'
 import { Instructions, Review, Stimulus } from './stimuli.tsx'
 import { SweepTimer } from './SweepTimer.tsx'
-import {LiveFeedback,Progress,Result} from './Feedback.tsx'
+import {Cue,LiveFeedback,Result,useAnswer} from './Feedback.tsx'
 
 function Rest({until,done}:{until:number;done:()=>void}){
   const remaining=()=>Math.max(0,Math.ceil((until-Date.now())/1000))
@@ -24,11 +24,12 @@ function Rest({until,done}:{until:number;done:()=>void}){
   </section>
 }
 
-function ReadingTask({passage,done}:{passage:Passage;done:(d:Reading)=>void}) {
+function ReadingTask({passage,done,onFinal}:{passage:Passage;done:(d:Reading)=>void;onFinal:()=>void}) {
   const [phase,show]=useState<'准备'|'开始'|'text'|'probe'|'quiz'>('准备')
   const [index,move]=useState(0)
   const [choice,set]=useState('')
-  const [revealed,reveal]=useState(false)
+  const [ready]=useState(inputGuard)
+  const {verdict,respond}=useAnswer(phase+index)
   const entered=useRef(0)
   const record=useRef<Reading>({answers:[],paragraphMs:[],probes:[]})
   useEffect(()=>{
@@ -37,7 +38,7 @@ function ReadingTask({passage,done}:{passage:Passage;done:(d:Reading)=>void}) {
     return ()=>{clearTimeout(first);clearTimeout(second)}
   },[])
   useLayoutEffect(()=>{
-    if(phase==='text') entered.current=performance.now()
+    entered.current=performance.now()
     window.scrollTo(0,0)
   },[index,phase])
   function advance() {
@@ -45,99 +46,68 @@ function ReadingTask({passage,done}:{passage:Passage;done:(d:Reading)=>void}) {
     else {move(0);show('quiz')}
   }
   function flip(){
+    if(!ready(performance.now(),entered.current))return
     record.current.paragraphMs.push(performance.now()-entered.current)
     if(passage !== texts('practice') && tasks.reading.probe_after_paragraphs.includes(index+1)) show('probe')
     else advance()
   }
-  function submit() {
-    if (!choice) return
-    if(phase==='probe') {record.current.probes.push(choice);set('');advance();return}
-    if(!revealed){
-      record.current.answers.push(choice)
-      if(index===passage.questions.length-1){done(record.current);return}
-      reveal(true)
-      return
-    }
-    set('');reveal(false)
-    move(index+1)
-  }
   const q=passage.questions[index]
   const isProbe=phase==='probe'
+  function choose(value:string){
+    if(isProbe){
+      if(!ready(performance.now(),entered.current))return
+      record.current.probes.push(value)
+      advance()
+      return
+    }
+    if(respond(value===q.answer,()=>{
+      record.current.answers.push(value)
+      if(index===passage.questions.length-1){done(record.current);return}
+      set('');move(index+1)
+    })){
+      if(index===passage.questions.length-1)onFinal()
+      set(value)
+    }
+  }
   if(phase==='准备'||phase==='开始') return <div className="arena"><span className="prepare">{phase}</span></div>
-  if(phase==='text') return <article className="passage">
+  if(phase==='text')return <article className="passage">
     <h1>{passage.title}</h1><p>{passage.paragraphs[index]}</p>
     <progress aria-label="阅读进度" value={index} max={passage.paragraphs.length}/>
     <div className="actions"><span>读完后不能回看</span>
       <Next onClick={flip}>{index+1===passage.paragraphs.length?'读完了':'下一段'}</Next></div>
   </article>
   const opts = isProbe ? tasks.reading.options.map(v=>[v,v]) : Object.entries(q.options)
-  const answered=record.current.answers.length
-  const right=record.current.answers.filter((v,i)=>v===passage.questions[i].answer).length
   return <section className="passage quiz" key={phase+index}>
+    <Cue verdict={verdict}/>
     <div className="eyebrow">{isProbe?'阅读状态':'单选题'}</div>
     <fieldset>
-      <legend>{isProbe?tasks.reading.probe:q.question}</legend>
-      {opts.map(([k,v])=><label key={k} className={revealed?(k===q.answer?'hit':k===choice?'miss shake':''):'hover-lift'}>
-        <input type="radio" name="choice" disabled={revealed} checked={choice===k} onChange={()=>set(k)}/>
-        {!isProbe&&<b>{k}</b>}{v}</label>)}
+      <legend className="question-ink">{isProbe?tasks.reading.probe:q.question}</legend>
+      {opts.map(([k,v])=><button key={k} className={choice===k?'chosen':'hover-lift'}
+        onKeyDown={e=>{if(e.repeat)e.preventDefault()}} onClick={()=>choose(k)}>
+        {!isProbe&&<b>{k}</b>}{v}</button>)}
     </fieldset>
-    {revealed && <p role="status" className={choice===q.answer?'positive':'negative'}>
-      <b>{choice===q.answer?'答对了':'答错了，正确答案是 '+q.answer}。</b>{q.explanation}</p>}
-    <div className="actions"><span>{isProbe?'按真实感受选择，不计分。':''}</span><Next onClick={submit} disabled={!choice}>
-      {isProbe?'继续':!revealed?'提交答案':'下一题'}</Next></div>
-    {!isProbe && <Progress total={passage.questions.length} totals={{done:answered,right,wrong:answered-right}}/>}
+    {isProbe?<p className="small">按真实感受选择，不计分。</p>:
+      <progress aria-label="作答进度" value={index+Number(!!verdict)} max={passage.questions.length}/>}
   </section>
 }
-function TimedTask({id,form,done,lag}:{id:Timed;form:Form|'practice';done:(data:Response[],sequence:Trial[])=>void;lag:()=>void}){
-  const [frame,setFrame] = useState<Frame>({at:0,phase:'准备',index:-1})
-  const [responses,mark]=useState<Response[]>([])
+function TimedTask({id,form,done,lag,onFinal}:{id:Timed;form:Form|'practice';done:(data:Response[],sequence:Trial[])=>void;lag:()=>void;onFinal:()=>void}){
+  const [frame,setFrame]=useState<Frame>({phase:'准备',index:-1})
   const [list]=useState(()=>trials(form,id))
-  const hooks = useRef({done,lag})
-  hooks.current = {done,lag}
-  useLayoutEffect(()=> runClock(id,list,f=>flushSync(()=>setFrame(f)),
-    data=>hooks.current.done(data,list),()=>hooks.current.lag(),mark),[id,list])
+  const hooks = useRef({done,lag,onFinal})
+  hooks.current = {done,lag,onFinal}
+  useLayoutEffect(()=>runClock(id,list,f=>flushSync(()=>setFrame(f)),
+    data=>hooks.current.done(data,list),()=>hooks.current.lag(),()=>hooks.current.onFinal()),[id,list])
   const active=frame.phase==='题目'||frame.phase==='遮罩'
   const visible=id==='sart'?tasks.sart.digit_ms:id==='two_back'?tasks.two_back.letter_ms:undefined
   return <div className="arena" data-phase={frame.phase}>
-    <div className={'stimulus '+(active?id:'')}>
+    <Cue verdict={frame.verdict}/>
+    <div className={'stimulus question-ink '+(active||frame.verdict?id:'')}>
       <Stimulus frame={frame} t={list[frame.index]}/>
       {active && <SweepTimer key={frame.index} duration={tasks[id].window_ms} visible={visible}/>}
       {frame.phase==='重新开始记' && <SweepTimer duration={tasks.two_back.between_blocks_ms}/>}
     </div>
-    <LiveFeedback id={id} seq={list} index={frame.index} data={responses} practice={form==='practice'}/>
+    <LiveFeedback id={id} seq={list} frame={frame}/>
   </div>
-}
-
-function Post({session,save}:{session:Session;save:(s:Session)=>void}){
-  const [issues,set]=useState<Partial<Record<Task,string>>>({})
-  const [state,choose]=useState('')
-  const [error,fail]=useState('')
-  const [smooth,...other]=meta.state_post
-  const chosen=Object.values(issues).filter(Boolean).length
-  function change(v:string){
-    choose(v);fail('')
-    if(v===smooth)set({})
-  }
-  return <section className="instructions post">
-    <div className="eyebrow">六项任务已完成</div>
-    <h1>这次过程顺利吗？</h1>
-    <p>如果某项受到影响，只需重做那一项。</p>
-    <div className="reasons">{meta.state_post.map(s=>
-      <label key={s} className="hover-lift"><input type="radio" name="post" onChange={()=>change(s)} checked={state===s}/>{s}</label>)}</div>
-    {state && state!==smooth && <>
-      <h3>哪些项目需要重测？</h3>
-      {ids.map((id,i)=><div className="affected" key={id}><label>
-        <input type="checkbox" checked={Boolean(issues[id])} onChange={ev=>{set({...issues,[id]:ev.target.checked?state:''});fail('')}}/>
-        {no(i)}　{tasks[id].title}</label>
-        {issues[id] && <select aria-label={tasks[id].title+'原因'} value={issues[id]} onChange={ev=>set({...issues,[id]:ev.target.value})}>{other.map(v=><option key={v}>{v}</option>)}</select>}
-      </div>)}
-    </>}
-    <div className="actions"><span role="alert">{error}</span>
-      <Next disabled={!state} onClick={()=>{
-        if(state!==smooth && !chosen){fail('请选择受影响的项目。');return}
-        save(finish(session,issues))
-      }}>{chosen?'保存并重测':'查看报告'}</Next></div>
-  </section>
 }
 
 type Screen='intro'|'practice'|'review'|'formal'|'stopped'
@@ -149,7 +119,13 @@ export function Assessment({session,save,exit,preview,practiced}:{session:Sessio
   const options=remaining(session)
   function choose(selected:Task){save({...session,selected})}
   const seconds=useBudget(!preview && id?session.deadline:undefined)
-  const expired=seconds===0
+  // The last response, not the end of its animation, determines whether the deadline was met.
+  const finalAt=useRef(0)
+  const expired=seconds===0&&!finalAt.current
+  function onFinal(){
+    const now=Date.now()
+    if(!session.deadline||now<=session.deadline)finalAt.current=now
+  }
   const live=screen==='formal'||screen==='practice'
   const guard=useRef(false)
   function change(s:Screen) {show(s);window.scrollTo(0,0)}
@@ -161,19 +137,20 @@ export function Assessment({session,save,exit,preview,practiced}:{session:Sessio
   }
   function stop(reason:string){
     if(guard.current||!id||!live) return
+    finalAt.current=0
     guard.current=true
     if(screen==='formal') save(invalidate(session,id,reason))
     setStopped(reason);change('stopped')
   }
   function done(data:Observations,sequence?:Trial[]){
     if(guard.current||!id) return
-    if(!preview && session.deadline && Date.now()>session.deadline)return
+    const at=finalAt.current||Date.now()
+    finalAt.current=0
+    if(!preview && session.deadline && at>session.deadline)return
     guard.current=true
     if(screen==='practice'){practiced(id);setDemo(data);change('review');return}
     const attempt=measure(session.form,id,data,sequence)
-    const confirm=attempt.single || Array.isArray(data) && data.every(v=>!v)
-    const updated=confirm ? {...session, active:undefined, pending:{id,attempt}} : record(session,id,attempt)
-    save(updated)
+    save(record(session,id,{...attempt,at}))
     change('intro')
   }
   function leave(){
@@ -220,12 +197,12 @@ export function Assessment({session,save,exit,preview,practiced}:{session:Sessio
         <Result id={completed} attempt={session.results[completed]!} form={session.form}/>
         <TaskGrid session={session} selected={id} choose={choose}/>
         <div className="actions">
-          <span>{id?'下一项：'+tasks[id].title:'最后确认本次状态'}</span>
-          <Next onClick={()=>{save(continueAfterSummary(session));window.scrollTo(0,0)}}>{takeBreak?'开始休息':id?'进入下一项':'完成评估'}</Next>
+          <span>{id&&'下一项：'+tasks[id].title}</span>
+          <Next onClick={()=>{save(continueAfterSummary(session));window.scrollTo(0,0)}}>{takeBreak?'开始休息':'进入下一项'}</Next>
         </div>
       </section>
     }
-    if(!id)return <Post session={session} save={save}/>
+    if(!id)return null
     if(session.pending) {
       const {attempt}=session.pending
       const none=!attempt.single
@@ -245,11 +222,12 @@ export function Assessment({session,save,exit,preview,practiced}:{session:Sessio
     if(screen==='intro')return <Instructions id={id} options={options} choose={choose} start={()=>start(false)} proceed={()=>start(!preview)} reason={session.issues.filter(v=>v.id===id).at(-1)?.reason}/>
     if(screen==='review'&&demo)return <Review id={id} data={demo} repeat={()=>start(false)} preview={!!preview} proceed={preview?exit:()=>start(true)}/>
     const form=screen==='formal'?session.form:'practice'
-    return id==='reading'?<ReadingTask passage={texts(form)} done={done}/>:<TimedTask id={id} form={form} done={done} lag={()=>stop(stutter)}/>
+    return id==='reading'?<ReadingTask passage={texts(form)} done={done} onFinal={onFinal}/>:
+      <TimedTask id={id} form={form} done={done} onFinal={onFinal} lag={()=>stop(stutter)}/>
   }
   return <div className={live?'testing live':'testing'}>
     <header className="test-bar">
-      {live && id ? <span>{tasks[id].title} · {screen==='formal'?'正式':'练习'}</span>:<div><Brand/><Stage form={session.form}/></div>}
+      {live && id ? <span>{tasks[id].title} · {screen==='formal'?'正式':'练习'}</span>:<div><Brand/></div>}
       <Budget seconds={seconds}/>
       <button className="subtle" onClick={leave}><LogOut/>{preview?'退出试练':'退出评估'}</button>
     </header>
