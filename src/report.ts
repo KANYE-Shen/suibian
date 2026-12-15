@@ -70,7 +70,8 @@ export function sartCounts(s:Session) {
     omission:sequence.filter(t=>t.answer==='press').length,
     commission:sequence.filter(t=>t.answer==='hold').length,
   }
-  if(Array.isArray(raw)&&raw.length===36)return {omission:30,commission:6}
+  if(Array.isArray(raw)&&raw.length===36)return s.results.sart!.version==='1.3'?
+    {omission:24,commission:12}:{omission:30,commission:6}
   return Array.isArray(raw) && raw.length===225 ? {omission:200,commission:25} : {omission:40,commission:5}
 }
 export function consistent(id:Task,sessions:Session[]) {

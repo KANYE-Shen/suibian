@@ -86,7 +86,7 @@ export function Report({study,go,admin,guest,switchGuest,unlock}:ReportProps){
   if (!last) return <main className="wrap centered empty">
     <ChartNoAxesCombined size={52}/><h1>个人报告</h1>
     {tabs}
-    <p>完成首次评估后，这里会显示七个方面的个人记录。</p>
+    <p>完成六项评估后，这里会显示专注画像和分项记录。</p>
     <Next onClick={()=>go('home')}>{study.series.length?'继续评估':'开始初测'}</Next>
   </main>
   const goal=last.goal
@@ -106,7 +106,7 @@ export function Report({study,go,admin,guest,switchGuest,unlock}:ReportProps){
       <Artwork id={goal} key={goal}/>
       <div><h2>{admin?'第 '+(index+1)+' 次初测':(last.ticket?participant(last.ticket)+' · ':'')+'六项评估已完成'}</h2>
         <p>{goals[goal]} · {dateText(last.completed!,true)}</p>
-        {!admin&&<p>推荐练习：{activities[goal]}。{practiceTips[goal]}</p>}</div>
+        {!admin&&<p>按你的目标推荐：{activities[goal]}。{practiceTips[goal]}</p>}</div>
       {admin?<Next onClick={()=>go('home')}>再测一次</Next>:guest?<Next onClick={()=>go('home')}>返回首页</Next>:<Next onClick={()=>go('train')}>日常训练</Next>}
     </section>
     <Portrait session={last}/>

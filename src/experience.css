@@ -35,8 +35,7 @@
 [data-day=missed] .sun-coin,[data-day=future] .sun-coin {filter:grayscale(1);opacity:.62}
 :is([data-day=missed],[data-day=future]) .reward-tile b {color:var(--muted)}
 [data-day=missed] .reward-tile {box-shadow:var(--pressed)}
-.redeem-track {font-size:14px;color:var(--muted)}
-.redeem-track b,.claim-success {font-weight:600;color:var(--positive)}
+.claim-success {font-weight:600;color:var(--positive)}
 .claim-success {font-size:15px}
 .claim.primary {background:var(--positive);color:white}
 .claim.primary svg {color:#ffea92}
@@ -85,6 +84,7 @@
 .radar line,.radar-ring {fill:none;stroke:var(--line);stroke-width:1.25}
 .radar-data {stroke:var(--positive);fill:color-mix(in srgb,var(--mint) 34%,transparent);stroke-width:2.5;stroke-linejoin:round}
 .radar circle {fill:var(--positive);stroke:var(--base);stroke-width:2}
+.radar-part {fill:none;stroke:var(--positive);stroke-width:2.5}
 .radar text {font-size:14px;fill:var(--ink);text-anchor:middle;font-weight:600}
 .radar .rate {fill:var(--positive)}
 .portrait-stats {min-width:0}
@@ -95,6 +95,37 @@
 .portrait-stats dt svg {width:18px;color:var(--accent)}
 .portrait-stats dd {font-size:22px;font-weight:600}
 .portrait-stats p {margin-top:12px}
+.portrait-stats .context-line {font-size:15px;margin-top:16px}
+.style-card {display:grid;grid-template-columns:72px minmax(0,1fr);gap:12px 24px;padding:25px 30px;
+  align-items:start;margin:12px 0 26px;box-shadow:var(--near);border-radius:24px}
+.style-symbol {display:grid;place-items:center;width:72px;height:72px;border-radius:50%;box-shadow:var(--pressed);color:var(--accent)}
+.style-symbol svg {width:38px;height:38px;stroke-width:1.6}
+.style-card h2 {font-size:24px;color:var(--accent)}
+.style-card p,.axis-explainer dd {font-size:15px;line-height:1.75;margin-top:6px}
+.style-card .trait {color:var(--ink);font-size:17px}
+.style-card .tip {display:flex;align-items:flex-start;gap:8px;color:var(--positive)}
+.style-card .tip svg {width:19px;margin-top:2px}
+.axis-explainer {grid-column:2}
+.axis-explainer summary {font-size:15px;color:var(--accent);font-weight:600;width:fit-content;padding-block:5px}
+.axis-explainer dl {display:grid;grid-template-columns:1fr 1fr;gap:18px 28px;margin-top:16px}
+.axis-explainer dt {font-weight:600}
+.axis-explainer dd {color:var(--muted);margin-top:0}
+@media(max-width:760px){
+  .style-card {display:block;padding:18px;margin-top:22px}
+  .style-card .titleline {display:grid;gap:2px;margin-bottom:12px}
+  .style-symbol {float:right;width:54px;height:54px}
+  .style-symbol svg {width:30px;height:30px}
+  .style-card h2 {font-size:21px}
+  .style-card .trait {font-size:16px}
+  .axis-explainer {margin-top:10px}
+  .axis-explainer dl {grid-template-columns:1fr;gap:12px}
+}
+@media print{
+  .style-card {display:block;box-shadow:none;margin:10px 0;padding:8px 0;break-inside:avoid}
+  .style-card h2 {font-size:18px}
+  .style-card .trait,.style-card p {font-size:13px}
+  .style-symbol,.axis-explainer {display:none}
+}
 @media(max-width:960px){
   .top-inner:has(.wallet-button) nav button {padding-inline:8px}
   .portrait {gap:12px}
@@ -134,7 +165,6 @@
   .checkout .actions {margin-top:18px;gap:10px}
   .checkout .actions button {width:100%}
   .check-actions {gap:6px}
-  .redeem-track .between {gap:6px;flex-wrap:wrap}
 }
 @media(max-width:365px){
   .week {gap:4px}
@@ -154,4 +184,108 @@
   .portrait-stats dd {font-size:16px}
   .report-switch,.unlock-wrap,.report .tools {display:none}
   .report .titleline select {display:none}
+}
+
+/* The home calendar and the dialog use the same local dates and claim action. */
+.overview:has(.reward-strip) .intro {margin-bottom:24px}
+.reward-strip {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:28px;
+  padding:12px 20px;margin:0 0 24px;box-shadow:var(--pressed);border-radius:22px}
+.reward-strip .wallet-overview,.reward-strip .week,.reward-strip .check-actions {margin:0}
+.reward-strip .wallet-overview {align-items:center;gap:16px}
+.reward-strip .wallet-overview strong {font-size:23px;gap:6px}
+.reward-strip .wallet-overview .week-count,.reward-strip time,.reward-strip .coin-sparks {display:none}
+.reward-strip .week {gap:10px}
+.reward-strip li {display:flex;flex-direction:column;align-items:center;gap:4px;font-size:13px}
+.reward-strip .reward-tile {height:32px;width:100%;max-width:86px;border-radius:12px;display:flex;justify-content:center;gap:6px}
+.reward-strip .reward-tile .sun-coin {--d:18px}
+.reward-strip .reward-tile b {font-size:13px}
+.reward-strip [data-day=claimed] .reward-tile::after {background:#29263147}
+.reward-strip .reward-check {width:17px;height:17px;padding:2px;top:7px;right:6px}
+.reward-strip [data-day=claimed] b {visibility:hidden}
+.reward-strip .secondary {padding:0 16px;gap:8px}
+.reward-strip .claim,.reward-strip .signed {color:var(--positive)}
+.reward-strip .signed {box-shadow:none}
+
+/* Admin-only demo ledger */
+.admin-funds {padding:0 12px;min-height:44px;gap:6px;color:var(--accent);font-size:14px}
+.top-inner:has(.admin-funds) .help {gap:12px}
+.admin-wallet header+p {margin-top:4px}
+.funds,.wallet-actions {display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.funds {margin:22px 0}
+.funds button,.amount-row button {border-radius:16px;box-shadow:var(--near)}
+.funds button {gap:6px;flex-direction:column;align-items:flex-start;padding:14px 18px}
+.funds span {display:flex;gap:8px;align-items:center;font-size:15px}
+.funds b {font-size:24px}
+.funds button[aria-pressed=true],.amount-row button[aria-pressed=true] {color:var(--accent);box-shadow:var(--pressed);outline:1.5px solid var(--primary)}
+.amount-label,.admin-wallet .small,.ledger {font-size:14px}
+.amount-row {display:grid;grid-template-columns:repeat(4,1fr) 1.7fr;gap:12px;margin-top:10px}
+.amount-row input {width:100%;border:0;border-radius:12px;box-shadow:var(--pressed);background:var(--base);height:44px;padding:0 6px;text-align:center}
+.fund-status {font-size:14px;line-height:24px;margin:12px 0 20px}
+.fund-status svg {width:16px}
+.fund-status.success {gap:6px}
+.ledger-link {color:var(--accent)}
+.receipt .ledger-link {display:flex;margin:4px auto -14px}
+.ledger {list-style:none;max-height:176px;overflow:auto;margin-top:8px}
+.ledger li {display:flex;justify-content:space-between;align-items:center;padding:8px 4px;border-top:1px solid var(--line)}
+.ledger small {display:block;font-size:13px}
+@media(max-width:1090px){
+  .top-inner:has(.admin-funds) .clear-admin span {display:none}
+}
+@media(min-width:761px) and (max-width:965px){
+  .admin-funds span {display:none}
+  .top-inner:has(.admin-funds) .help {gap:6px}
+  .top-inner:has(.admin-funds) .identity {flex-direction:column;gap:0;align-items:flex-start}
+  .top-inner:has(.admin-funds) .brand {gap:8px}
+  .top-inner:has(.admin-funds) .brand svg {width:94px}
+}
+@media(max-width:860px){
+  .reward-strip {gap:16px}
+  .reward-strip .week {gap:7px}
+  .reward-strip .reward-tile {gap:3px}
+  .reward-strip .reward-tile .sun-coin {--d:15px}
+}
+@media(max-width:760px){
+  .reward-strip {grid-template-columns:1fr auto;gap:12px;padding:14px}
+  .reward-strip .week {grid-column:1/-1;grid-row:2;gap:6px}
+  .reward-strip .wallet-overview>div:first-child {display:flex;align-items:center;gap:10px}
+  .reward-strip .secondary {font-size:14px;padding-inline:12px;min-height:44px}
+  .reward-strip .wallet-overview strong {font-size:21px}
+  .reward-strip .wallet-overview .sun-coin {--d:20px}
+}
+@media(max-width:510px){
+  .reward-strip .reward-tile .sun-coin {display:none}
+  .reward-strip .reward-check {right:calc(50% - 9px)}
+  .reward-strip .wallet-overview>div:first-child {display:grid;gap:0}
+  .reward-strip li {font-size:12px}
+  .funds,.wallet-actions {gap:12px}
+  .amount-row {gap:8px}
+  .wallet-actions button {font-size:14px;padding-inline:6px;min-width:0;gap:4px}
+  .admin-wallet .dialog-inside {padding:18px}
+  .funds button {padding:12px}
+  .funds b {font-size:20px}
+  .top-inner:has(.admin-funds) .help {gap:6px}
+  .admin-funds {padding:0 8px}
+}
+@media(max-width:410px){
+  .admin-funds span {display:none}
+  .admin-funds {min-width:44px}
+  .reward-strip {padding:12px}
+  .reward-strip .week {gap:4px}
+}
+@media(max-width:360px){
+  .top-inner:has(.admin-funds) .brand svg {width:65px}
+  .top-inner:has(.admin-funds) .brand {gap:5px}
+  .top-inner:has(.admin-funds) .help {gap:4px}
+}
+@media(min-width:901px) and (max-height:900px){
+  main.overview:has(.reward-strip) {padding-block:22px}
+  .overview:has(.reward-strip) .intro {margin-bottom:20px}
+  .reward-strip {padding-block:9px;margin-bottom:18px}
+  .overview:has(.reward-strip) .focus-choices>p {margin-bottom:16px}
+  .overview:has(.reward-strip) .choose .actions {margin-top:20px}
+  .overview:has(.reward-strip) .choose .goal>label {padding-block:7px;gap:3px}
+  .overview:has(.reward-strip) .choose .goal:nth-child(n) img {max-height:92px}
+}
+@media(min-width:901px) and (max-height:790px){
+  .overview:has(.reward-strip) .choose .goal:nth-child(n) img {max-height:72px}
 }

@@ -1,14 +1,33 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {accountOf,beginAssessment,canTrain,dateKey,pass,points,purchase,signIn,week} from '../src/account.ts'
+import {accountOf,beginAssessment,canTrain,credit,dateKey,money,pass,points,purchase,signIn,walletCents,week} from '../src/account.ts'
 import {emptyStudy,ongoing,startSession,updateSession,complete,interrupted,type Study} from '../src/study.ts'
 import {ids,texts,trials} from '../src/bank.ts'
 import {measure,type Response} from '../src/scoring.ts'
 import {profile} from '../src/profile.ts'
+import {analysisInput} from '../src/analysisInput.ts'
 const day=86400000
 const at=new Date(2026,11,14,10).getTime()
 const owner={person:'owner' as const,name:''}
 const guest={person:'guest' as const,name:' 小林 '}
+test('模拟余额和积分独立记账。拒绝越界充值、透支、重复扣费',()=>{
+  const blank=emptyStudy()
+  for(const n of [0,NaN,-1,1.234,100001,Infinity])assert.equal(credit(blank,'wallet',n),blank)
+  const deposit=credit(credit(blank,'wallet',198,at),'points',300,at)
+  assert.equal(canTrain(deposit),false)
+  assert.equal(purchase(deposit,'wallet',guest),deposit)
+  const paid=purchase(credit(deposit,'wallet',1),'wallet',owner)
+  assert.equal(walletCents(accountOf(paid)),0)
+  assert.equal(points(accountOf(paid)),300)
+  assert.equal(purchase(paid,'points',guest),paid)
+  assert.equal(money(walletCents(accountOf(deposit))),'¥1.98')
+  const used=purchase(deposit,'points',guest)
+  assert.equal(walletCents(accountOf(used)),198)
+  assert.equal(points(accountOf(used)),0)
+  assert.equal(used.account?.ticket?.name,'小林')
+  assert.equal(credit(used,'wallet',300).account?.ticket?.name,'小林')
+  assert.equal(blank.account,undefined)
+})
 test('周一至周日，跨月跨年按本地日历签到，一天只领一次',()=>{
   assert.equal(week(at)[0],dateKey(at))
   assert.equal(week(at+6*day)[0],dateKey(at))
@@ -60,7 +79,7 @@ test('赠送 10 次可交替使用，耗尽和到期都拦截，训练权限保�
   assert.equal(canTrain(s),true)
   assert.equal(pass(accountOf(purchase(s,'bundle',owner,at+15*day)),at+16*day).remaining,10)
 })
-test('六维正确率剔除只看字母和参照题，正确停手不虚构响应时间',()=>{
+test('六维输入剔除只看字母和参照题，正确停手不虚构响应时间',()=>{
   const s=startSession('A',0,[],'一般',false)
   for(const id of ids){
     if(id==='reading'){
@@ -73,13 +92,17 @@ test('六维正确率剔除只看字母和参照题，正确停手不虚构响�
     }
   }
   const info=profile(s)
-  assert.deepEqual(info.axes.map(x=>x.total),[36,28,16,16,22,6])
+  const g=analysisInput(s).groups
+  assert.deepEqual([g.go.n+g.stop.n,g.same.n+g.conflict.n,g.sparse.n+g.dense.n,
+    g.match.n+g.different.n,g.repeat.n+g.shift.n,g.read.n],[36,28,16,16,22,6])
+  assert.equal(g.stop.ms.length,0)
   assert.equal(info.hits,124)
   assert.equal(info.accuracy,1)
   assert.equal(info.keyMs,420)
   assert.equal(info.readingMs,3500)
   assert.equal(info.losses,0)
-  assert.ok(info.tags.includes('六项全对'))
+  assert.equal(info.style.id,'even')
+  assert.deepEqual(info.axes.map(a=>a.score),[100,100,100,100,100,100])
   const old=structuredClone(s)
   delete old.focusLosses
   old.issues.push({at:123,id:'reading',reason:interrupted})

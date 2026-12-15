@@ -1,5 +1,6 @@
 import {useEffect, useState} from 'react'
 import {createRoot} from 'react-dom/client'
+import {Wallet} from 'lucide-react'
 import {Export, Footer, Home, ResetNotice, TopBar, type FocusDraft, type Tab} from './ui.tsx'
 import {Assessment} from './Assessment.tsx'
 import {Report} from './Report.tsx'
@@ -30,7 +31,7 @@ function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Ta
   const [study,setStudy]=useState(()=>load(key))
   const [guests,showGuests]=useState(false)
   const noticeKey=key+'.signInShown'
-  const [panel,open]=useState<'rewards'|'unlock'|undefined>(()=>{
+  const [panel,open]=useState<'rewards'|'unlock'|'wallet'|undefined>(()=>{
     if(admin||!study||ongoing(study)||study.account?.ticket)return
     const today=dateKey(Date.now())
     if(!accountOf(study).days.includes(today)&&sessionStorage.getItem(noticeKey)!==today)return 'rewards'
@@ -81,7 +82,7 @@ function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Ta
     <button className="secondary" onClick={()=>window.location.reload()}>刷新</button>
   </main>
   const current=ongoing(study)
-  const canClear=admin&&!!(study.series.length||study.logs.length||study.plan||tried.length||draft)
+  const canClear=admin&&!!(study.series.length||study.guests?.length||study.account||study.logs.length||study.plan||tried.length||draft)
   function clearAdmin(){
     if(!canClear||!study)return
     try{
@@ -102,7 +103,7 @@ function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Ta
   function undoClear(){
     if(!admin||!backup)return
     try{
-      if(backup.study.series.length||backup.study.logs.length||backup.study.plan)
+      if(backup.study.series.length||backup.study.guests?.length||backup.study.account||backup.study.logs.length||backup.study.plan)
         localStorage.setItem(adminStorageKey,JSON.stringify(backup.study))
       if(backup.tried.length)sessionStorage.setItem(practiceKey,backup.tried.join(','))
     }catch{
@@ -117,6 +118,7 @@ function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Ta
     go(backup.tab)
   }
   function save(s:Study) {
+    setBackup(undefined)
     setStudy(s)
     try {localStorage.setItem(key,JSON.stringify(s))}
     catch {fail('浏览器未能保存这次记录。请先导出记录，再检查浏览器的存储设置。')}
@@ -132,7 +134,7 @@ function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Ta
     }
   }} exit={()=>go('home')}/>
   const account=accountOf(study)
-  const unlock=!admin&&!current&&!account.ticket&&<UnlockButton account={account} open={()=>open('unlock')}/>
+  const unlock=!current&&!account.ticket&&<UnlockButton account={account} open={()=>open('unlock')}/>
   function startUnlocked(){
     open(undefined)
     resetHome(n=>n+1)
@@ -141,13 +143,17 @@ function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Ta
   }
   return <>
     <TopBar tab={tab} go={go} admin={admin} clearAdmin={canClear?clearAdmin:undefined}
-      wallet={!admin&&<WalletButton account={account} open={()=>open('rewards')}/>}/>
+      wallet={admin?<button className="secondary admin-funds" aria-label="模拟钱包" title="模拟充值与消费"
+        aria-haspopup="dialog" onClick={()=>open('wallet')}><Wallet/><span>模拟钱包</span></button>:
+        <WalletButton account={account} open={()=>open('rewards')}/>}/>
     {panel==='rewards'&&<CheckIn study={study} save={save} close={()=>{
       sessionStorage.setItem(noticeKey,dateKey(Date.now()))
       open(undefined)
     }}/>}
-    {panel==='unlock'&&<Checkout study={study} save={save} close={()=>open(undefined)} start={startUnlocked}/>}
+    {(panel==='unlock'||panel==='wallet')&&<Checkout study={study} save={save} admin={admin} wallet={panel==='wallet'}
+      close={()=>open(undefined)} start={startUnlocked}/>}
     {tab==='home'?<Home key={homeKey} study={study} go={go} admin={admin} tried={tried} draft={draft}
+      rewards={!admin&&<CheckIn inline study={study} save={save} close={()=>open('rewards')}/>}
       unlock={unlock} notice={backup?<ResetNotice undo={undoClear} close={()=>setBackup(undefined)}/>:undefined}
       setDraft={next=>{setBackup(undefined);setDraft(next)}} resume={()=>{
       if(current&&!current.deadline)save(updateSession(study,{...current,deadline:Date.now()+totalMs,restUntil:undefined}))

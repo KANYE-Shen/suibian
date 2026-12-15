@@ -23,7 +23,7 @@ const option=title=>page.locator('.payment-choices button').filter({hasText:titl
 const load=async()=>{
   const response=await page.goto(url,{waitUntil:'domcontentloaded',timeout:30000})
   if(live)assert.equal(response.status(),200)
-  assert.match(await page.locator('footer').innerText(),/1\.8/)
+  assert.match(await page.locator('footer').innerText(),/1\.9/)
 }
 async function begin(){
   await page.locator('.goal>label').first().click()
@@ -65,14 +65,15 @@ async function endRound(guest){
     }
   }
   await page.locator('.report .portrait').waitFor()
-  assert.equal(await page.locator('.radar circle').count(),6)
+  assert.equal(await page.locator('.radar .rate').count(),6)
   const study=await state()
   const result=guest?study.guests.at(-1):study.series.at(-1)
   assert.equal(result.focusLosses.length,guest?1:0)
   assert.equal(result.results.reading.data.answerMs.length,6)
   assert.equal(result.results.reading.metrics.correct,guest?1:6)
   assert.match(await page.locator('.portrait').innerText(),guest?/1 次/:/0 次/)
-  assert.deepEqual(await page.locator('.portrait .tag').allTextContents(),['未记录到有效按键'])
+  assert.match(await page.locator('.style-card').innerText(),/有效按键不足/)
+  assert.equal(await page.locator('.radar-data').count(),0)
   assert.deepEqual(errors,[])
 }
 async function download(){
@@ -92,7 +93,7 @@ async function checkPoints(){
   await click('专注画像')
   await btn('本人首次评估免费').waitFor()
   await option('积分兑换')
-  assert.ok(await btn('还差 300 积分').isDisabled())
+  assert.ok(await btn('积分不足').isDisabled())
   await click('关闭')
   assert.equal(await state(),null)
   for(let i=0;i<4;i++){
@@ -102,14 +103,19 @@ async function checkPoints(){
       await page.reload()
     }
     await page.locator('.check-in').waitFor()
-    assert.equal(await page.locator('[data-day=claimed]').count(),i)
-    assert.equal(await page.locator('[data-day=today]').count(),1)
-    assert.equal(await page.locator('[data-day=future]').count(),6-i)
+    for(const selector of ['.check-in','.reward-strip']){
+      const panel=page.locator(selector)
+      assert.equal(await panel.locator('[data-day=claimed]').count(),i)
+      assert.equal(await panel.locator('[data-day=today]').count(),1)
+      assert.equal(await panel.locator('[data-day=future]').count(),6-i)
+      assert.doesNotMatch(await panel.innerText(),/兑换|还差|购买|画像|¥|300 积分/)
+    }
     if(i===2)await snap('week')
-    await click('签到领 80 积分')
+    await page.locator('.check-in .claim').click()
     await page.getByText('80 积分已到账',{exact:true}).waitFor()
     assert.equal((await state()).account.days.length,i+1)
     await click('完成')
+    assert.equal(await page.locator('.reward-strip strong').innerText(),String(80*(i+1)))
     await click('每日签到')
     assert.equal(await btn('签到领 80 积分').count(),0)
     await click('完成')
@@ -159,7 +165,7 @@ try{
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
   await page.setViewportSize({width:1366,height:820})
   await click('我的报告')
-  await page.getByText('完成首次评估后，这里会显示七个方面的个人记录。').waitFor()
+  await page.getByText('完成六项评估后，这里会显示专注画像和分项记录。').waitFor()
   await click('基线评估')
   await begin()
   await endRound(false)

@@ -529,7 +529,7 @@ async function checkReset(user){
   await see('管理员')
   assert.equal(await state(adminStorageKey),null)
   await click('个人报告')
-  await see('完成首次评估后，这里会显示七个方面的个人记录。')
+  await see('完成六项评估后，这里会显示专注画像和分项记录。')
   await click('日常训练')
   assert.equal(await page.locator('.trained,.logitem').count(),0)
   await click('基线评估')

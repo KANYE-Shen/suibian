@@ -99,7 +99,7 @@ export function TopBar({tab,go,admin,clearAdmin,wallet}:{tab:Tab;go:Navigate;adm
     <div className="help tools">
       {wallet}
       {admin&&<button className="clear-admin" aria-label="一键清除数据" disabled={!clearAdmin}
-        title={clearAdmin?'只清除本机管理员的评估、试练和训练记录':'暂无管理员数据'} onClick={clearAdmin}>
+        title={clearAdmin?'清除本机管理员的评估、试练、训练、模拟钱包和访客记录':'暂无管理员数据'} onClick={clearAdmin}>
         <Trash2 aria-hidden/><span>一键清除数据</span>
       </button>}
       <ThemeSwitch/>
@@ -109,8 +109,9 @@ export function TopBar({tab,go,admin,clearAdmin,wallet}:{tab:Tab;go:Navigate;adm
       <p>选定目标后点「开始评估」，本轮限时 7 分钟，包含自评、练习、休息与答题。时间到后已完成项目保留，余下的可以另行补测。</p>
       <p>六项完成后直接查看个人报告，当天就能开始日常训练。</p>
       <p>尽量在相近时段使用同一台电脑、键盘和浏览器。练习可选，正式作答中请勿切出页面。</p>
-      {!admin&&<p>首次本人评估免费。签到每天领 80 积分；再次评估可用 300 积分兑换，或体验模拟支付。访客报告单独保存。</p>}
-      <p className="small">中文成人试用版 1.8。结果仅供个人参考，不用于医学诊断。</p>
+      {admin?<p>模拟钱包可测试充值、消费和查看流水。也可直接开始评估，无需消费。</p>:
+        <p>本人首次评估免费，访客报告单独保存。每天可在首页签到领 80 积分。</p>}
+      <p className="small">中文成人试用版 1.9。结果仅供个人参考，不用于医学诊断。</p>
     </Modal>}
   </div></header>
 }
@@ -119,11 +120,11 @@ export function Footer({admin,toggle}:{admin:boolean;toggle:()=>void}) {
   const [error,fail]=useState(false)
   return <footer className="wrap between">
     <span><LockKeyhole/>{admin?'管理员测试记录单独保存在本机':'记录仅保存在本机浏览器'}</span>
-    <span>中文成人试用版 1.8</span>
+    <span>中文成人试用版 1.9</span>
     {admin?<button className="access exit-admin" onClick={toggle}><LogOut/>退出管理模式</button>:
       <button className="access" aria-label="管理员入口" title="管理员入口" onClick={()=>{fail(false);show(true)}}><Shield/></button>}
     {open && <Modal title="管理员模式" close={()=>show(false)}>
-      <p>可重复初测，体验六项训练。测试记录单独保存。</p>
+      <p>可重复初测，体验六项训练，模拟充值和消费。测试记录单独保存。</p>
       <form className="access-form" onSubmit={ev=>{
         ev.preventDefault()
         if(new FormData(ev.currentTarget).get('code')==='admin')toggle()
@@ -263,9 +264,9 @@ export function TaskGrid({session,tried,previewTask,choose,selected}:ChecklistPr
 export type FocusDraft={goal:number;fresh:boolean}
 type HomeProps={
   study:Study;go:Navigate;begin:(s:Session)=>void;resume:()=>void;tryTask:(id:Task)=>void;admin:boolean;tried:Task[]
-  draft?:FocusDraft;setDraft:(draft:FocusDraft)=>void;notice?:React.ReactNode;unlock?:React.ReactNode
+  draft?:FocusDraft;setDraft:(draft:FocusDraft)=>void;notice?:React.ReactNode;unlock?:React.ReactNode;rewards?:React.ReactNode
 }
-export function Home({study,go,begin,resume,tryTask,admin,tried,draft,setDraft,notice,unlock}:HomeProps){
+export function Home({study,go,begin,resume,tryTask,admin,tried,draft,setDraft,notice,unlock,rewards}:HomeProps){
   const fresh=draft?.fresh??false
   const [opened,open]=useState<Task>()
   const current=fresh?undefined:ongoing(study), last=latest(study)
@@ -305,6 +306,7 @@ export function Home({study,go,begin,resume,tryTask,admin,tried,draft,setDraft,n
       {notice??<div className="facts"><span><Clock3/>{estimatedTime}</span><span><Keyboard/>电脑键盘作答</span>
         {ticket?<strong className="ticket-label">{participant(ticket)} · 已解锁</strong>:!current&&unlock}</div>}
     </div>
+    {rewards}
     {current||!canBegin?<div className="home-body">
     {current?<section className="returning">
         <h2>继续本次评估</h2>
@@ -313,7 +315,7 @@ export function Home({study,go,begin,resume,tryTask,admin,tried,draft,setDraft,n
         <h3>{goals[current.goal]} · {tasks[ids[current.goal]].title}</h3>
         <p>已完成 {Object.keys(current.results).length} 项。请尽量使用同一台电脑和键盘。</p>
         <Next onClick={resume}>继续评估</Next>
-        {admin && <button className="secondary" onClick={()=>setDraft({fresh:true,goal:current.goal})}><RotateCcw/>另开一次初测</button>}
+        {admin && current.ticket?.person!=='guest' && <button className="secondary" onClick={()=>setDraft({fresh:true,goal:current.goal})}><RotateCcw/>另开一次初测</button>}
       </section>
       : <section className="returning">
         <h2>基线评估已完成</h2>
