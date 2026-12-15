@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {reportInput,summarize,validReport} from '../src/ai.ts'
+import {profile} from '../src/profile.ts'
+import {simulateSession} from '../src/simulation.ts'
+import {sample} from './profile-fixture.ts'
+import {generate,validInput} from '../server/report.mjs'
+import {app} from '../server/server.mjs'
+
+const report={style:'稳步巡航型',brief:'冲突答对8/14，换方向时先盯住中间的箭头。',scores:[90,85,81,68,70,77],
+  evidence:['应按时两次漏按','常规条件反应稳定','该停时仍有误按','冲突下容易出错','匹配时有遗漏','切换规则略慢']}
+const input=reportInput(sample())!
+test('当前报告的逐题输入和统计一致，排除身份信息、自由文本和绝对时间',()=>{
+  assert.ok(validInput(input))
+  assert.doesNotMatch(JSON.stringify(input),/guest|不应出现在分析中的备注|payment|ticket|在想与文章|一般|paragraph|focusLosses|startTime|timestamp/)
+  assert.equal(input.rows.length,129)
+  assert.equal(input.rows.filter(r=>r.correct===null).length,5)
+  assert.equal(input.rows.filter(r=>r.condition==='stop'&&r.correct&&r.ms===null).length,8)
+  assert.equal(input.rows.filter(r=>r.task==='reading'&&r.ms!==null).length,6)
+  const v=summarize(input)
+  assert.deepEqual([v.total,v.hits,v.keyMs,v.readingMs,v.focusLosses],[124,100,400,4700,3])
+  const sparse=v.groups.find(g=>g.key==='sparse')!
+  assert.deepEqual([sparse.total,sparse.timedCorrect,sparse.cvPercent],[8,4,0])
+  const varied=structuredClone(input)
+  for(const r of varied.rows)if(r.task==='search'&&r.expected==='left')r.ms=1100
+  const dense=summarize(varied).groups.find(g=>g.key==='dense')!
+  assert.deepEqual([dense.correct,dense.timedCorrect,dense.correctMedianMs],[6,3,750])
+  assert.equal(dense.firstHalf.correct+dense.secondHalf.correct,dense.correct)
+  const partial=sample()
+  delete partial.results.flanker!.sequence
+  assert.equal(reportInput(partial),null)
+  for(const value of [{...input,name:'访客'},{...input,rows:[]},{...input,focus:{...input.focus,note:'内容'}}])assert.equal(validInput(value),false)
+  const invalid=structuredClone(input)
+  invalid.rows[0].answer='任意用户输入'
+  assert.equal(validInput(invalid),false)
+})
+test('随机生成按真实计分流程，汇总与逐题相符，风格和分数随样本变化',()=>{
+  const variants=new Set()
+  for(let i=0;i<40;i++){
+    const s=simulateSession()
+    const x=reportInput(s)!
+    const stats=summarize(x),p=profile(s)
+    assert.ok(validInput(x))
+    assert.equal(stats.hits,p.hits)
+    assert.equal(stats.total,124)
+    assert.equal(stats.focusLosses,p.losses)
+    assert.deepEqual(stats.groups.map(g=>g.total),[24,12,14,14,8,8,6,10,11,11,6])
+    assert.ok(p.axes.every(a=>a.score!==null&&a.score>=0&&a.score<=100))
+    assert.ok(p.brief.length>=20&&p.brief.length<=30,p.brief)
+    assert.ok(s.start<s.completed!)
+    variants.add(p.brief)
+  }
+  assert.ok(variants.size>1)
+})
+test('OpenAI 服务只接收结构化数据，验证返回维度、短评、拒答和不完整状态',async()=>{
+  const response=(v:unknown)=>new Response(JSON.stringify(v))
+  const result=await generate(input,{apiKey:'test-only',request:async(url:string,init:RequestInit)=>{
+    assert.equal(url,'https://api.openai.com/v1/responses')
+    const body=JSON.parse(init.body as string)
+    assert.equal(body.store,false)
+    assert.equal(body.text.format.strict,true)
+    assert.equal(body.text.format.type,'json_schema')
+    assert.equal(JSON.parse(body.input).summary.readingMs,4700)
+    assert.deepEqual(JSON.parse(body.input).rows,input.rows)
+    return response({status:'completed',output:[{type:'reasoning'},{type:'message',content:[{type:'output_text',text:JSON.stringify(report)}]}]})
+  }})
+  assert.deepEqual(result,report)
+  for(const bad of [{scores:[1]},{brief:'继续加油'},{style:'诊断型'},{brief:report.brief.replace('8/14','2/14')},
+    {brief:report.brief.replace('8/14','8/140')},{evidence:Array(6).fill(' ')},{scores:[0,0,0,0,0,110]}])
+    assert.equal(validReport({...report,...bad},summarize(input).anchors),false)
+  for(const data of [{status:'incomplete'},{status:'completed',output:[{type:'message',content:[{type:'refusal'}]}]}])
+    await assert.rejects(generate(input,{apiKey:'test-only',request:async()=>response(data)}),/incomplete/)
+  for(const [status,code,expected] of [[401,'invalid_api_key','auth'],[429,'insufficient_quota','quota'],[429,'rate_limit_exceeded','busy'],[403,'forbidden','model']] as const)
+    await assert.rejects(generate(input,{apiKey:'test-only',request:async()=>Response.json({error:{code}},{status})}),new RegExp(expected))
+})
+test('本机接口没有配置时拒绝调用，也拒绝跨域和非任务输入',async()=>{
+  const srv=app({html:'<html lang="zh-CN">',request:()=>assert.fail('不应发送')})
+  await new Promise<void>(resolve=>srv.listen(0,'127.0.0.1',resolve))
+  try{
+    const origin='http://127.0.0.1:'+srv.address().port
+    const send=(o:string)=>fetch(origin+'/api/focus-report',{method:'POST',headers:{origin:o,'content-type':'application/json'},body:JSON.stringify(input)})
+    assert.equal((await send(origin)).status,503)
+    assert.equal((await send('https://example.com')).status,403)
+    assert.doesNotMatch(await (await fetch(origin)).text(),/data-ai=/)
+  }finally{srv.close()}
+})

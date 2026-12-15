@@ -16,7 +16,7 @@ export type AnalysisInput={
   context:{source:'events'|'legacy';formal:number;other:number}
   rules:string[]
 }
-function condition(id:Timed,t:Trial):Condition{
+export function condition(id:Timed,t:Trial):Condition{
   switch(id){
     case 'sart':return t.answer==='press'?'go':'stop'
     case 'flanker':return 'condition' in t&&t.condition==='same'?'same':'conflict'

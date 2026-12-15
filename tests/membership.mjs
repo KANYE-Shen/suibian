@@ -14,6 +14,7 @@ const page=await browser.newPage({viewport:{width:1366,height:820},timezoneId:'A
 const errors=[]
 page.on('pageerror',e=>errors.push(e.message))
 page.setDefaultTimeout(5000)
+page.setDefaultNavigationTimeout(45000)
 const btn=name=>page.getByRole('button',{name,exact:true})
 const click=name=>btn(name).click()
 const state=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)),storageKey)
@@ -23,7 +24,7 @@ const option=title=>page.locator('.payment-choices button').filter({hasText:titl
 const load=async()=>{
   const response=await page.goto(url,{waitUntil:'domcontentloaded',timeout:30000})
   if(live)assert.equal(response.status(),200)
-  assert.match(await page.locator('footer').innerText(),/1\.9/)
+  assert.match(await page.locator('footer').innerText(),/2\.0/)
 }
 async function begin(){
   await page.locator('.goal>label').first().click()

@@ -1,6 +1,7 @@
 import { ids, meta, totalMs, type Form, type Task } from './bank.ts'
 import type { Attempt } from './scoring.ts'
 import type { Account, Ticket } from './account.ts'
+import type { AiReport } from './ai.ts'
 
 export const storageKey = 'suibian.focus-zh-1.0'
 export const adminStorageKey = storageKey+'.admin'
@@ -10,6 +11,7 @@ export const stutter = '设备有卡顿'
 export const misunderstood = '规则没理解'
 export type Issue = { id: Task; reason: string; at: number; attempt?: Attempt }
 export interface Session {
+  aiReport?: AiReport
   ticket?: Ticket
   focusLosses?: {at:number; id:Task; phase:string}[]
   form: Form
@@ -33,6 +35,7 @@ export interface Session {
 export type PracticeLog = {goal: number; at: number; seconds: number; result: string; note?: string}
 export type Plan = {goal: number; since: number; finished?: number}
 export type Study = {
+  simulation?: Session
   series: Session[]
   guests?: Session[]
   account?: Account

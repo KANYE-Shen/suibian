@@ -9,11 +9,18 @@ import c from './art/goal2.webp'
 import d from './art/goal3.webp'
 import e from './art/goal4.webp'
 import f from './art/goal5.webp'
+import breath from './art/training0.webp'
+import filter from './art/training1.webp'
+import find from './art/training2.webp'
+import memory from './art/training3.webp'
+import sort from './art/training4.webp'
+import retell from './art/training5.webp'
 const art = [a,b,c,d,e,f]
-export function Artwork({id}:{id:number}){
+const practiceArt = [breath,filter,find,memory,sort,retell]
+export function Artwork({id,training=false}:{id:number;training?:boolean}){
   const [state,set]=useState<'pending'|'ready'|'error'>('pending')
   return <span className="art-slot" aria-hidden>
-    <img src={art[id]} width="128" height="100" alt="" style={{visibility:state==='ready'?'visible':'hidden'}}
+    <img src={(training?practiceArt:art)[id]} width="128" height="100" alt="" style={{visibility:state==='ready'?'visible':'hidden'}}
       onLoad={()=>set('ready')} onError={()=>set('error')}/>
     {state==='pending'&&<span className="progress-bar"><span className="progress-bar-fill"/></span>}
     {state==='error'&&<Target size={40}/>}
@@ -111,7 +118,7 @@ export function TopBar({tab,go,admin,clearAdmin,wallet}:{tab:Tab;go:Navigate;adm
       <p>尽量在相近时段使用同一台电脑、键盘和浏览器。练习可选，正式作答中请勿切出页面。</p>
       {admin?<p>模拟钱包可测试充值、消费和查看流水。也可直接开始评估，无需消费。</p>:
         <p>本人首次评估免费，访客报告单独保存。每天可在首页签到领 80 积分。</p>}
-      <p className="small">中文成人试用版 1.9。结果仅供个人参考，不用于医学诊断。</p>
+      <p className="small">中文成人试用版 2.0。结果仅供个人参考，不用于医学诊断。</p>
     </Modal>}
   </div></header>
 }
@@ -120,7 +127,7 @@ export function Footer({admin,toggle}:{admin:boolean;toggle:()=>void}) {
   const [error,fail]=useState(false)
   return <footer className="wrap between">
     <span><LockKeyhole/>{admin?'管理员测试记录单独保存在本机':'记录仅保存在本机浏览器'}</span>
-    <span>中文成人试用版 1.9</span>
+    <span>中文成人试用版 2.0</span>
     {admin?<button className="access exit-admin" onClick={toggle}><LogOut/>退出管理模式</button>:
       <button className="access" aria-label="管理员入口" title="管理员入口" onClick={()=>{fail(false);show(true)}}><Shield/></button>}
     {open && <Modal title="管理员模式" close={()=>show(false)}>
@@ -169,7 +176,7 @@ export function Options({name,items,value,change}:{name:string;items:string[];va
 }
 export function GoalArt({id,description}:{id:number;description:string}){
   return <span className="goal-art">
-    <Artwork key={id} id={id}/>
+    <Artwork key={id} id={id} training/>
     <span className="goal-description">{description}</span>
   </span>
 }

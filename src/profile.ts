@@ -1,9 +1,10 @@
 import {average,deviation,median} from './scoring.ts'
 import {analysisInput,type AnalysisInput,type Group} from './analysisInput.ts'
 import type {Session} from './study.ts'
+import {axisLabels} from './ai.ts'
 
 // Local descriptive rules for one session.
-export const ruleVersion='focus-local/1.0'
+export const ruleVersion='focus-local/1.1'
 const rate=(g:Group)=>g.hit/g.n
 const fraction=(g:Group)=>g.hit+' / '+g.n
 function contrast(simple:Group,hard:Group){
@@ -26,17 +27,12 @@ function interruption({source,formal,other}:AnalysisInput['context']){
 }
 
 const styles={
-  cruise:{name:'稳步巡航型',trait:'连续做同一件事时，你比较容易跟上节拍。遇到突然变化的要求，给自己留一拍确认新规则。'},
-  select:{name:'目标聚焦型',trait:'周围线索变多时，你仍能抓住目标，也能在需要时停手。处理杂乱清单时，可以先圈出关键条件。'},
-  adapt:{name:'灵活应变型',trait:'你比较擅长记住刚更新的信息，再按新的提示做选择。来回切换任务时，先记下上一件事做到哪一步。'},
-  even:{name:'均衡协调型',trait:'这次从连续反应到记住新信息、切换规则，各项表现都很接近。换个时间再做一次，看看这种均衡能否保持。'},
-  mixed:{name:'组合型',trait:'这次有几种表现相近，单一风格很难概括。把注意力放在具体情境上，更容易看清哪些任务需要多留一点时间。'},
-  pending:{name:'暂不分型',trait:''},
+  cruise:'稳步巡航型',select:'目标聚焦型',adapt:'灵活应变型',even:'均衡协调型',mixed:'组合型',pending:'暂不分型',
 }
 type StyleId=keyof typeof styles
 function classify(scores:(number|null)[],reason:string){
   function style(id:StyleId,evidence:string){
-    return {id,...styles[id],evidence}
+    return {id,name:styles[id],evidence}
   }
   if(reason)return style('pending',reason)
   if(scores.some(x=>x===null))return style('pending','部分条件的有效计时不足。下次先试练，再按平时的节奏完成六项。')
@@ -50,9 +46,14 @@ function classify(scores:(number|null)[],reason:string){
   const low=Math.min(...v),high=Math.max(...v)
   if(top.mean<70)return style('pending','这轮的几组表现都需要再观察。先确认按键和规则，再换一个时段复测。')
   if(low>=80&&high-low<=10)return style('even','六个指数都在 '+low+' 到 '+high+' 之间，最大差距为 '+(high-low)+' 分。')
-  if(top.mean-next.mean>=6)return style(top.id,top.label+'平均 '+top.mean+' 分，领先第二组 '+(top.mean-next.mean)+' 分。')
-  return style('mixed','“'+top.label+'”与“'+next.label+'”两组表现接近，平均指数'+
-    (top.mean===next.mean?'相同。':'相差 '+(top.mean-next.mean)+' 分。'))
+  const i={cruise:0,select:2,adapt:4}[top.id]
+  if(top.mean-next.mean>=6&&Math.min(v[i],v[i+1])>=70)return style(top.id,top.label+'平均 '+top.mean+' 分，领先第二组 '+(top.mean-next.mean)+' 分。')
+  // A high average can hide a split pair. Describe the actual leading indices.
+  const ranked=v.map((score,i)=>({score,i})).sort((a,b)=>b.score-a.score)
+  const [a,b]=ranked
+  const tags=['专注','稳拍','自控','筛选','更新','应变']
+  return {...style('mixed',axisLabels[a.i]+' '+a.score+' 分，'+axisLabels[b.i]+' '+b.score+' 分。'),
+    name:tags[a.i]+tags[b.i]+'型'}
 }
 
 export function analyzeLocal(input:AnalysisInput){
@@ -85,7 +86,7 @@ export function analyzeLocal(input:AnalysisInput){
     memoryOK ? .7*(rate(match)+rate(different))/2+.3*rate(read) : null,
     switchOK ? contrast(repeat,shift) : null,
   ].map(v=>keyMs===null||v===null||!Number.isFinite(v)?null:Math.round(100*v))
-  const labels=['持续专注','节奏稳定','反应抑制','干扰过滤','信息更新','灵活切换']
+  const labels=axisLabels
   const explanations=[
     '数字漏按 '+go.miss+' 次，方向键任务超时 '+misses+' 次，阅读答对 '+fraction(read)+'。三项分别占 50%、30%、20%。',
     stable.length<2?'至少需要两组各有四次正确反应。':'在 '+stable.length+' 组可比条件中，反应时间的相对波动中位数为 '+(cv!*100).toFixed(1)+'%。波动越小、答得越准，指数越高。',
@@ -94,21 +95,22 @@ export function analyzeLocal(input:AnalysisInput){
     '字母相同答对 '+fraction(match)+'，不同答对 '+fraction(different)+'。两类等权后占 70%，阅读理解占 30%。',
     '切换规则答对 '+fraction(shift)+'，沿用规则答对 '+fraction(repeat)+'。切换时与沿用时相比，'+cost(repeat,shift)+'。',
   ]
-  const tips=[
-    '把任务拆成一小段一小段，完成一段再看消息。',
-    '试试按自然节奏呼吸几轮，再用相同的速度完成一小组题。',
-    '看到熟悉的信号先确认条件，再决定要不要按键。',
-    '先找准目标，再按固定顺序扫视，减少来回寻找。',
-    '每读完一段，合上材料，用一句话复述刚更新的信息。',
-    '每次提示改变，先在心里说一遍新规则，再做选择。',
-  ]
   const axes=scores.map((score,i)=>({label:labels[i],score,detail:explanations[i]}))
   const style=classify(scores,reason)
-  const lowest=Math.min(...scores.map(v=>v??Infinity))
-  const weakest=scores.indexOf(lowest)
-  const practice=style.id!=='pending'&&style.id!=='even'&&scores.lastIndexOf(lowest)===weakest?
-    {label:labels[weakest],tip:tips[weakest]}:undefined
-  return {version:ruleVersion,axes,style,practice,context:interruption(context),losses:context.formal+context.other,
+  const byGap=[
+    {gap:rate(go)-rate(stop),line:'该停时误按'+(stop.n-stop.hit)+'次，该按时漏按'+go.miss+'次，先看清数字再动手。'},
+    {gap:rate(same)-rate(conflict),line:'冲突答对'+conflict.hit+'/'+conflict.n+'，一致答对'+same.hit+'/'+same.n+'，先找中央箭头。'},
+    {gap:rate(sparse)-rate(dense),line:'密集答对'+dense.hit+'/'+dense.n+'，稀疏答对'+sparse.hit+'/'+sparse.n+'，试着逐行搜索。'},
+    {gap:rate(different)-rate(match),line:'相同答对'+match.hit+'/'+match.n+'，不同答对'+different.hit+'/'+different.n+'，留意前两位。'},
+    {gap:rate(repeat)-rate(shift),line:'切换答对'+shift.hit+'/'+shift.n+'，沿用答对'+repeat.hit+'/'+repeat.n+'，先确认新规则。'},
+  ].sort((a,b)=>b.gap-a.gap)
+  const gap=byGap[0]
+  const brief=style.id==='pending'?style.evidence:gap.gap>=.12?gap.line:
+    '本轮答对'+hits+'/'+total+'，按键中位数'+Math.round(keyMs!)+'毫秒。'
+  const low=Math.min(...scores.map(v=>v??Infinity))
+  const practice=style.id!=='pending'&&style.id!=='even'&&scores.filter(v=>v===low).length===1?
+    {label:labels[scores.indexOf(low)]}:undefined
+  return {version:ruleVersion,axes,style,brief,practice,context:interruption(context),losses:context.formal+context.other,
     total,hits,accuracy:hits/total,keyMs,readingMs}
 }
 export function profile(s:Session){return analyzeLocal(analysisInput(s))}

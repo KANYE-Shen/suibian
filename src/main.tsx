@@ -82,7 +82,7 @@ function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Ta
     <button className="secondary" onClick={()=>window.location.reload()}>刷新</button>
   </main>
   const current=ongoing(study)
-  const canClear=admin&&!!(study.series.length||study.guests?.length||study.account||study.logs.length||study.plan||tried.length||draft)
+  const canClear=admin&&!!(study.simulation||study.series.length||study.guests?.length||study.account||study.logs.length||study.plan||tried.length||draft)
   function clearAdmin(){
     if(!canClear||!study)return
     try{
@@ -103,7 +103,7 @@ function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Ta
   function undoClear(){
     if(!admin||!backup)return
     try{
-      if(backup.study.series.length||backup.study.guests?.length||backup.study.account||backup.study.logs.length||backup.study.plan)
+      if(backup.study.simulation||backup.study.series.length||backup.study.guests?.length||backup.study.account||backup.study.logs.length||backup.study.plan)
         localStorage.setItem(adminStorageKey,JSON.stringify(backup.study))
       if(backup.tried.length)sessionStorage.setItem(practiceKey,backup.tried.join(','))
     }catch{
@@ -160,7 +160,7 @@ function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Ta
       test(true)
     }} tryTask={id=>{setBackup(undefined);tryTask(id);window.scrollTo(0,0)}}
       begin={s=>{setDraft(undefined);save(beginAssessment(study,s));test(true);window.scrollTo(0,0)}}/>:
-      tab==='report'?<Report key={guests?'guests':'owner'} study={study} go={go} admin={admin} unlock={unlock} guest={guests} switchGuest={showGuests}/>:<Training study={study} save={save} home={()=>go('home')} admin={admin}/>}
+      tab==='report'?<Report key={guests?'guests':'owner'} study={study} save={save} go={go} admin={admin} unlock={unlock} guest={guests} switchGuest={showGuests}/>:<Training study={study} save={save} home={()=>go('home')} admin={admin}/>}
     <Footer admin={admin} toggle={toggle}/>
   </>
 }

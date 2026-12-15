@@ -1,4 +1,7 @@
-import {Crosshair, Keyboard, BookOpen, PanelsTopLeft, Compass, AudioLines, Focus, Shuffle, Hexagon, Layers, CircleHelp} from 'lucide-react'
+import {useEffect,useRef,useState} from 'react'
+import {Crosshair, Keyboard, BookOpen, PanelsTopLeft, Sparkles, RotateCcw} from 'lucide-react'
+import {conditions,reportInput,summarize,validReport,type AiReport,type Row} from './ai.ts'
+import {ids,tasks,type Task} from './bank.ts'
 import {profile} from './profile.ts'
 import type {Session} from './study.ts'
 
@@ -7,9 +10,84 @@ function point(i:number,d:number){
   const angle=i*Math.PI/3
   return [190+d*Math.sin(angle),146-d*Math.cos(angle)]
 }
-export function Portrait({session}:{session:Session}){
-  const {axes,hits,total,accuracy,keyMs,readingMs,losses,style,practice,context}=profile(session)
-  const Symbol={cruise:AudioLines,select:Focus,adapt:Shuffle,even:Hexagon,mixed:Layers,pending:CircleHelp}[style.id]
+const keys:Record<string,string>={left:'左',right:'右',press:'空格',hold:'停手'}
+function rowAnswer(row:Row){
+  if(row.answer)return keys[row.answer]??row.answer
+  return row.expected==='hold'?'停手':row.expected?'超时':'只看'
+}
+function TrialRows({rows}:{rows:Row[]}){
+  const [task,pick]=useState<Task>('sart')
+  return <details className="trial-rows">
+    <summary>逐题作答记录</summary>
+    <select value={task} aria-label="查看任务" onChange={e=>pick(e.target.value as Task)}>
+      {ids.map(id=><option key={id} value={id}>{tasks[id].title}</option>)}
+    </select>
+    <div className="trial-scroll"><table><thead>
+      <tr><th>题号</th><th>条件</th><th>答案</th><th>作答</th><th>结果</th><th>毫秒</th></tr>
+    </thead><tbody>{rows.filter(r=>r.task===task).map(r=><tr key={r.n}>
+      <td>{r.n}</td><td>{conditions[r.condition]}</td>
+      <td>{r.expected?keys[r.expected]??r.expected:'—'}</td><td>{rowAnswer(r)}</td>
+      <td className={r.correct===null?'':r.correct?'positive':'error'}>{r.correct===null?'不计分':r.correct?'正确':'错误'}</td>
+      <td>{r.ms===null?'—':Math.round(r.ms)}</td>
+    </tr>)}</tbody></table></div>
+  </details>
+}
+
+const connected=document.documentElement.dataset.ai==='available'
+const errors:Record<string,string>={
+  auth:'OpenAI 未通过身份验证，请在本机服务中更新密钥。',
+  quota:'OpenAI 项目额度不足，请检查账单或用量限制。',
+  model:'当前项目无法使用所选模型，请检查服务端的模型设置。',
+  busy:'请求较多，请稍后重试。',
+  timeout:'请求超时，请检查网络后重试。',
+  format:'模型结果未通过格式或数据检查，可以重新生成。',
+  incomplete:'模型未返回完整报告，可以重新生成。',
+}
+type PortraitProps={
+  session:Session; auto:boolean; save:(result:AiReport)=>void
+  pending:boolean; setPending:(busy:boolean)=>void
+}
+export function Portrait({session,auto,save,pending,setPending}:PortraitProps){
+  const {axes:local,hits,total,accuracy,keyMs,readingMs,losses,style,brief,context}=profile(session)
+  const input=reportInput(session)
+  const summary=input&&summarize(input)
+  const ai=summary&&validReport(session.aiReport,summary.anchors)?session.aiReport:undefined
+  const eligible=input&&total===124&&local.every(a=>a.score!==null)
+  const [error,fail]=useState('')
+  const controller=useRef<AbortController|null>(null)
+  const onSave=useRef(save)
+  onSave.current=save
+  async function analyze(){
+    if(controller.current||!connected||!eligible||!summary||ai)return
+    const request=new AbortController()
+    controller.current=request
+    setPending(true)
+    fail('')
+    const timer=window.setTimeout(()=>request.abort('timeout'),50000)
+    try{
+      const res=await fetch('/api/focus-report',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(input),signal:request.signal,redirect:'error'})
+      const data=await res.json()
+      if(!res.ok)throw Error(data.error||'provider')
+      if(!validReport(data,summary.anchors))throw Error('format')
+      if(!request.signal.aborted)onSave.current(data)
+    }catch(e){
+      const code=request.signal.aborted?'timeout':e instanceof Error?e.message:''
+      if(request.signal.reason!=='leave')fail(Object.hasOwn(errors,code)?errors[code]:'AI 分析未完成，已保留本地结果。')
+    }finally{
+      clearTimeout(timer)
+      controller.current=null
+      if(request.signal.reason!=='leave')setPending(false)
+    }
+  }
+  useEffect(()=>{
+    if(auto)void analyze()
+    return ()=>{
+      controller.current?.abort('leave')
+      setPending(false)
+    }
+  },[])
+  const axes=local.map((a,i)=>ai?{...a,score:ai.scores[i],detail:ai.evidence[i]}:a)
   const complete=axes.every(a=>a.score!==null)
   const radius=94
   const polygon=(size?:number)=>axes.map((axis,i)=>point(i,radius*(size??(axis.score??0)/100)).join(',')).join(' ')
@@ -51,20 +129,29 @@ export function Portrait({session}:{session:Session}){
       <p className="context-line">{context}</p>
     </div>
   </section>
-  <section className="style-card" aria-label="本次专注风格" data-style={style.id}>
-    <div className="style-symbol"><Symbol aria-hidden/></div>
-    <div>
-      <div className="titleline"><h2>{style.name}</h2><span className="small">本次专注风格 · 试算</span></div>
-      {style.trait&&<p className="trait">{style.trait}</p>}
-      <p>{style.evidence}</p>
-      {practice&&<p className="tip"><Compass aria-hidden/><span><b>练习建议 · {practice.label}</b>　{practice.tip}</span></p>}
+  <section className="style-card" aria-label="AI 分析报告" aria-busy={pending} data-source={ai?'openai':'local'}>
+    <div className="style-symbol"><Sparkles aria-hidden/></div>
+    <div className="ai-copy">
+      <div className="titleline"><h2>AI 分析报告</h2>
+        <span className="ai-state">{ai?'OpenAI · GPT':pending?'正在分析':!connected?'本地预览 · 未连接 GPT':'本地预览'}</span></div>
+      <div aria-live="polite">
+        {pending?<><p>正在分析本轮 {total} 道计分题…</p><div className="progress-bar"><div className="progress-bar-fill"/></div></>:
+        <p className="trait"><b>{ai?.style??style.name}</b><span>{ai?.brief??brief}</span></p>}
+        {error&&<p role="alert">{error}</p>}
+      </div>
+      {connected&&!ai&&!pending&&eligible&&<div className="analyze-action">
+        <button className="secondary" onClick={analyze}>{error?<RotateCcw/>:<Sparkles/>}{error?'重试分析':'生成 AI 分析'}</button>
+        <span>将本次逐题作答、用时与失焦次数发送至 OpenAI。</span>
+      </div>}
+      {!input&&<p className="small">这份旧记录没有完整题序，仅展示可复算的本地结果。</p>}
     </div>
-    <details key={session.start} className="axis-explainer">
-      <summary>六维指数怎么算？</summary>
-      <p className="small">指数来自本次答题和用时。权重仍在验证中，分数不代表人群排名。失焦只作情境提示。数据不足的维度显示为「—」。</p>
+    <details className="axis-explainer">
+      <summary>{ai?'AI 的六维判断依据':'六维指数怎么算？'}</summary>
+      <p className="small">{ai?'GPT 根据本轮记录生成六个指数和短评。':'指数根据本次答题和用时在本机计算。'}失焦只作情境提示。数据不足的维度显示为「—」。</p>
       <dl>{axes.map(a=><div key={a.label}>
         <dt>{a.label}　{a.score??'—'}</dt><dd>{a.detail}</dd>
       </div>)}</dl>
     </details>
+    {input&&<TrialRows rows={input.rows}/>}
   </section></>
 }
