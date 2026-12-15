@@ -1,11 +1,11 @@
 import {useEffect, useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {Export, Footer, Home, TopBar, type FocusDraft, type Tab} from './ui.tsx'
+import {Export, Footer, Home, ResetNotice, TopBar, type FocusDraft, type Tab} from './ui.tsx'
 import {Assessment} from './Assessment.tsx'
 import {Report} from './Report.tsx'
 import {Training} from './Training.tsx'
 import {ids,totalMs,type Task} from './bank.ts'
-import {adminStorageKey, ongoing, readStudy, startSession, storageKey, updateSession, type Study} from './study.ts'
+import {adminStorageKey, emptyStudy, ongoing, readStudy, startSession, storageKey, updateSession, type Study} from './study.ts'
 
 function load(key:string){
   try { return readStudy(key) } catch { return null }
@@ -30,6 +30,13 @@ function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Ta
   const [testing,test]=useState(false)
   const [draft,setDraft]=useState<FocusDraft>()
   const [preview,tryTask]=useState<Task>()
+  const [homeKey,resetHome]=useState(0)
+  const [backup,setBackup]=useState<{study:Study;tried:Task[];draft?:FocusDraft;tab:Tab}>()
+  useEffect(()=>{
+    if(!backup)return
+    const timer=window.setTimeout(()=>setBackup(undefined),10000)
+    return ()=>window.clearTimeout(timer)
+  },[backup])
   const practiceKey=key+'.tried'
   const [tried,setTried]=useState(()=>{
     if(!study)return []
@@ -43,6 +50,7 @@ function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Ta
     sessionStorage.setItem(practiceKey,list.join(','))
   }
   function go(t:Tab) {
+    setBackup(undefined)
     test(false)
     tryTask(undefined)
     view(t)
@@ -63,6 +71,41 @@ function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Ta
     <button className="secondary" onClick={()=>window.location.reload()}>刷新</button>
   </main>
   const current=ongoing(study)
+  const canClear=admin&&!!(study.series.length||study.logs.length||study.plan||tried.length||draft)
+  function clearAdmin(){
+    if(!canClear||!study)return
+    try{
+      sessionStorage.removeItem(practiceKey)
+      localStorage.removeItem(adminStorageKey)
+    }catch{
+      fail('未能清除管理员数据，请检查浏览器的存储权限后刷新。')
+      return
+    }
+    go('home')
+    setBackup({study,tried,draft,tab})
+    setStudy(emptyStudy())
+    setTried([])
+    setDraft(undefined)
+    // Reset the survey's local answers even when already on the home tab.
+    resetHome(n=>n+1)
+  }
+  function undoClear(){
+    if(!admin||!backup)return
+    try{
+      if(backup.study.series.length||backup.study.logs.length||backup.study.plan)
+        localStorage.setItem(adminStorageKey,JSON.stringify(backup.study))
+      if(backup.tried.length)sessionStorage.setItem(practiceKey,backup.tried.join(','))
+    }catch{
+      setStudy(backup.study)
+      fail('未能恢复管理员数据，请先导出记录。')
+      return
+    }
+    setStudy(backup.study)
+    setTried(backup.tried)
+    setDraft(backup.draft)
+    resetHome(n=>n+1)
+    go(backup.tab)
+  }
   function save(s:Study) {
     setStudy(s)
     try {localStorage.setItem(key,JSON.stringify(s))}
@@ -78,11 +121,13 @@ function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Ta
     }
   }} exit={()=>go('home')}/>
   return <>
-    <TopBar tab={tab} go={go} admin={admin}/>
-    {tab==='home'?<Home study={study} go={go} admin={admin} tried={tried} draft={draft} setDraft={setDraft} resume={()=>{
+    <TopBar tab={tab} go={go} admin={admin} clearAdmin={canClear?clearAdmin:undefined}/>
+    {tab==='home'?<Home key={homeKey} study={study} go={go} admin={admin} tried={tried} draft={draft}
+      notice={backup?<ResetNotice undo={undoClear} close={()=>setBackup(undefined)}/>:undefined}
+      setDraft={next=>{setBackup(undefined);setDraft(next)}} resume={()=>{
       if(current&&!current.deadline)save(updateSession(study,{...current,deadline:Date.now()+totalMs,restUntil:undefined}))
       test(true)
-    }} tryTask={id=>{tryTask(id);window.scrollTo(0,0)}}
+    }} tryTask={id=>{setBackup(undefined);tryTask(id);window.scrollTo(0,0)}}
       begin={s=>{setDraft(undefined);save(updateSession(study,s));test(true);window.scrollTo(0,0)}}/>:
       tab==='report'?<Report study={study} go={go} admin={admin}/>:<Training study={study} save={save} home={()=>go('home')} admin={admin}/>}
     <Footer admin={admin} toggle={toggle}/>

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Check, CircleHelp, ClipboardList, Clock3, Coffee, Download, FileChartColumn, Keyboard, LockKeyhole, LogOut, Play, RotateCcw, Shield, Smile, Sprout, Target, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, CircleHelp, ClipboardList, Clock3, Coffee, Download, FileChartColumn, Keyboard, LockKeyhole, LogOut, Play, RotateCcw, Shield, Smile, Sprout, Target, Trash2, Undo2, X } from 'lucide-react'
 import { estimatedTime, goals, ids, lengthLabels, meta, no, preview, tasks, trials, totalMs, details, type Task } from './bank.ts'
 import { latest, ongoing, startSession, type Session, type Study } from './study.ts'
 import a from './art/goal0.webp'
@@ -76,16 +76,30 @@ export function Modal({title,close,children}:{title:string;close:()=>void;childr
     </div>
   </dialog>
 }
-export function TopBar({tab,go,admin}:{tab:Tab;go:Navigate;admin:boolean}) {
+export function ResetNotice({undo,close}:{undo:()=>void;close:()=>void}){
+  return <div className="reset-notice">
+    <span role="status"><Check aria-hidden/>管理员数据已清除</span>
+    <button onClick={undo}><Undo2 aria-hidden/>撤销</button>
+    <button aria-label="关闭提示" onClick={close}><X/></button>
+  </div>
+}
+export function TopBar({tab,go,admin,clearAdmin}:{tab:Tab;go:Navigate;admin:boolean;clearAdmin?:()=>void}) {
   const [help, setHelp] = useState(false)
   const icons = {home: ClipboardList,train: Sprout,report: FileChartColumn}
   return <header className="topbar"><div className="wrap top-inner">
-    <button aria-label="一刻专注首页" onClick={()=>go('home')}><Brand/></button>
+    <div className="identity">
+      <button aria-label="一刻专注首页" onClick={()=>go('home')}><Brand/></button>
+      {admin&&<span className="admin-badge"><Shield/>管理员</span>}
+    </div>
     <nav>{(Object.keys(sections) as Tab[]).map(t=>{
       const Icon=icons[t]
       return <button key={t} onClick={()=>go(t)} aria-current={tab===t?'page':undefined}><Icon/>{sections[t]}</button>
     })}</nav>
-    <div className="help tools">{admin && <span className="admin-badge"><Shield/>管理员</span>}
+    <div className="help tools">
+      {admin&&<button className="clear-admin" aria-label="一键清除数据" disabled={!clearAdmin}
+        title={clearAdmin?'只清除本机管理员的评估、试练和训练记录':'暂无管理员数据'} onClick={clearAdmin}>
+        <Trash2 aria-hidden/><span>一键清除数据</span>
+      </button>}
       <ThemeSwitch/>
       <button className="icon" aria-label="使用说明" title="使用说明" onClick={()=>setHelp(true)}><CircleHelp/></button></div>
     {help && <Modal title="评估说明" close={()=>setHelp(false)}>
@@ -93,7 +107,7 @@ export function TopBar({tab,go,admin}:{tab:Tab;go:Navigate;admin:boolean}) {
       <p>选定目标后点「开始评估」，本轮限时 7 分钟，包含自评、练习、休息与答题。时间到后已完成项目保留，余下的可以另行补测。</p>
       <p>六项完成后直接查看个人报告，当天就能开始日常训练。</p>
       <p>尽量在相近时段使用同一台电脑、键盘和浏览器。练习可选，正式作答中请勿切出页面。</p>
-      <p className="small">中文成人试用版 1.6。结果只用于个人前后比较，不用于医学诊断。</p>
+      <p className="small">中文成人试用版 1.7。结果只用于个人前后比较，不用于医学诊断。</p>
     </Modal>}
   </div></header>
 }
@@ -102,7 +116,7 @@ export function Footer({admin,toggle}:{admin:boolean;toggle:()=>void}) {
   const [error,fail]=useState(false)
   return <footer className="wrap between">
     <span><LockKeyhole/>{admin?'管理员测试记录单独保存在本机':'记录仅保存在本机浏览器'}</span>
-    <span>中文成人试用版 1.6</span>
+    <span>中文成人试用版 1.7</span>
     {admin?<button className="access exit-admin" onClick={toggle}><LogOut/>退出管理模式</button>:
       <button className="access" aria-label="管理员入口" title="管理员入口" onClick={()=>{fail(false);show(true)}}><Shield/></button>}
     {open && <Modal title="管理员模式" close={()=>show(false)}>
@@ -246,9 +260,9 @@ export function TaskGrid({session,tried,previewTask,choose,selected}:ChecklistPr
 export type FocusDraft={goal:number;fresh:boolean}
 type HomeProps={
   study:Study;go:Navigate;begin:(s:Session)=>void;resume:()=>void;tryTask:(id:Task)=>void;admin:boolean;tried:Task[]
-  draft?:FocusDraft;setDraft:(draft:FocusDraft)=>void
+  draft?:FocusDraft;setDraft:(draft:FocusDraft)=>void;notice?:React.ReactNode
 }
-export function Home({study,go,begin,resume,tryTask,admin,tried,draft,setDraft}:HomeProps){
+export function Home({study,go,begin,resume,tryTask,admin,tried,draft,setDraft,notice}:HomeProps){
   const fresh=draft?.fresh??false
   const [opened,open]=useState<Task>()
   const current=fresh?undefined:ongoing(study), last=latest(study)
@@ -284,7 +298,7 @@ export function Home({study,go,begin,resume,tryTask,admin,tried,draft,setDraft}:
   return <main className="wrap overview">
     <div className="intro">
       <div className="titleline"><Heading>专注力基线评估</Heading></div>
-      <div className="facts"><span><Clock3/>{estimatedTime}</span><span><Keyboard/>电脑键盘作答</span></div>
+      {notice??<div className="facts"><span><Clock3/>{estimatedTime}</span><span><Keyboard/>电脑键盘作答</span></div>}
     </div>
     {current||!canBegin?<div className="home-body">
     {current?<section className="returning">
