@@ -1,5 +1,5 @@
 import {useState} from 'react'
-import {ChartNoAxesCombined, ChevronDown, Printer, RotateCcw} from 'lucide-react'
+import {ChartNoAxesCombined, ChevronDown, Dices, Printer, RotateCcw} from 'lucide-react'
 import type {useReports} from './useReports.ts'
 import {goals, meta, no, tasks} from './bank.ts'
 import {complete, dateText, type Session, type Study} from './study.ts'
@@ -82,9 +82,19 @@ export function Report({study,reports,go,train,initialIndex,admin,guest,switchGu
   const history=guest?guests:complete(study)
   const [picked,select]=useState(initialIndex)
   const index=picked??history.length-1
-  const archive=admin&&!guest?study.simulation:undefined
+  const archive=admin&&(!guest||picked===-1)?study.simulation:undefined
   const simulated=index===-1&&!!archive
   const last=simulated?archive:history[index]
+  const cost=reports.access==='class'?'消耗 1 次':reports.access==='local'?'调用 AI':''
+  const simulate=admin&&<button className="secondary simulate" aria-label="随机生成"
+    disabled={reports.simulating} title={'模拟六项作答，只替换上次模拟。'+(cost?'自动生成 AI 报告，使用一次模型额度。':'')}
+    onClick={()=>{
+      reports.simulate()
+      select(-1)
+      window.scrollTo(0,0)
+    }}>
+    <Dices aria-hidden/>随机生成{cost&&<small>{cost}</small>}
+  </button>
   const tabs=guests.length>0&&<div className="switcher report-switch" role="group" aria-label="报告归属">
     <button aria-pressed={!guest} onClick={()=>switchGuest(false)}>我的报告</button>
     <button aria-pressed={guest} onClick={()=>switchGuest(true)}>访客报告 · {guests.length}</button>
@@ -92,22 +102,24 @@ export function Report({study,reports,go,train,initialIndex,admin,guest,switchGu
   if(!last)return <main className="wrap centered empty">
     <ChartNoAxesCombined size={52}/><h1>个人报告</h1>
     {tabs}
-    <p>完成六项评估后，这里会显示你的专注画像和推荐训练。</p>
+    <p>{admin?'模拟六项作答，直接预览报告和推荐训练。':'完成六项评估后，这里会显示你的专注画像和推荐训练。'}</p>
+    {simulate}
     <Next onClick={()=>go('home')}>{study.series.length?'继续评估':'开始初测'}</Next>
   </main>
   const exported=simulated?{series:[],logs:[],simulation:last}:guest?{series:[last],logs:[]}:{series:study.series,logs:study.logs,plan:study.plan}
-  const label=last.ticket?participant(last.ticket):simulated?'历史模拟':''
+  const label=last.ticket?participant(last.ticket):''
   return <main className="wrap report">
     <header className="report-tools">
       <div className="report-title">
         <h1>{simulated?'模拟报告':guest?'访客报告':'个人报告'}</h1>
         {history.length+Number(!!archive)>1?<select aria-label="测试记录" value={index} onChange={ev=>select(Number(ev.target.value))}>
           {history.map((s,i)=><option key={i} value={i}>{s.ticket?participant(s.ticket)+' · ':''}第 {i+1} 次评估 · {dateText(s.completed!,true)}</option>).reverse()}
-          {archive&&<option value={-1}>历史模拟 · {dateText(archive.completed!,true)}</option>}
+          {archive&&<option value={-1}>上次模拟 · {dateText(archive.completed!,true)}</option>}
         </select>:<span>{label&&label+' · '}{dateText(last.completed!,true)}</span>}
       </div>
       {tabs}
       <div className="tools">
+        {simulate}
         {admin?<button className="secondary" aria-label="再测一次" title="再测一次" onClick={()=>go('home')}><RotateCcw/>再测一次</button>:!guest&&unlock}
         <button className="secondary" aria-label="打印" title="打印" onClick={()=>window.print()}><Printer/>打印</button><Export study={exported}/>
       </div>

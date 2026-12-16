@@ -87,6 +87,8 @@ main.wrap.report {padding:16px 0 28px}
 .report-title,.report-title select {min-width:0;max-width:100%}
 .report-title select {width:auto;max-width:min(300px,100%);font-size:14px;min-height:38px;padding-block:6px}
 .report .tools button,.report .report-switch button {min-height:38px;font-size:14px;gap:7px;padding:0 15px}
+.simulate {color:var(--accent);font-weight:600}
+.simulate small {font-size:13px;font-weight:400;color:var(--muted)}
 .report-switch {margin:0}
 .style-card {padding:22px 28px 20px;box-shadow:var(--near);border-radius:24px}
 .overview-grid {display:grid;grid-template-columns:minmax(270px,35%) minmax(0,1fr);align-items:center;gap:24px}
@@ -212,7 +214,8 @@ main.wrap.report {padding:16px 0 28px}
   main.wrap.report {padding-top:6px}
   .report-title {display:grid;gap:1px}
   .report-title span {font-size:13px;max-width:100%;overflow-wrap:anywhere}
-  .report .tools>button {width:38px;font-size:0;gap:0;padding:0;border-radius:50%}
+  .report .tools>button:not(.simulate) {width:38px;font-size:0;gap:0;padding:0;border-radius:50%}
+  .report .tools .simulate {padding-inline:10px;gap:5px}
   .report .tools .unlock {font-size:13px;padding-inline:9px;gap:4px}
   .report .tools .unlock svg:last-child {display:none}
   .report .unlock-wrap [role=tooltip] {right:-86px;left:auto}

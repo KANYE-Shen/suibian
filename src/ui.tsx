@@ -134,7 +134,7 @@ export function Footer({admin,toggle}:{admin:boolean;toggle:()=>void}) {
     {admin?<button className="access exit-admin" onClick={toggle}><LogOut/>退出管理模式</button>:
       <button className="access" aria-label="管理员入口" title="管理员入口" onClick={()=>{fail(false);show(true)}}><Shield/></button>}
     {open && <Modal title="管理员模式" close={()=>show(false)}>
-      <p>可重复初测，体验六项训练，模拟充值和消费。测试记录单独保存。</p>
+      <p>可重复初测、随机模拟六项作答、体验日常训练和模拟充值消费。测试记录单独保存。</p>
       <form className="access-form" onSubmit={ev=>{
         ev.preventDefault()
         if(new FormData(ev.currentTarget).get('code')==='admin')toggle()

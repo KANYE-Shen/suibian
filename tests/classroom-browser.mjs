@@ -2,7 +2,7 @@ import {chromium} from 'playwright-core'
 import {generateKeyPairSync} from 'node:crypto'
 import {readFile,mkdir} from 'node:fs/promises'
 import assert from 'node:assert/strict'
-import {storageKey} from '../src/study.ts'
+import {adminStorageKey,storageKey} from '../src/study.ts'
 import {demoUrl,reportPath} from '../src/invitation.ts'
 import {reportInput} from '../src/ai.ts'
 import {issueInvitation} from '../server/invitations.mjs'
@@ -29,6 +29,7 @@ await mkdir('test-results',{recursive:true})
 const btn=name=>page.getByRole('button',{name,exact:true})
 page.setDefaultTimeout(7000)
 let calls=0
+let simulatedInput
 const errors=[]
 page.on('pageerror',e=>errors.push(e.message))
 await page.route('**/*',async route=>{
@@ -44,10 +45,12 @@ await page.route('**/*',async route=>{
   calls++
   assert.equal(req.headers()['x-focus-invite'],invitation.proof)
   assert.equal(req.headers()['referer'],undefined)
-  assert.deepEqual(req.postDataJSON(),reportInput(record))
+  const input=req.postDataJSON()
+  if(calls===4)simulatedInput=input
+  else assert.deepEqual(input,reportInput(record))
   if(calls===1)return route.fulfill({status:502,headers,json:{error:'offline'}})
-  if(calls===2){
-    const full=await generate(reportInput(record),{apiKey:'test-only',request:async()=>Response.json({
+  if(calls===2||calls===4){
+    const full=await generate(input,{apiKey:'test-only',request:async()=>Response.json({
       status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(scenes)}]}]})})
     return route.fulfill({status:200,headers,json:full})
   }
@@ -103,12 +106,32 @@ try{
   await setData({...record,reportConsent})
   await page.getByText(/本轮内测的 AI 次数已用完/).waitFor()
   assert.equal(await btn('重试分析').count(),0)
+  assert.equal(await btn('随机生成').count(),0)
+  const original=await cached()
+  await btn('管理员入口').click()
+  await page.locator('input[type=password]').fill('admin')
+  await btn('进入管理模式').click()
+  const simulate=btn('随机生成')
+  assert.match(await simulate.innerText(),/1 次/)
+  await simulate.click()
+  await ai.locator('[data-advice=gpt]').waitFor()
+  const simulation=await page.evaluate(key=>JSON.parse(localStorage.getItem(key)).simulation,adminStorageKey)
+  assert.equal(simulation.reportConsent,invitation.expires)
+  assert.deepEqual(simulatedInput,reportInput(simulation))
+  assert.deepEqual(await cached(),original)
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+  await page.screenshot({path:'test-results/simulation-invite-mobile.png'})
+  await page.reload()
+  await btn('个人报告').click()
+  await ai.locator('[data-advice=gpt]').waitFor()
+  assert.equal(calls,4)
+  await btn('退出管理模式').click()
   await page.goto(invitation.url.replace('sample-test-only','someone-else'))
   await page.getByText('邀请已失效 · 可继续本地评估').waitFor({state:'attached'})
   assert.equal(await btn('生成 AI 分析').count(),0)
-  assert.equal(calls,3)
+  assert.equal(calls,4)
   assert.deepEqual(errors,[])
-  console.log('Signed invite: consent at assessment start, auto-submit, legacy, privacy, cache, failure and quota passed.')
+  console.log('Signed invite: consent, automatic reports, simulation, privacy, cache, failure and quota passed.')
 }catch(error){
   console.log(errors,(await page.locator('body').innerText()).slice(0,260))
   throw error
