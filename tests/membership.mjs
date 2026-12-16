@@ -24,7 +24,7 @@ const option=title=>page.locator('.payment-choices button').filter({hasText:titl
 const load=async()=>{
   const response=await page.goto(url,{waitUntil:'domcontentloaded',timeout:30000})
   if(live)assert.equal(response.status(),200)
-  assert.match(await page.locator('footer').innerText(),/2\.0/)
+  assert.match(await page.locator('footer').innerText(),/2\.1/)
 }
 async function begin(){
   await page.locator('.goal>label').first().click()

@@ -2,6 +2,13 @@ import {ids,texts,trials} from '../src/bank.ts'
 import {measure,type Response} from '../src/scoring.ts'
 import {record,startSession} from '../src/study.ts'
 
+export const scenes={
+  style:'节奏探索型',
+  life:{moment:'朋友们同时在群里聊时间和地点，消息一下就堆满了屏幕。',action:'先看看哪班车能赶上，再回一句你能到的时间。'},
+  study:{moment:'你刚才在规则不变时答得很稳，读书时也可以借用这个节奏。',action:'每读完一节，试着给朋友讲讲刚学到的那个例子。'},
+  work:{moment:'同伴们对一份海报各有想法，改来改去也难定稿。',action:'问一句“路过的人最该看见哪句话？”再决定哪行字要放大。'},
+}
+
 // Synthetic, deterministic counts used in the Word example and UI regression checks.
 export function sample(){
   let s=startSession('A',1,['有时','有时','有时'],'一般',false)
@@ -35,6 +42,34 @@ export function sample(){
       return {key:(t.answer==='right')!==wrong?'right':'left',ms}
     })
     s=record(s,id,measure('A',id,data,seq))
+  }
+  return s
+}
+
+// High overall accuracy with most slips on switches. The times and sequence are synthetic.
+export function switchSample(){
+  const s=sample()
+  delete s.ticket
+  s.focusLosses=s.focusLosses!.map(e=>({...e,phase:'intro'}))
+  for(const id of ids){
+    if(id==='reading'){
+      const data=s.results.reading!.data
+      if(Array.isArray(data))throw Error('reading')
+      s.results.reading=measure('A',id,{...data,answers:texts('A').questions.map(q=>q.answer),
+        answerMs:[3100,3800,4100,4300,4900,5200]})
+      continue
+    }
+    let stops=0,shifts=0
+    const seq=s.results[id]!.sequence!
+    const data:Response[]=seq.map((t,i)=>{
+      if(t.answer===null)return null
+      if(t.answer==='hold')return ++stops===2?{key:'press',ms:340}:null
+      if(t.answer==='press')return {key:'press',ms:517}
+      const shift='transition' in t&&t.transition==='switch'
+      const error=shift&&[3,7].includes(++shifts)
+      return {key:(t.answer==='right')!==error?'right':'left',ms:shift?612:id==='search'?900:517+(i%3-1)*12}
+    })
+    s.results[id]=measure('A',id,data,seq)
   }
   return s
 }

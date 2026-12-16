@@ -3,7 +3,8 @@ import test from 'node:test'
 import {reportInput,summarize,validReport} from '../src/ai.ts'
 import {profile} from '../src/profile.ts'
 import {simulateSession} from '../src/simulation.ts'
-import {sample} from './profile-fixture.ts'
+import {sample,scenes,switchSample} from './profile-fixture.ts'
+import {contextualAdvice,ruleReport} from '../src/reportRules.ts'
 import {generate,validInput} from '../server/report.mjs'
 import {app} from '../server/server.mjs'
 
@@ -33,6 +34,19 @@ test('当前报告的逐题输入和统计一致，排除身份信息、自由�
   const invalid=structuredClone(input)
   invalid.rows[0].answer='任意用户输入'
   assert.equal(validInput(invalid),false)
+  const missing=structuredClone(input)
+  for(const row of missing.rows)if(row.condition==='conflict')row.condition='same'
+  assert.equal(validInput(missing),false)
+  const inverted=structuredClone(input)
+  const change=inverted.rows.find(r=>r.condition==='match')!
+  change.expected='left'
+  change.correct=change.expected===change.answer
+  assert.equal(validInput(inverted),false)
+  const older=structuredClone(input)
+  for(const row of older.rows.filter(r=>r.condition==='stop').slice(0,6))
+    Object.assign(row,{condition:'go',expected:'press',answer:'press',ms:450,correct:true})
+  assert.ok(validInput(older))
+  assert.deepEqual(summarize(older).groups.slice(0,2).map(g=>g.total),[30,6])
 })
 test('随机生成按真实计分流程，汇总与逐题相符，风格和分数随样本变化',()=>{
   const variants=new Set()
@@ -46,14 +60,19 @@ test('随机生成按真实计分流程，汇总与逐题相符，风格和分�
     assert.equal(stats.focusLosses,p.losses)
     assert.deepEqual(stats.groups.map(g=>g.total),[24,12,14,14,8,8,6,10,11,11,6])
     assert.ok(p.axes.every(a=>a.score!==null&&a.score>=0&&a.score<=100))
+    const measured=ruleReport(x)
+    assert.deepEqual(measured.axes,p.axes)
+    assert.ok(validReport({...report,brief:measured.brief},stats.anchors))
     assert.ok(p.brief.length>=20&&p.brief.length<=30,p.brief)
     assert.ok(s.start<s.completed!)
     variants.add(p.brief)
   }
   assert.ok(variants.size>1)
 })
-test('OpenAI 服务只接收结构化数据，验证返回维度、短评、拒答和不完整状态',async()=>{
+test('逐题数据与规则先计算，GPT 只写建议和风格，网关兼容旧版和新版报告',async()=>{
   const response=(v:unknown)=>new Response(JSON.stringify(v))
+  const reply=(data:unknown)=>response({status:'completed',output:[{type:'reasoning'},{type:'message',content:[{type:'output_text',text:JSON.stringify(data)}]}]})
+  const local=profile(sample()).axes
   const result=await generate(input,{apiKey:'test-only',request:async(url:string,init:RequestInit)=>{
     assert.equal(url,'https://api.openai.com/v1/responses')
     const body=JSON.parse(init.body as string)
@@ -62,9 +81,22 @@ test('OpenAI 服务只接收结构化数据，验证返回维度、短评、拒�
     assert.equal(body.text.format.type,'json_schema')
     assert.equal(JSON.parse(body.input).summary.readingMs,4700)
     assert.deepEqual(JSON.parse(body.input).rows,input.rows)
-    return response({status:'completed',output:[{type:'reasoning'},{type:'message',content:[{type:'output_text',text:JSON.stringify(report)}]}]})
+    assert.equal(JSON.parse(body.input).finding.topic,'conflict')
+    assert.deepEqual(JSON.parse(body.input).axes,local)
+    assert.deepEqual(body.text.format.schema.required,['style','life','study','work'])
+    return reply({...scenes,scores:Array(6).fill(0)})
   }})
-  assert.deepEqual(result,report)
+  assert.deepEqual(result.scores,local.map(a=>a.score))
+  assert.ok(validReport(result,summarize(input).anchors))
+  assert.ok(validReport(report,summarize(input).anchors))
+  assert.equal(contextualAdvice(report),null)
+  assert.deepEqual(contextualAdvice(result)?.map(a=>a.text),[scenes.life,scenes.study,scenes.work].map(s=>s.moment+s.action))
+  const switched=await generate(reportInput(switchSample()),{apiKey:'test-only',request:async()=>reply({...scenes,style:'稳准切换型'})})
+  assert.equal(switched.style,'快速回稳型')
+  assert.deepEqual(switched.scores,[100,98,96,100,100,85])
+  for(const invalid of [{style:'脑龄判断型'},{work:{}},{work:scenes.study},{life:{...scenes.life,action:'你总是记不住时间，建议赶紧改变自己。'}},
+    {study:{...scenes.study,action:'这道题答对了，按键只用了四百毫秒。'}},{work:{...scenes.work,action:scenes.work.action.slice(0,-1)}}])
+    await assert.rejects(generate(input,{apiKey:'test-only',request:async()=>reply({...scenes,...invalid})}),/format/)
   for(const bad of [{scores:[1]},{brief:'继续加油'},{style:'诊断型'},{brief:report.brief.replace('8/14','2/14')},
     {brief:report.brief.replace('8/14','8/140')},{evidence:Array(6).fill(' ')},{scores:[0,0,0,0,0,110]}])
     assert.equal(validReport({...report,...bad},summarize(input).anchors),false)
@@ -72,6 +104,18 @@ test('OpenAI 服务只接收结构化数据，验证返回维度、短评、拒�
     await assert.rejects(generate(input,{apiKey:'test-only',request:async()=>response(data)}),/incomplete/)
   for(const [status,code,expected] of [[401,'invalid_api_key','auth'],[429,'insufficient_quota','quota'],[429,'rate_limit_exceeded','busy'],[403,'forbidden','model']] as const)
     await assert.rejects(generate(input,{apiKey:'test-only',request:async()=>Response.json({error:{code}},{status})}),new RegExp(expected))
+})
+test('有效计时不足时，本机接口不请求模型',async()=>{
+  const sparse=structuredClone(input)
+  for(const r of sparse.rows)if(r.condition==='same')Object.assign(r,{answer:null,ms:null,correct:false})
+  const srv=app({apiKey:'test-only',request:()=>assert.fail('不应发送')})
+  await new Promise<void>(resolve=>srv.listen(0,'127.0.0.1',resolve))
+  try{
+    const origin='http://127.0.0.1:'+srv.address().port
+    const result=await fetch(origin+'/api/focus-report',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify(sparse)})
+    assert.equal(result.status,400)
+    assert.deepEqual(await result.json(),{error:'input'})
+  }finally{srv.close()}
 })
 test('本机接口没有配置时拒绝调用，也拒绝跨域和非任务输入',async()=>{
   const srv=app({html:'<html lang="zh-CN">',request:()=>assert.fail('不应发送')})

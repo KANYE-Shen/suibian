@@ -6,7 +6,9 @@ import {storageKey} from '../src/study.ts'
 import {demoUrl,reportPath} from '../src/invitation.ts'
 import {reportInput} from '../src/ai.ts'
 import {issueInvitation} from '../server/invitations.mjs'
-import {sample} from './profile-fixture.ts'
+import {sample,scenes} from './profile-fixture.ts'
+import {generate} from '../server/report.mjs'
+import {profile} from '../src/profile.ts'
 import pub from '../src/invite-public.json' with {type:'json'}
 
 // Exercise the bundled client on the Pages origin with an ephemeral test signing key.
@@ -46,6 +48,12 @@ await page.route('**/*',async route=>{
   assert.deepEqual(req.postDataJSON(),reportInput(record))
   if(calls===1)return route.fulfill({status:502,headers,json:{error:'offline'}})
   if(calls===2)return route.fulfill({status:200,headers,json:report})
+  if(calls===3)return route.fulfill({status:502,headers,json:{error:'incomplete'}})
+  if(calls===4){
+    const full=await generate(reportInput(record),{apiKey:'test-only',request:async()=>Response.json({
+      status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(scenes)}]}]})})
+    return route.fulfill({status:200,headers,json:full})
+  }
   return route.fulfill({status:429,headers,json:{error:'exhausted'}})
 })
 try{
@@ -75,6 +83,21 @@ try{
   await btn('个人报告').click()
   await page.locator('[data-source=openai]').waitFor()
   assert.equal(calls,2)
+  assert.match(await ai.innerText(),/上次短评/)
+  assert.equal(await ai.locator('[data-advice=local] .scene').count(),3)
+  await btn('补充生活建议').click()
+  await btn('重试分析').waitFor()
+  const cached=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)).series[0].aiReport,storageKey)
+  assert.deepEqual(await cached(),report)
+  await btn('重试分析').click()
+  await ai.locator('[data-advice=gpt]').waitFor()
+  assert.equal(await btn('补充生活建议').count(),0)
+  assert.deepEqual(await page.locator('.radar .rate').allTextContents(),profile(record).axes.map(a=>String(a.score)))
+  assert.equal(await ai.locator('.scene-work p').innerText(),scenes.work.moment+scenes.work.action)
+  await page.reload()
+  await btn('个人报告').click()
+  await ai.locator('[data-advice=gpt]').waitFor()
+  assert.equal(calls,4)
   const saved=await page.evaluate(()=>JSON.stringify({...localStorage,...sessionStorage}))
   assert.ok(!saved.includes(invitation.proof))
   await setData()
@@ -86,7 +109,7 @@ try{
   await page.goto(invitation.url.replace('sample-test-only','someone-else'))
   await page.getByText('邀请已失效 · 可继续本地评估').waitFor({state:'attached'})
   assert.equal(await btn('生成 AI 分析').count(),0)
-  assert.equal(calls,3)
+  assert.equal(calls,5)
   assert.deepEqual(errors,[])
   console.log('Class invitation: signature, consent, privacy, layout, recovery, cache and quota passed.')
 }finally{await browser.close()}

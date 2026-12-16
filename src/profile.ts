@@ -21,9 +21,8 @@ function interruption({source,formal,other}:AnalysisInput['context']){
   if(source==='legacy')return '旧记录仅保存正式中断 '+formal+' 次，其他阶段没有记录。'
   if(!formal&&!other)return '这轮没有记录到页面失焦。'
   const base='正式作答时失焦 '+formal+' 次，其他阶段 '+other+' 次。'
-  if(!formal)return base+'失焦都发生在正式作答之外。'
-  return base+(formal>=2?'这轮几次中断可能与工作消息、切换窗口或注意转移有关。建议找一个不受打扰的时段再试。':
-    '切换窗口或处理消息都可能触发记录。中断的项目已重做。')
+  if(!formal)return '这 '+other+' 次失焦都发生在正式作答之外，没有影响得分。'
+  return base+'切换窗口也会留下记录。中断的项目已重做，失焦次数不扣分。'
 }
 
 const styles={

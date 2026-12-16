@@ -4,7 +4,7 @@ import {correct,graded,median} from './scoring.ts'
 import {interrupted,type Session} from './study.ts'
 
 // Only the selected session's condition counts, times, event counts and rule versions enter analysis.
-const keys=['go','stop','same','conflict','sparse','dense','match','different','repeat','shift','read'] as const
+export const keys=['go','stop','same','conflict','sparse','dense','match','different','repeat','shift','read'] as const
 type Condition=typeof keys[number]
 export type Group={n:number;hit:number;miss:number;ms:number[]}
 export type AnalysisInput={

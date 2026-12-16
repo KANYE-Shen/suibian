@@ -4,7 +4,8 @@ import {readFile,mkdir} from 'node:fs/promises'
 import {pathToFileURL} from 'node:url'
 import {app} from '../server/server.mjs'
 import {storageKey,adminStorageKey} from '../src/study.ts'
-import {sample} from './profile-fixture.ts'
+import {sample,scenes} from './profile-fixture.ts'
+import {profile} from '../src/profile.ts'
 
 const live=process.argv.includes('--live')
 const folder=live?'test-results/public':'test-results'
@@ -32,7 +33,7 @@ async function admin(){
 let server
 try{
   await open(live?'https://kanye-shen.github.io/suibian-demo/':pathToFileURL('index.html').href)
-  assert.match(await page.locator('footer').innerText(),/2\.0/)
+  assert.match(await page.locator('footer').innerText(),/2\.1/)
   const art=()=>page.locator('.goal img').evaluateAll(images=>images.map(i=>i.src))
   const initial=await art()
   await click('个人报告')
@@ -51,6 +52,8 @@ try{
   assert.notDeepEqual(first.simulation.results,another.simulation.results)
   assert.equal(await state(storageKey),null)
   assert.match(await page.locator('.style-card').innerText(),/本地预览/)
+  assert.equal(await page.locator('[data-advice=local] .scene').count(),3)
+  assert.equal(await page.locator('.experiment').count(),1)
   assert.equal(await btn('生成 AI 分析').count(),0)
   await page.locator('.trial-rows summary').click()
   for(const [i,task] of ['sart','flanker','search','two_back','switch','reading'].entries()){
@@ -91,10 +94,8 @@ try{
       assert.equal(sent.summary.focusLosses,sent.focus.formal+sent.focus.other)
       if(fail)return new Response('{}',{status:429})
       if(calls===3)await gate.promise
-      const anchor=sent.summary.anchors.find(a=>a.startsWith('切换答对'))
-      const ai={style:'节奏探索型',brief:anchor+'，换规则时先看提示再选择按键。',scores:[89,73,81,79,91,69],
-        evidence:['连续按键跟得上','有节奏起伏','遇到停手信号时有停顿','方向变化时慢了些','能记住最近信息','先确认新规则']}
-      return Response.json({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(ai)}]}]})
+      assert.ok(sent.finding.meaning&&sent.experiment)
+      return Response.json({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(scenes)}]}]})
     }
     server=app({html:await readFile('index.html','utf8'),apiKey:'fixture-only',request})
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
@@ -112,7 +113,13 @@ try{
     fail=false
     await click('重试分析')
     await page.locator('[data-source=openai]').waitFor()
-    assert.deepEqual(await page.locator('.radar .rate').allTextContents(),['89','73','81','79','91','69'])
+    assert.deepEqual(await page.locator('.radar .rate').allTextContents(),profile(original).axes.map(a=>String(a.score)))
+    assert.deepEqual(await page.locator('[data-advice=gpt] .scene p').allTextContents(),
+      [scenes.life,scenes.study,scenes.work].map(s=>s.moment+s.action))
+    assert.match(await page.locator('.trait').innerText(),/8\/14/)
+    await page.locator('.axis-explainer summary').click()
+    assert.deepEqual(await page.locator('.axis-explainer dd').allTextContents(),profile(original).axes.map(a=>a.detail))
+    assert.doesNotMatch(await page.locator('.style-card').innerText(),/生活｜|学习｜|工作｜/)
     assert.equal((await state(storageKey)).series[0].aiReport.style,'节奏探索型')
     await page.reload()
     await click('个人报告')
@@ -126,7 +133,9 @@ try{
     await page.locator('[data-source=openai]').waitFor()
     assert.equal(await btn('随机生成').isEnabled(),true)
     assert.equal(calls,3)
-    assert.equal((await state()).simulation.aiReport.style,'节奏探索型')
+    const {simulation}=await state()
+    assert.deepEqual(simulation.aiReport.scores,profile(simulation).axes.map(a=>a.score))
+    assert.equal(await page.locator('[data-advice=gpt] .scene').count(),3)
     await click('返回真实报告')
     await click('上次模拟')
     await page.locator('[data-source=openai]').waitFor()
@@ -134,7 +143,7 @@ try{
     assert.equal((await state(storageKey)).series[0].aiReport.style,'节奏探索型')
     assert.doesNotMatch(await page.content(),/fixture-only/)
     assert.deepEqual(errors,[])
-    console.log('Mocked provider: consent, error, retry, generated scores, cached report and auto-run passed')
+    console.log('Mocked provider: consent, retry, rule scores, personal scenes, cache and auto-run passed')
   }
 }catch(e){
   console.log(errors, (await page.locator('body').innerText()).slice(0,450))

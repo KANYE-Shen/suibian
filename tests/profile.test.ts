@@ -56,7 +56,8 @@ test('条件成本只使用正确反应，快于基准不加分，慢速冲突�
 test('正式失焦和休息失焦产生不同解读，不把页面事件算成错误',()=>{
   const x=fixture()
   const before=analyzeLocal(x)
-  assert.match(before.context,/工作消息/)
+  assert.match(before.context,/正式作答时失焦 2 次，其他阶段 1 次/)
+  assert.match(before.context,/失焦次数不扣分/)
   x.context={source:'events',formal:0,other:3}
   const other=analyzeLocal(x)
   assert.match(other.context,/正式作答之外/)

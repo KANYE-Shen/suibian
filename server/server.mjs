@@ -1,12 +1,14 @@
 import {createServer} from 'node:http'
-import {readFile} from 'node:fs/promises'
+import {readFile,stat} from 'node:fs/promises'
 import {pathToFileURL} from 'node:url'
 import {createInterface} from 'node:readline/promises'
 import {Writable} from 'node:stream'
-import {generate,validInput} from './report.mjs'
+
+const pageFile=new URL('../index.html',import.meta.url)
+const reportFile=new URL('./report.mjs',import.meta.url)
+const rulesFile=new URL('../src/reportRules.ts',import.meta.url)
 
 export function app({html,apiKey,model,request}){
-  const page=apiKey?html.replace('<html lang="zh-CN">','<html lang="zh-CN" data-ai="available">'):html
   let inFlight=0
   return createServer(async(req,res)=>{
     res.setHeader('Cache-Control','no-store')
@@ -19,12 +21,21 @@ export function app({html,apiKey,model,request}){
     const origin='http://127.0.0.1:'+req.socket.localPort
     if(req.headers.host!==origin.slice(7))return reply(403,{error:'origin'})
     if(req.method==='GET'&&(req.url==='/'||req.url==='/index.html')){
+      const source=html??await readFile(pageFile,'utf8').catch(()=>null)
+      if(!source)return reply(503,{error:'offline'})
+      const page=apiKey?source.replace('<html lang="zh-CN">','<html lang="zh-CN" data-ai="available">'):source
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'})
       return res.end(page)
     }
     if(req.method!=='POST'||req.url!=='/api/focus-report')return reply(404,{error:'unknown'})
     if(req.headers.origin!==origin||req.headers['content-type']!=='application/json')return reply(403,{error:'origin'})
     if(!apiKey)return reply(503,{error:'disabled'})
+    // Pick up prompt updates without re-entering the key or interrupting a report in progress.
+    let report
+    try{
+      const version=(await stat(reportFile)).mtimeMs+'-'+(await stat(rulesFile)).mtimeMs
+      report=await import('./report.mjs?version='+version)
+    }catch{return reply(503,{error:'offline'})}
     let input
     try{
       const chunks=[]
@@ -35,7 +46,7 @@ export function app({html,apiKey,model,request}){
         chunks.push(chunk)
       }
       input=JSON.parse(Buffer.concat(chunks).toString('utf8'))
-      if(!validInput(input))throw Error('input')
+      if(!report.validInput(input))throw Error('input')
     }catch{return reply(400,{error:'input'})}
     if(inFlight>=2)return reply(429,{error:'busy'})
     const disconnected=new AbortController()
@@ -43,9 +54,10 @@ export function app({html,apiKey,model,request}){
     const signal=AbortSignal.any([AbortSignal.timeout(45000),disconnected.signal])
     inFlight++
     try{
-      const report=await generate(input,{apiKey,model,signal,request})
-      reply(200,report)
+      const result=await report.generate(input,{apiKey,model,signal,request})
+      reply(200,result)
     }catch(e){
+      if(e.message==='input')return reply(400,{error:'input'})
       const error=['busy','format','incomplete','auth','quota','model'].includes(e.message)?e.message:signal.aborted?'timeout':'provider'
       reply(error==='busy'?429:502,{error})
     }finally{inFlight--}
@@ -62,12 +74,29 @@ async function promptForKey(){
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
-  const html=await readFile(new URL('../index.html',import.meta.url),'utf8')
+  const staged=process.argv.includes('--stage')
+  if(staged){
+    process.title='一刻专注 · 新版报告服务'
+    console.log('新版报告服务。请在此输入密钥，原内测窗口请先保持打开。')
+  }
   const apiKey=process.env.OPENAI_API_KEY||(process.argv.includes('--prompt')?await promptForKey():undefined)
-  const server=app({html,apiKey,model:process.env.OPENAI_MODEL})
-  server.listen(Number(process.env.PORT||8787),'127.0.0.1',()=>{
+  if(staged&&!apiKey)process.exit(0)
+  const options={apiKey,model:process.env.OPENAI_MODEL}
+  const server=app(options)
+  const port=Number(process.env.PORT||8787)
+  const preview=staged?app(options):null
+  if(preview){
+    preview.listen(8789,'127.0.0.1',()=>console.log('新版已待命，正在等待原服务释放端口。'))
+    server.on('error',err=>{
+      if(err.code!=='EADDRINUSE')throw err
+      setTimeout(()=>server.listen(port,'127.0.0.1'),1000)
+    })
+  }
+  server.once('listening',()=>{
+    preview?.close()
     console.log('一刻专注  http://127.0.0.1:'+server.address().port)
     console.log(apiKey?'已启用 OpenAI 报告服务，每次生成会使用 API 额度。':'未配置 OPENAI_API_KEY，使用本地预览')
     console.log('请在浏览器打开上面的地址，关闭此窗口可停止服务。')
   })
+  server.listen(port,'127.0.0.1')
 }

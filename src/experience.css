@@ -96,23 +96,37 @@
 .portrait-stats dd {font-size:22px;font-weight:600}
 .portrait-stats p {margin-top:12px}
 .portrait-stats .context-line {font-size:15px;margin-top:16px}
-.style-card {display:grid;grid-template-columns:72px minmax(0,1fr);gap:12px 24px;padding:25px 30px;
-  align-items:start;margin:12px 0 26px;box-shadow:var(--near);border-radius:24px}
-.style-symbol {display:grid;place-items:center;width:72px;height:72px;border-radius:50%;box-shadow:var(--pressed);color:var(--accent)}
-.style-symbol svg {width:38px;height:38px;stroke-width:1.6}
+.style-card {padding:26px 32px 16px;margin:12px 0 26px;box-shadow:var(--near);border-radius:24px}
+.style-card h2,.scene h3,.experiment h3 {display:flex;align-items:center;gap:9px}
 .style-card h2 {font-size:21px;color:var(--accent)}
+.style-card h2 svg {width:25px;height:25px;stroke-width:1.7}
 .style-card p,.axis-explainer dd {font-size:15px;line-height:1.75;margin-top:6px}
-.style-card .trait {color:var(--ink);font-size:17px;display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 14px}
-.style-card .trait b {font-size:20px;color:var(--positive)}
+.style-card .trait,.style-card .finding {font-size:16px;color:var(--ink);text-wrap:pretty}
+.style-card .trait {margin-top:14px}
+.style-card .trait b {font-size:19px;color:var(--positive);margin-right:14px;white-space:nowrap}
+.style-card .finding {margin-top:3px}
+.style-card .old-brief {font-size:14px}
 .style-card .progress-bar {margin-top:10px;max-width:340px}
-.style-card .titleline {gap:8px 16px}
+.style-card .titleline {gap:6px 16px;justify-content:space-between}
 .ai-state {display:inline-block;width:fit-content;font-size:14px;color:var(--muted)}
 [data-source=openai] .ai-state {font-weight:600;color:var(--positive)}
-.analyze-action {display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}
+.analyze-action {display:flex;align-items:center;gap:16px 24px;flex-wrap:wrap;margin-top:18px}
 .analyze-action span {flex:1 1 300px;font-size:14px;color:var(--muted);line-height:1.65}
-.ai-copy,.axis-explainer,.trial-rows {min-width:0}
-.axis-explainer,.trial-rows {grid-column:2}
-.style-card {gap:2px 24px;padding-block:22px}
+.report-scenes {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:22px 0;border-top:1px solid var(--line);padding-top:21px}
+.scene {padding:0 clamp(16px,2vw,28px)}
+.scene:first-child {padding-left:0}
+.scene:last-child {padding-right:0}
+.scene+.scene {border-left:1px solid var(--line)}
+.scene h3,.experiment h3 {font-size:17px;color:var(--positive)}
+.scene h3 svg,.experiment h3 svg {width:21px;height:21px;stroke-width:1.8}
+.scene-life h3 {color:#93501f}
+.scene-study h3 {color:var(--accent)}
+:root[data-theme=cream] .scene-study h3 {color:#445999}
+.scene p,.experiment p {color:var(--ink);text-wrap:pretty;overflow-wrap:anywhere}
+.experiment {padding:15px 18px;display:flex;gap:8px 20px;align-items:baseline;margin-bottom:12px;
+  background:color-mix(in srgb,var(--mint) 12%,transparent);border-radius:16px}
+.experiment h3 {flex:none;font-size:16px}
+.experiment p {margin:0}
 .style-card summary {font-size:15px;color:var(--accent);font-weight:600;width:fit-content;padding:9px 0;min-height:38px;border:none}
 .trial-scroll {max-height:340px;overflow:auto}
 .trial-scroll thead {position:sticky;top:0;background:var(--base)}
@@ -124,13 +138,14 @@
 .axis-explainer dl {display:grid;grid-template-columns:1fr 1fr;gap:18px 28px;margin-top:16px}
 .axis-explainer dt {font-weight:600}
 .axis-explainer dd {color:var(--muted);margin-top:0}
-@media(max-width:760px){
-  .style-card {display:block;padding:18px;margin-top:22px}
-  .style-card .titleline {display:grid;gap:2px;margin-bottom:12px}
-  .style-symbol {float:right;width:54px;height:54px}
-  .style-symbol svg {width:30px;height:30px}
-  .style-card h2 {font-size:21px}
-  .style-card .trait {font-size:16px}
+@media screen and (max-width:860px){
+  .style-card {padding:20px;margin-top:22px}
+  .style-card .trait b {display:block;margin-bottom:4px}
+  .report-scenes {grid-template-columns:1fr;gap:19px;margin:19px 0;padding-top:18px}
+  .scene {padding:0}
+  .scene+.scene {border:0}
+  .experiment {display:block;padding:14px 16px}
+  .experiment p {margin-top:6px}
   .axis-explainer {margin-top:10px}
   .axis-explainer dl {grid-template-columns:1fr;gap:12px}
   .trial-scroll td,.trial-scroll th {font-size:13px;padding:9px 2px}
@@ -138,10 +153,14 @@
   .empty .tools {justify-content:center}
 }
 @media print{
-  .style-card {display:block;box-shadow:none;margin:10px 0;padding:8px 0;break-inside:avoid}
+  .style-card {margin:10px 0;padding:8px 0;break-inside:avoid}
   .style-card h2 {font-size:18px}
-  .style-card .trait,.style-card p {font-size:13px}
-  .style-symbol,.axis-explainer,.trial-rows,.analyze-action {display:none}
+  .style-card .trait,.style-card .finding,.style-card p {font-size:13px;line-height:1.5}
+  .style-card .trait b,.style-card h3 {font-size:15px}
+  .report-scenes {margin:12px 0;padding-top:12px}
+  .scene {padding:0 14px}
+  .experiment {padding:8px 0}
+  .axis-explainer,.trial-rows,.analyze-action {display:none}
 }
 @media(max-width:960px){
   .top-inner:has(.wallet-button) nav button {padding-inline:8px}
