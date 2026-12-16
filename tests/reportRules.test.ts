@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {reportInput,validReport,type ReportInput} from '../src/ai.ts'
 import {localAdvice,ruleReport} from '../src/reportRules.ts'
+import {coaching,drills,goalProgress} from '../src/coaching.ts'
 import {switchSample} from './profile-fixture.ts'
 
 const fixture=()=>reportInput(switchSample())!
@@ -81,6 +82,41 @@ test('漏按、阅读和节奏波动各有对应的建议，单独处理失误�
   }
   const cases=[missed,read,pace,stop].map(check)
   assert.deepEqual(cases.map(r=>r.finding.topic),['go','read','pace','stop'])
+  assert.deepEqual(cases.map(r=>coaching(r).target),[0,5,0,1])
   assert.equal(new Set(cases.map(r=>r.experiment)).size,4)
   assert.match(cases[1].finding.observation,/答对了 0 道/)
+})
+test('初始目标使用对应条件的真实成绩，优先训练随本轮失误变化，无突出差异时巩固原目标',()=>{
+  const base=check(perfect())
+  assert.equal(coaching(base).target,null)
+  assert.deepEqual(drills.map(d=>d.name),['呼吸专注','过滤无关线索','分区搜索','短序列更新','看提示分类','分段复述'])
+  assert.deepEqual(drills.map(d=>goalProgress(base.summary,d.id)),[
+    '该按时按下 24/24','有干扰时答对 14/14','密集画面答对 8/8','字母匹配答对 6/6','切换时答对 11/11','阅读答对 6/6',
+  ])
+  for(const [condition,id] of [['conflict',1],['dense',2],['match',3],['shift',4]] as const){
+    const input=perfect()
+    for(const row of input.rows.filter(r=>r.condition===condition).slice(0,2)){
+      row.answer=row.expected==='left'?'right':'left'
+      row.correct=false
+    }
+    const analysis=check(input)
+    assert.equal(analysis.finding.topic,condition)
+    assert.equal(coaching(analysis).target,id)
+    assert.notEqual(goalProgress(analysis.summary,id),goalProgress(base.summary,id))
+  }
+})
+test('本地场景也参考阅读和正式中断，其他阶段的失焦不触发打断建议',()=>{
+  const input=fixture()
+  const suggestion=()=>localAdvice('shift',check(input).summary,input.focus.formal)
+  const before=suggestion()
+  assert.match(before[1].text,/阅读题全对/)
+  assert.doesNotMatch(before[2].text,/临时要回消息/)
+  for(const r of input.rows.filter(r=>r.condition==='read').slice(0,2)){
+    r.answer=r.expected==='A'?'B':'A'
+    r.correct=false
+  }
+  input.focus.formal++
+  const after=suggestion()
+  assert.match(after[1].text,/条件/)
+  assert.match(after[2].text,/临时要回消息/)
 })

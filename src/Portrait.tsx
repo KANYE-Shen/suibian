@@ -1,10 +1,12 @@
-import {useContext,useEffect,useRef,useState} from 'react'
-import {Crosshair, Keyboard, BookOpen, PanelsTopLeft, Sparkles, RotateCcw, Coffee, BookOpenText, BriefcaseBusiness, Sprout} from 'lucide-react'
-import {conditions,reportInput,summarize,validReport,type AiReport,type Row} from './ai.ts'
-import {ids,tasks,type Task} from './bank.ts'
+import {useContext,useEffect,useState} from 'react'
+import {Crosshair, Keyboard, BookOpen, PanelsTopLeft, Sparkles, RotateCcw, Coffee, BookOpenText, BriefcaseBusiness, Play, ChevronDown, ListChecks, Target} from 'lucide-react'
+import {conditions,reportInput,summarize,validReport,type Row} from './ai.ts'
+import {goals,ids,tasks,type Task} from './bank.ts'
 import {profile} from './profile.ts'
 import {contextualAdvice,localAdvice,ruleReport} from './reportRules.ts'
-import {ReportAccess,requestReport} from './reportAccess.ts'
+import {ReportAccess} from './reportAccess.ts'
+import {canAnalyze,type Analyze} from './useReports.ts'
+import {coaching,coachingText,coachingScenes,drills,goalProgress} from './coaching.ts'
 import type {Session} from './study.ts'
 
 const percent=(rate:number)=>Math.round(rate*100)+'%'
@@ -50,59 +52,41 @@ const errors:Record<string,string>={
   input:'请重新完成六项评估后再试。',
 }
 type PortraitProps={
-  session:Session; auto:boolean; save:(result:AiReport)=>void
-  pending:boolean; setPending:(busy:boolean)=>void
+  session:Session; busy:boolean; analyze:Analyze; train:(goal:number)=>void; children:React.ReactNode
 }
-export function Portrait({session,auto,save,pending,setPending}:PortraitProps){
+export function Portrait({session,busy,analyze,train,children}:PortraitProps){
   const access=useContext(ReportAccess)
-  const invited=access.kind==='class'
-  const connected=invited||access.kind==='local'
+  const [expanded,expand]=useState(false)
   const {axes:local,hits,total,accuracy,keyMs,readingMs,losses,style,brief,context}=profile(session)
   const input=reportInput(session)
   const eligible=input&&total===124&&local.every(a=>a.score!==null)
   const analysis=input&&eligible?ruleReport(input):null
   const summary=analysis?.summary??(input&&summarize(input))
   const ai=summary&&validReport(session.aiReport,summary.anchors)?session.aiReport:undefined
-  const advice=contextualAdvice(ai)
+  const coach=coachingText(ai)
+  const advice=coach?coachingScenes(coach):contextualAdvice(ai)
   const legacy=ai&&!advice?ai:null
   const finding=analysis?.finding
-  const scenes=advice??(finding&&localAdvice(finding.topic))
-  const [error,fail]=useState('')
-  const controller=useRef<AbortController|null>(null)
-  const onSave=useRef(save)
-  onSave.current=save
-  async function analyze(){
-    if(controller.current||!connected||!eligible||!summary||advice)return
-    const request=new AbortController()
-    controller.current=request
-    setPending(true)
-    fail('')
-    const timer=window.setTimeout(()=>request.abort('timeout'),50000)
-    try{
-      const data=await requestReport(access,input,request.signal)
-      if(!validReport(data,summary.anchors)||legacy&&!contextualAdvice(data))throw Error('format')
-      if(!request.signal.aborted)onSave.current(data)
-    }catch(e){
-      const code=request.signal.aborted?'timeout':e instanceof Error?e.message:''
-      if(request.signal.reason!=='leave')fail(Object.hasOwn(errors,code)?errors[code]:invited?errors.offline:'AI 分析未完成，已保留本地结果。')
-    }finally{
-      clearTimeout(timer)
-      controller.current=null
-      if(request.signal.reason!=='leave')setPending(false)
-    }
-  }
+  const plan=analysis&&coaching(analysis)
+  const scenes=advice??(finding&&localAdvice(finding.topic,analysis?.summary,input?.focus.formal))
+  const drill=drills[plan?.target??session.goal]
+  const allowed=canAnalyze(session,access)&&eligible
+  const issue=!busy&&!ai&&session.reportAttempt
+  const error=issue&&(Object.hasOwn(errors,issue)?errors[issue]:issue==='pending'?'上次分析中断，本地报告已保留。':'未能完成 AI 分析，已保留本地报告。')
   useEffect(()=>{
-    if(auto&&!ai&&access.kind==='local')void analyze()
-    return ()=>{
-      controller.current?.abort('leave')
-      setPending(false)
-    }
-  },[])
+    if(allowed&&!session.reportAttempt)analyze(session)
+  },[session,allowed,analyze])
   const axes=legacy?local.map((a,i)=>({...a,score:legacy.scores[i],detail:legacy.evidence[i]})):analysis?.axes??local
   const complete=axes.every(a=>a.score!==null)
   const radius=94
   const polygon=(size?:number)=>axes.map((axis,i)=>point(i,radius*(size??(axis.score??0)/100)).join(',')).join(' ')
-  return <><section className="portrait" aria-label="六维专注画像">
+  const focusInfo=session.focusLosses?(input?.focus.formal?'正式作答 '+input.focus.formal+' 次':losses?'均在作答之外':'全程未切出'):'旧版中断记录'
+  const source=busy?'AI 正在分析…':coach?'OpenAI · GPT-6.3 Astra':ai?'历史 GPT 报告':access.kind==='expired'?'邀请已失效 · 本地预览':'本地分析'
+  const reason=plan?.target===null?'这次没有特别突出的短板。按你最初的目标练一轮，观察自己在哪一步最顺手。':coach?.why??finding?.meaning
+  return <>
+  <section className="style-card" aria-label="AI 分析报告" aria-busy={busy} data-source={ai?'openai':'local'}>
+    <div className="overview-grid">
+      <section className="portrait" aria-label="六维专注画像">
     <svg className="radar" viewBox="0 0 380 292" role="img"
       aria-label={axes.map(a=>a.label+' '+(a.score??'暂无指数')).join('，')}>
       {[1,.8,.6,.4,.2].map(k=><polygon key={k} points={polygon(k)} className="radar-ring"/>)}
@@ -127,59 +111,73 @@ export function Portrait({session,auto,save,pending,setPending}:PortraitProps){
         </g>
       })}
     </svg>
-    <div className="portrait-stats">
-      <div className="titleline"><h2>本次专注画像</h2>
-        <span className="tag">六维指数 · 0–100</span>
+
+      </section>
+      <div className="ai-copy">
+        <div className="titleline">
+          <h2><Sparkles aria-hidden/>AI 分析报告</h2>
+          <span className="ai-state" role="status">{source}</span>
+        </div>
+        {busy&&<div className="progress-bar"><div className="progress-bar-fill"/></div>}
+        <p className="trait"><b>{ai?.style??(finding?.recovered?'快速回稳型':style.name)}</b>
+          <span>{coach?.strength??plan?.strength??ai?.brief??brief}</span></p>
+        <div className="initial-goal"><Target aria-hidden/>最初目标 <strong>{goals[session.goal]}</strong>
+          {summary&&<span>{goalProgress(summary,session.goal)}</span>}</div>
+        {finding?<div className="prescription">
+          <div className="training-title">
+            <h3><span>{plan?.target===null?'巩固训练':'优先训练'}</span>{drill.name}</h3>
+            <span className="dose">{drill.size}</span>
+          </div>
+          <p className="evidence-line">{finding.observation}</p>
+          <p>{reason}</p>
+          <div className="training-action">
+            <p>{coach&&plan?.target!==null?coach.how:drill.method}</p>
+            <button className="train-now" onClick={()=>train(drill.id)} aria-label={'开始练习'+drill.name}><Play aria-hidden/>开始练习</button>
+          </div>
+        </div>:<p className="small">{input?'有效作答不足，先查看下方的分项记录。':'这份旧记录没有完整题序，已保留可复算的结果。'}</p>}
+        {legacy&&finding&&<p className="old-brief">上次短评　{legacy.brief}</p>}
+        {error&&<div className="report-error"><span role="alert">{error}</span>
+          {allowed&&issue!=='exhausted'&&issue!=='expired'&&<button className="subtle" onClick={()=>analyze(session,true)}><RotateCcw/>重试分析</button>}</div>}
       </div>
+    </div>
+    <div className="portrait-stats">
       <dl>
         <div><dt><Crosshair/>正确率</dt><dd>{percent(accuracy)} <small>{hits} / {total}</small></dd></div>
         <div><dt><Keyboard/>按键反应中位数</dt><dd>{keyMs===null?'—':Math.round(keyMs)+' 毫秒'}</dd></div>
-        <div><dt><BookOpen/>阅读答题中位数</dt><dd>{readingMs===null?'—':(readingMs/1000).toFixed(1)+' 秒'}</dd></div>
-        <div><dt><PanelsTopLeft/>{session.focusLosses?'页面失焦':'切出中断'}</dt><dd>{losses} 次</dd></div>
+        <div><dt><BookOpen/>阅读答题中位数</dt><dd>{readingMs===null?'—':(readingMs/1000).toFixed(1)+' 秒'} {plan&&<small>答对 {plan.read.correct} / {plan.read.total}</small>}</dd></div>
+        <div><dt><PanelsTopLeft/>{session.focusLosses?'页面失焦':'切出中断'}</dt><dd>{losses} 次 <small>{focusInfo}</small></dd></div>
       </dl>
-      <p className="context-line">{context}</p>
-    </div>
-  </section>
-  <section className="style-card" aria-label="AI 分析报告" aria-busy={pending} data-source={ai?'openai':'local'}>
-    <div className="ai-copy">
-      <div className="titleline">
-        <h2><Sparkles aria-hidden/>AI 分析报告</h2>
-        <span className="ai-state">{pending?'正在分析':advice?'OpenAI · GPT':legacy?'GPT 旧版短评 · 本地建议':access.kind==='expired'?'邀请已失效 · 本地预览':
-          invited&&eligible?'内测 · 可生成 GPT 报告':!connected?'本地预览 · 未连接 GPT':'本地预览'}</span>
-      </div>
-      <p className="trait"><b>{ai?.style??style.name}</b><span>{finding?.observation??ai?.brief??brief}</span></p>
-      {finding&&<p className="finding">{finding.meaning}</p>}
-      {legacy&&finding&&<p className="old-brief">上次短评　{legacy.brief}</p>}
-      <div aria-live="polite">
-        {pending&&<><p>GPT 正在结合这 {total} 道题的表现，写下适合你的日常建议…</p><div className="progress-bar"><div className="progress-bar-fill"/></div></>}
-        {error&&<p role="alert">{error}</p>}
-      </div>
-      {connected&&!advice&&!pending&&eligible&&error!==errors.exhausted&&error!==errors.expired&&<div className="analyze-action">
-        <button className={invited?'primary':'secondary'} onClick={analyze}>{error?<RotateCcw/>:<Sparkles/>}{error?'重试分析':legacy?'补充生活建议':'生成 AI 分析'}</button>
-        <span>{invited?'点击后，本轮逐题作答、用时和失焦次数将经 Cloudflare 和邀请者的电脑转发给 OpenAI，不含姓名。':'将本次逐题作答、用时与失焦次数发送至 OpenAI。'}{legacy&&'会使用一次新请求，成功后更新报告。'}</span>
-      </div>}
-      {invited&&input&&!eligible&&!ai&&<p className="small">这轮有效作答不足，已保留可计算的本地结果。</p>}
-      {!input&&<p className="small">这份旧记录没有完整题序，仅展示可复算的本地结果。</p>}
     </div>
     {scenes&&<div className="report-scenes" data-advice={advice?'gpt':'local'} aria-label={advice?'GPT 日常建议':'本地日常建议'}>
       {scenes.map(({key,label,text})=>{
         const Icon=icons[key]
         return <section key={key} className={'scene scene-'+key}>
-          <h3><Icon aria-hidden/>{label}</h3>
-          <p>{text}</p>
+          <h3><Icon aria-hidden/>{label}</h3><p>{text}</p>
         </section>
       })}
     </div>}
-    {finding&&<div className="experiment">
-      <h3><Sprout aria-hidden/>今天试一件小事</h3><p>{analysis.experiment}</p>
-    </div>}
-    <details className="axis-explainer">
-      <summary>{legacy?'原报告的六维判断依据':'六维指数怎么算？'}</summary>
-      <p className="small">{legacy?'这里保留了上次 GPT 给出的指数和依据。':'六项指数由本轮作答和用时按固定规则计算，失焦不扣分。'}{advice?'GPT 根据这些数据写出生活、学习和工作建议。':!complete?'数据不足的维度显示为「—」。':''}</p>
-      <dl>{axes.map(a=><div key={a.label}>
-        <dt>{a.label}　{a.score??'—'}</dt><dd>{a.detail}</dd>
-      </div>)}</dl>
-    </details>
-    {input&&<TrialRows rows={input.rows}/>}
-  </section></>
+  </section>
+  <div className="records-strip">
+    <button className="records-toggle" onClick={()=>expand(!expanded)} aria-controls="report-records" aria-expanded={expanded}>
+      <ListChecks aria-hidden/>测评记录 <span>{expanded?'收起':'展开'}</span><ChevronDown aria-hidden/>
+    </button>
+    <span className="hand-note">慢慢来，你有自己的节奏。</span>
+  </div>
+  <div className="report-records" id="report-records" data-open={expanded} inert={!expanded}>
+    <div className="records-content">
+      <div className="records-notes">
+        <p className="context-line">{context}</p>
+        <details className="axis-explainer">
+          <summary>{legacy?'原报告的六维判断依据':'六维指数怎么算？'}</summary>
+          <p className="small">{legacy?'这里保留了上次 GPT 给出的指数和依据。':'六项指数由本轮作答和用时按固定规则计算，失焦不扣分。'}{!complete?'数据不足的维度显示为「—」。':''}</p>
+          <dl>{axes.map(a=><div key={a.label}>
+            <dt>{a.label}　{a.score??'—'}</dt><dd>{a.detail}</dd>
+          </div>)}</dl>
+        </details>
+        {input&&<TrialRows rows={input.rows}/>}
+      </div>
+      {children}
+    </div>
+  </div>
+  </>
 }

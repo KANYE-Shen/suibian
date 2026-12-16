@@ -3,7 +3,8 @@ import {demoUrl,reportPath,verifyInvitation,type Invitation} from './invitation.
 import publicKey from './invite-public.json'
 import type {ReportInput} from './ai.ts'
 
-type Access={kind:'local'|'preview'|'expired'}|({kind:'class'}&Invitation)
+export type Access={kind:'local'|'preview'|'expired'}|({kind:'class'}&Invitation)
+export const consentFor=(access:Access)=>access.kind==='class'?access.expires:access.kind==='local'?'local':undefined
 const base:Access=document.documentElement.dataset.ai==='available'?{kind:'local'}:{kind:'preview'}
 export const ReportAccess=createContext<Access>(base)
 

@@ -8,6 +8,7 @@ import {profile} from '../src/profile.ts'
 import {simulateSession} from '../src/simulation.ts'
 import {sample,scenes,switchSample} from './profile-fixture.ts'
 import {contextualAdvice,ruleReport} from '../src/reportRules.ts'
+import {coachFields,coachingText,coaching} from '../src/coaching.ts'
 import {generate,validInput} from '../server/report.mjs'
 import {app} from '../server/server.mjs'
 
@@ -86,26 +87,29 @@ test('逐题数据与规则先计算，GPT 只写建议和风格，网关兼容�
     assert.equal(JSON.parse(body.input).summary.readingMs,4700)
     assert.deepEqual(JSON.parse(body.input).rows,input.rows)
     assert.equal(JSON.parse(body.input).finding.topic,'conflict')
-    const context=JSON.parse(body.input).contexts
-    assert.equal(context.work.primary,true)
-    assert.equal(context.life.primary||context.study.primary,false)
-    assert.deepEqual(context.life.evidence.map(g=>g.key),['go','stop'])
-    assert.deepEqual(context.study.evidence.map(g=>g.key),['match','different','read'])
-    assert.equal(context.work.evidence.find(g=>g.key==='conflict').correct,8)
+    const context=JSON.parse(body.input)
+    assert.equal(body.model,'gpt-6.3-astra')
+    assert.equal(context.training.name,'过滤无关线索')
+    assert.deepEqual(context.reading,{correct:5,total:6,medianMs:4700})
+    assert.equal(context.summary.keyMs,400)
+    assert.deepEqual(context.focus,input.focus)
+    assert.equal(context.summary.accuracy,100/124)
     assert.deepEqual(JSON.parse(body.input).axes,local)
-    assert.deepEqual(body.text.format.schema.required,['style','life','study','work'])
+    assert.deepEqual(body.text.format.schema.required,['style','strength','why','how','life','study','work'])
     return reply({...scenes,scores:Array(6).fill(0)})
   }})
   assert.deepEqual(result.scores,local.map(a=>a.score))
   assert.ok(validReport(result,summarize(input).anchors))
   assert.ok(validReport(report,summarize(input).anchors))
   assert.equal(contextualAdvice(report),null)
-  assert.deepEqual(contextualAdvice(result)?.map(a=>a.text),[scenes.life,scenes.study,scenes.work].map(s=>s.moment+s.action))
+  assert.deepEqual(coachingText(result),Object.fromEntries(coachFields.map(k=>[k,scenes[k]])))
+  assert.equal(coachingText(report),null)
+  assert.equal(coaching(ruleReport(reportInput(switchSample())!)).target,4)
   const switched=await generate(reportInput(switchSample()),{apiKey:'test-only',request:async()=>reply({...scenes,style:'稳准切换型'})})
   assert.equal(switched.style,'快速回稳型')
   assert.deepEqual(switched.scores,[100,98,96,100,100,85])
-  for(const invalid of [{style:'脑龄判断型'},{work:{}},{work:scenes.study},{life:{...scenes.life,action:'你总是记不住时间，建议赶紧改变自己。'}},
-    {study:{...scenes.study,action:'这道题答对了，按键只用了四百毫秒。'}},{work:{...scenes.work,action:scenes.work.action.slice(0,-1)}}])
+  for(const invalid of [{style:'脑龄判断型'},{work:{}},{work:scenes.study},{life:'你总是记不住时间，建议赶紧改变自己。'},
+    {study:'这道题答对了，按键只用了400毫秒。'},{work:scenes.work.slice(0,-1)},{how:''},{strength:'不错。'}])
     await assert.rejects(generate(input,{apiKey:'test-only',request:async()=>reply({...scenes,...invalid})}),/format/)
   for(const bad of [{scores:[1]},{brief:'继续加油'},{style:'诊断型'},{brief:report.brief.replace('8/14','2/14')},
     {brief:report.brief.replace('8/14','8/140')},{evidence:Array(6).fill(' ')},{scores:[0,0,0,0,0,110]}])

@@ -1,11 +1,10 @@
 import {useState} from 'react'
-import {ChartNoAxesCombined, Check, ChevronDown, Printer, Dices, History, UserRound} from 'lucide-react'
-import {simulateSession} from './simulation.ts'
-import type {AiReport} from './ai.ts'
-import {goals, ids, meta, no, tasks} from './bank.ts'
+import {ChartNoAxesCombined, ChevronDown, Printer, RotateCcw} from 'lucide-react'
+import type {useReports} from './useReports.ts'
+import {goals, meta, no, tasks} from './bank.ts'
 import {complete, dateText, type Session, type Study} from './study.ts'
-import {activities, dimensions, format, headline, num, practiceTips, reading, resultBars, unit, values} from './report.ts'
-import {Artwork, Export, Heading, Next, type Navigate} from './ui.tsx'
+import {dimensions, format, headline, num, reading, resultBars, unit, values} from './report.ts'
+import {Export, Next, type Navigate} from './ui.tsx'
 import {MistakeList} from './Feedback.tsx'
 import {participant} from './account.ts'
 import {Portrait} from './Portrait.tsx'
@@ -74,80 +73,51 @@ function SelfReport({session:s}:{session:Session}){
   </section>
 }
 
-type ReportProps={study:Study;save:(s:Study)=>void;go:Navigate;admin:boolean;guest:boolean;switchGuest:(guest:boolean)=>void;unlock?:React.ReactNode}
-export function Report({study,save,go,admin,guest,switchGuest,unlock}:ReportProps){
+type ReportProps={
+  study:Study;reports:ReturnType<typeof useReports>;go:Navigate;train:(goal:number,index:number)=>void;initialIndex?:number
+  admin:boolean;guest:boolean;switchGuest:(guest:boolean)=>void;unlock?:React.ReactNode
+}
+export function Report({study,reports,go,train,initialIndex,admin,guest,switchGuest,unlock}:ReportProps){
   const guests=study.guests?.filter(x=>x.completed)??[]
   const history=guest?guests:complete(study)
-  const [picked,select]=useState<number>()
+  const [picked,select]=useState(initialIndex)
   const index=picked??history.length-1
-  const [mode,setMode]=useState<'real'|'saved'|'new'>('real')
-  const [analyzing,setAnalyzing]=useState(false)
-  const simulated=admin&&mode!=='real'&&!!study.simulation
-  const last=simulated?study.simulation:history[index]
-  const simulate=admin&&<button className="secondary simulate" disabled={analyzing}
-    title={document.documentElement.dataset.ai==='available'?'模拟一次作答并调用 OpenAI，会使用 API 额度':'模拟一次完整作答'}
-    onClick={()=>{
-    save({...study,simulation:simulateSession()})
-    setMode('new')
-    window.scrollTo(0,0)
-  }}><Dices/>随机生成</button>
-  const restore=admin&&study.simulation&&<button className="subtle" onClick={()=>setMode(simulated?'real':'saved')}>
-    {simulated?<><UserRound/>返回真实报告</>:<><History/>上次模拟</>}
-  </button>
-  const tabs=!simulated&&guests.length>0&&<div className="switcher report-switch" role="group" aria-label="报告归属">
-    <button aria-pressed={!guest} onClick={()=>{select(undefined);switchGuest(false)}}>我的报告</button>
-    <button aria-pressed={guest} onClick={()=>{select(undefined);switchGuest(true)}}>访客报告 · {guests.length}</button>
+  const archive=admin&&!guest?study.simulation:undefined
+  const simulated=index===-1&&!!archive
+  const last=simulated?archive:history[index]
+  const tabs=guests.length>0&&<div className="switcher report-switch" role="group" aria-label="报告归属">
+    <button aria-pressed={!guest} onClick={()=>switchGuest(false)}>我的报告</button>
+    <button aria-pressed={guest} onClick={()=>switchGuest(true)}>访客报告 · {guests.length}</button>
   </div>
-  if (!last) return <main className="wrap centered empty">
+  if(!last)return <main className="wrap centered empty">
     <ChartNoAxesCombined size={52}/><h1>个人报告</h1>
     {tabs}
-    <p>完成六项评估后，这里会显示专注画像和分项记录。</p>
-    {admin&&<div className="tools">{simulate}{restore}</div>}
+    <p>完成六项评估后，这里会显示你的专注画像和推荐训练。</p>
     <Next onClick={()=>go('home')}>{study.series.length?'继续评估':'开始初测'}</Next>
   </main>
-  const goal=last.goal
-  const focus=dimensions.findIndex(dim=>dim.id===ids[last.goal])
-  const keep=focus===0?1:0
   const exported=simulated?{series:[],logs:[],simulation:last}:guest?{series:[last],logs:[]}:{series:study.series,logs:study.logs,plan:study.plan}
-  function saveReport(aiReport:AiReport){
-    if(simulated)save({...study,simulation:{...last!,aiReport}})
-    else{
-      const field=guest?'guests':'series'
-      save({...study,[field]:study[field]!.map(s=>s===last?{...s,aiReport}:s)})
-    }
-  }
+  const label=last.ticket?participant(last.ticket):simulated?'历史模拟':''
   return <main className="wrap report">
-    <div className="intro">
-      <div className="titleline"><Heading>{simulated?'模拟报告':guest?'访客报告':'个人报告'}</Heading>
-        {simulated?<span className="stage">管理员样本</span>:(admin||history.length>1)?<select aria-label="测试记录" value={index} onChange={ev=>select(Number(ev.target.value))}>
+    <header className="report-tools">
+      <div className="report-title">
+        <h1>{simulated?'模拟报告':guest?'访客报告':'个人报告'}</h1>
+        {history.length+Number(!!archive)>1?<select aria-label="测试记录" value={index} onChange={ev=>select(Number(ev.target.value))}>
           {history.map((s,i)=><option key={i} value={i}>{s.ticket?participant(s.ticket)+' · ':''}第 {i+1} 次评估 · {dateText(s.completed!,true)}</option>).reverse()}
-        </select>:<span className="stage">{last.ticket?participant(last.ticket):'基线评估'}</span>}</div>
-      <div className="tools">{simulate}{!simulated&&unlock}<button className="secondary" onClick={()=>window.print()}><Printer/>打印</button><Export study={exported}/></div>
-    </div>
-    {tabs}
-    <section className="summary">
-      <Artwork id={goal} key={goal}/>
-      <div><h2>{simulated?'随机作答 · 六项已生成':admin?'第 '+(index+1)+' 次初测':(last.ticket?participant(last.ticket)+' · ':'')+'六项评估已完成'}</h2>
-        <p>{goals[goal]} · {dateText(last.completed!,true)}</p>
-        {!admin&&<p>按你的目标推荐：{activities[goal]}。{practiceTips[goal]}</p>}</div>
-      {admin?<div className="sample-tools">{restore}{!simulated&&<Next onClick={()=>go('home')}>再测一次</Next>}</div>:guest?<Next onClick={()=>go('home')}>返回首页</Next>:<Next onClick={()=>go('train')}>日常训练</Next>}
-    </section>
-    <Portrait key={mode+'-'+last.start+'-'+index} session={last} auto={simulated&&mode==='new'}
-      save={saveReport} pending={analyzing} setPending={setAnalyzing}/>
-    <div className="highlights">
-      <p><b>本次重点：{goals[last.goal]}</b>{tasks[ids[last.goal]].title}：{headline(last,focus)}</p>
-      <p><b>本次表现</b>{headline(last,keep)}</p>
-    </div>
-    <div className="report-main">
-      <aside>
-        <h2>评估记录</h2>
-        {ids.map(id=><div key={id} className="logitem">
-          <Check className="positive" size={18} aria-hidden/><span>{id==='sart'&&last.results.sart!.version!=='1.3'?'数字反应':tasks[id].title}</span></div>)}
-      </aside>
-      <div className="metrics">
-        {dimensions.map((d,i)=><Metric key={last.start+d.name} i={i} last={last}/>)}
-        <SelfReport session={last}/>
+          {archive&&<option value={-1}>历史模拟 · {dateText(archive.completed!,true)}</option>}
+        </select>:<span>{label&&label+' · '}{dateText(last.completed!,true)}</span>}
       </div>
-    </div>
+      {tabs}
+      <div className="tools">
+        {admin?<button className="secondary" aria-label="再测一次" title="再测一次" onClick={()=>go('home')}><RotateCcw/>再测一次</button>:!guest&&unlock}
+        <button className="secondary" aria-label="打印" title="打印" onClick={()=>window.print()}><Printer/>打印</button><Export study={exported}/>
+      </div>
+    </header>
+    <Portrait key={last.start+'-'+index} session={last} busy={reports.busy(last)}
+      analyze={reports.analyze} train={goal=>train(goal,index)}>
+      <section className="metrics">
+        {dimensions.map((d,i)=><Metric key={last.start+d.name} last={last} i={i}/>)}
+        <SelfReport session={last}/>
+      </section>
+    </Portrait>
   </main>
 }

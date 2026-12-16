@@ -134,8 +134,7 @@ const experiments:Record<Topic,string>={
 }
 export const experimentFor=(topic:Topic)=>experiments[topic]
 
-// Preserve the six-axis transport used by active classroom links. Each line links its
-// axis to a real-world situation. The two lines for a setting form a single paragraph.
+// Indices pair the two lines per scene in cached 2.1 reports.
 export const settings=[
   {key:'life',label:'生活',indices:[0,2]},
   {key:'study',label:'学习',indices:[1,4]},
@@ -190,8 +189,20 @@ const examples:Record<Topic,[string,string,string]>={
     '写长文时，先一口气写完想说的那一段，措辞等回头再琢磨。看看思路能不能多走一会儿。',
   ],
 }
-export function localAdvice(topic:Topic){
-  return settings.map(({key,label},i)=>({key,label,text:examples[topic][i]}))
+export function localAdvice(topic:Topic,summary?:ReturnType<typeof summarize>,formal=0){
+  const [life,study,work]=examples[topic]
+  const read=summary?.groups.find(g=>g.key==='read')
+  const stop=summary?.groups.find(g=>g.key==='stop')
+  // Secondary observations can still inform their own scene when another gap wins.
+  const text={
+    life:stop&&stop.total-stop.correct>=2?examples.stop[0]:life,
+    study:read&&read.correct<=read.total-2?
+      '读到“水在标准大气压下的沸点是摄氏一百度”，合上书问自己“换到高山上呢？”再找出这句话的条件。':
+      read&&read.correct===read.total&&topic!=='match'?
+        '这次阅读题全对了。试着把水循环画给同伴看，再用自己的话讲讲云里的水怎么回到地面。':study,
+    work:formal>0?'和同伴核对清单时，如果临时要回消息，先在下一行打个星号。回来就从这里接着看。':work,
+  }
+  return settings.map(({key,label})=>({key,label,text:text[key]}))
 }
 
 export function contextualAdvice(report?:AiReport){

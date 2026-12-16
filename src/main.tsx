@@ -1,10 +1,11 @@
-import {useEffect, useState} from 'react'
+import {useContext,useEffect, useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Wallet} from 'lucide-react'
 import {Export, Footer, Home, ResetNotice, TopBar, type FocusDraft, type Tab} from './ui.tsx'
 import {Assessment} from './Assessment.tsx'
 import {ReportAccess,useReportAccess} from './reportAccess.ts'
 import {Report} from './Report.tsx'
+import {useReports} from './useReports.ts'
 import {Training} from './Training.tsx'
 import {accountOf,beginAssessment,dateKey} from './account.ts'
 import {CheckIn,Checkout,UnlockButton,WalletButton} from './AccountUI.tsx'
@@ -33,6 +34,9 @@ function App(){
 function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Tab;view:(t:Tab)=>void}){
   const key=admin?adminStorageKey:storageKey
   const [study,setStudy]=useState(()=>load(key))
+  const reports=useReports(useContext(ReportAccess),study,save)
+  const [practice,setPractice]=useState<{goal:number;guest:boolean;index:number}>()
+  const [returnIndex,setReturnIndex]=useState<number>()
   const [guests,showGuests]=useState(false)
   const noticeKey=key+'.signInShown'
   const [panel,open]=useState<'rewards'|'unlock'|'wallet'|undefined>(()=>{
@@ -64,6 +68,8 @@ function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Ta
     sessionStorage.setItem(practiceKey,list.join(','))
   }
   function go(t:Tab) {
+    setPractice(undefined)
+    setReturnIndex(undefined)
     showGuests(false)
     setBackup(undefined)
     test(false)
@@ -89,6 +95,7 @@ function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Ta
   const canClear=admin&&!!(study.simulation||study.series.length||study.guests?.length||study.account||study.logs.length||study.plan||tried.length||draft)
   function clearAdmin(){
     if(!canClear||!study)return
+    reports.cancel()
     try{
       sessionStorage.removeItem(practiceKey)
       localStorage.removeItem(adminStorageKey)
@@ -164,7 +171,11 @@ function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Ta
       test(true)
     }} tryTask={id=>{setBackup(undefined);tryTask(id);window.scrollTo(0,0)}}
       begin={s=>{setDraft(undefined);save(beginAssessment(study,s));test(true);window.scrollTo(0,0)}}/>:
-      tab==='report'?<Report key={guests?'guests':'owner'} study={study} save={save} go={go} admin={admin} unlock={unlock} guest={guests} switchGuest={showGuests}/>:<Training study={study} save={save} home={()=>go('home')} admin={admin}/>}
+      tab==='report'?<Report key={guests?'guests':'owner'} study={study} reports={reports} go={go} admin={admin}
+        initialIndex={returnIndex} train={(goal,index)=>{go('train');setPractice({goal,index,guest:guests})}}
+        unlock={unlock} guest={guests} switchGuest={guest=>{setReturnIndex(undefined);showGuests(guest)}}/>:
+        <Training key={practice?'practice':'training'} study={study} save={save}
+          home={()=>{go(practice?'report':'home');showGuests(!!practice?.guest);setReturnIndex(practice?.index)}} admin={admin} practice={practice}/>}
     <Footer admin={admin} toggle={toggle}/>
   </>
 }

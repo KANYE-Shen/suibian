@@ -2,11 +2,21 @@ import {ids,texts,trials} from '../src/bank.ts'
 import {measure,type Response} from '../src/scoring.ts'
 import {record,startSession} from '../src/study.ts'
 
-export const scenes={
+export const oldScenes={
   style:'节奏探索型',
   life:{moment:'朋友们同时在群里聊时间和地点，消息一下就堆满了屏幕。',action:'先看看哪班车能赶上，再回一句你能到的时间。'},
   study:{moment:'你刚才在规则不变时答得很稳，读书时也可以借用这个节奏。',action:'每读完一节，试着给朋友讲讲刚学到的那个例子。'},
   work:{moment:'同伴们对一份海报各有想法，改来改去也难定稿。',action:'问一句“路过的人最该看见哪句话？”再决定哪行字要放大。'},
+}
+
+export const scenes={
+  style:'节奏探索型',
+  strength:'刚才读完短文，你记住了不少细节。',
+  why:'身边的提示越多，越值得分清哪些真正影响眼下的选择。',
+  how:'先找到星星，再看右边紧挨着的是不是圆点。',
+  life:'逛超市时，先想好这次要买的两样东西，再去看促销。',
+  study:'学到水循环，合上书讲讲一滴水怎样从海面回到山上。',
+  work:'几位同伴都在改海报，不妨先问“路过的人最该看到哪句话？”',
 }
 
 // Synthetic, deterministic counts used in the Word example and UI regression checks.

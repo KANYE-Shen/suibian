@@ -198,24 +198,24 @@ const directions=[
   '每次先读提示，再按形状或填充方式选择。共 16 题。',
   '阅读两段短文，每段结束后用一句话复述。',
 ]
-export function Training({study,save,home,admin}:{study:Study;save:(s:Study)=>void;home:()=>void;admin:boolean}) {
+export function Training({study,save,home,admin,practice}:{study:Study;save:(s:Study)=>void;home:()=>void;admin:boolean;practice?:{goal:number;guest:boolean}}) {
   const sessions=complete(study)
-  const [goal,setGoal]=useState(study.plan?.goal??sessions.at(-1)?.goal??0)
-  const [live,play]=useState(false)
+  const [goal,setGoal]=useState(practice?.goal??study.plan?.goal??sessions.at(-1)?.goal??0)
+  const [live,play]=useState(!!practice)
   const [revealed,reveal]=useState(false)
   const [confirm,ask]=useState(false)
   const [result,setResult]=useState('')
-  const start=useRef(0)
-  const plan=admin||study.plan?.finished?undefined:study.plan
-  const {logs}=study
-  const roundLogs=plan?logs.filter(log=>log.at>=plan.since):[]
+  const start=useRef(Date.now())
+  const plan=admin||practice||study.plan?.finished?undefined:study.plan
+  const logs=practice?.guest?[]:study.logs
+  const roundLogs=plan?logs.filter(log=>log.at>=plan.since&&log.goal===plan.goal):[]
   const today=new Set(logs.filter(log=>sameDay(log.at)).map(log=>log.goal))
   if(!admin&&!canTrain(study))return <main className="wrap empty centered"><Sprout size={50}/>
     <h1>日常训练</h1><p>完成一次基线评估后，就能开始日常训练。</p>
     <Next onClick={home}>返回基线评估</Next>
   </main>
   function begin(){
-    if(!admin && !plan)save({...study,plan:{goal,since:Date.now()}})
+    if(!admin && !plan&&!practice)save({...study,plan:{goal,since:Date.now()}})
     setResult('')
     reveal(false)
     start.current=Date.now()
@@ -223,7 +223,7 @@ export function Training({study,save,home,admin}:{study:Study;save:(s:Study)=>vo
   }
   function end(result:string,note?:string){
     const seconds=Math.round((Date.now()-start.current)/1000)
-    save({...study,logs:[...logs,{goal,at:Date.now(),seconds,result,note}]})
+    if(!practice?.guest)save({...study,logs:[...logs,{goal,at:Date.now(),seconds,result,note}]})
     play(false)
     setResult(result)
   }
@@ -232,6 +232,13 @@ export function Training({study,save,home,admin}:{study:Study;save:(s:Study)=>vo
   if(live) return <main className="wrap training" onKeyDown={e=>{if(e.repeat&&e.target instanceof HTMLButtonElement)e.preventDefault()}}>
     <Back action={()=>play(false)}>退出练习</Back>
     {[<Breathe end={end}/>,<Filter end={end} pace={pace}/>,<Find end={end}/>,<Update end={end}/>,<Sort end={end}/>,<Retell end={end} n={logs.filter(log=>log.goal===goal).length}/>][goal]}
+  </main>
+  if(practice)return <main className="wrap centered training">
+    <Heading>{activities[goal]}</Heading>
+    {result&&<p className="success" role="status"><Check/>{result}</p>}
+    <p>{practiceTips[goal]}</p>
+    <div className="tools"><button className="primary" onClick={begin}><Play/>{result?'再练一次':'开始练习'}</button>
+      <button className="secondary" onClick={home}>返回个人报告</button></div>
   </main>
   return <main className="wrap training">
     <div className="intro"><div className="titleline"><Heading>日常训练</Heading>

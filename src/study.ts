@@ -12,6 +12,9 @@ export const misunderstood = '规则没理解'
 export type Issue = { id: Task; reason: string; at: number; attempt?: Attempt }
 export interface Session {
   aiReport?: AiReport
+  // Consent belongs to one run, and only to its local service or the original invitation.
+  reportConsent?: 'local'|number
+  reportAttempt?: string
   ticket?: Ticket
   focusLosses?: {at:number; id:Task; phase:string}[]
   form: Form

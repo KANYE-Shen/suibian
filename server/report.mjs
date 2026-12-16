@@ -3,7 +3,8 @@ import {counts,ids} from '../src/bank.ts'
 import {modelRequest} from './modelRequest.mjs'
 
 // Keep the rules and prompt on the same revision during a live classroom test.
-const {ruleReport,settings}=await import('../src/reportRules.ts'+new URL(import.meta.url).search)
+const {coaching,drills,coachFields}=await import('../src/coaching.ts'+new URL(import.meta.url).search)
+const {ruleReport}=await import('../src/reportRules.ts'+new URL(import.meta.url).search)
 
 const groups={
   sart:['go','stop'],flanker:['same','conflict'],search:['sparse','dense'],
@@ -54,56 +55,34 @@ export function validInput(input){
   return index===rows.length&&Object.values(remaining).every(n=>n===0)
 }
 
-const sentence={type:'string',pattern:'^[^\\r\\n]{13,41}[。！？”]$'}
-const scene={type:'object',additionalProperties:false,required:['moment','action'],
-  properties:{moment:sentence,action:sentence}}
+const textField={type:'string',pattern:'^[^\\r\\n]{12,43}[。！？”]$'}
 const format={
-  type:'json_schema',name:'attention_in_daily_life',strict:true,
-  schema:{type:'object',additionalProperties:false,required:['style','life','study','work'],
-    properties:{style:{type:'string',pattern:'^[一-龥]{3,6}型$'},
-      life:{...scene,properties:{...scene.properties,moment:{type:'string',pattern:'^[^\\r\\n]{13,41}？$'}}},study:scene,work:scene}},
-}
-// Each paragraph draws on a different part of the record. Only one owns the main finding.
-function contexts({groups},finding){
-  const select=keys=>groups.filter(g=>keys.includes(g.key)).map(({key,correct,total,correctMedianMs})=>({key,correct,total,correctMedianMs}))
-  const missed=key=>{const group=groups.find(g=>g.key===key);return group.total-group.correct}
-  const topics={
-    life:{keys:['go','stop'],focus:missed('go')>=3?'重复过程中出现了漏按。用出门前顺手带走一件东西的场景，给动作配一个看得见的提示。':
-      missed('stop')>=2?'该停的时候有几次还是动了手。用手机视频自动连播的例子，让下一段由自己决定要不要看。':
-      '继续和停下两件事都做得不错。试着把这点用在跟朋友聊天时要不要马上回手机消息的选择上。'},
-    study:{keys:['read','match','different'],focus:missed('read')>=2?'读完后回忆细节有些吃力。用给朋友介绍一本刚读的书举例，示范怎样讲清楚起因和结果。':
-      missed('match')>=2||missed('different')>=3?'隔开几步辨认之前的内容有些吃力。举例如何区分两个相似的外语词或概念，给读者一个实际例子。':
-      '读过的细节记得不错。谈谈怎样把一段话讲给别人听，比如看完一段历史，用当事人的口吻重讲一个决定。'},
-    work:{keys:['same','conflict','sparse','dense','repeat','shift'],focus:finding.topic==='shift'?
-      '以同伴临时改了活动安排为例，回应刚切换时的表现。向同伴确认一件具体改变和一件照旧的事。':
-      finding.topic==='dense'?'讨论怎样一起校对一张密集的报名表。协商谁看哪几列。':
-      '一份海报有好几种修改意见。商量眼下更重要的是让人看见活动时间，还是突出报名入口。'},
-  }
-  return Object.fromEntries(Object.entries(topics).map(([name,{keys,focus}])=>[
-    name,{focus,evidence:select(keys),primary:keys.includes(finding.anchor)},
-  ]))
+  type:'json_schema',name:'personal_training_report',strict:true,
+  schema:{type:'object',additionalProperties:false,required:['style',...coachFields],
+    properties:{style:{type:'string',pattern:'^[一-龥]{3,6}型$'},...Object.fromEntries(coachFields.map(k=>[k,textField]))}},
 }
 const instructions=[
-  '给刚做完一轮专注力练习的人回一封简短的中文信。读者会看到数据和本轮解读，你要帮他把这份了解用在日常。直接称呼你，语气像熟悉的同学。',
-  '数据已经算好。每段只使用 contexts 里分给这一段的证据，primary 为真的那一段呼应 finding，另外两段各谈一件不同的事。不要把三段都写成同一件事换了地点。别重复 experiment。不要报数字、念分数或讲做题技巧。',
-  'style 用四到七个汉字概括本轮反应方式，末字是型。选有证据的长处，读起来顺口。若 finding.mode 为 accuracy，不能把该项叫做优势。避免固定性格标签。',
-  '每段两句话，连起来像一段话，分别放入 moment 和 action。每句约二十到三十五个汉字。写完通读，换掉重复的句式。让读者能从中挑出一件自己愿意试的事。',
-  '生活 life 从 contexts.life.focus 的场景问一个真能回答的问题，接着给一个顺手的尝试。只做一个动作，不写多种分支。把场景写成假设，不凭空讲对方刚经历过什么。',
-  '学习 study 用一句日常话回应本轮阅读或记忆中的具体表现，按 contexts.study.focus 的方向，给出一个生动、准确的小例子。避开“这个、上一版、那个词”等空指代。',
-  '工作 work 围绕 contexts.work.focus，第一句把你看到的表现和协作场景联系起来。第二句给一句能直接跟同伴说的话，用中文引号，里面说清楚要商量的内容。口语一点，不说“对齐、接手、接上、新规矩”。',
-  '风格示例，切勿照搬。“看书正入迷，手机亮了，你会想现在就看吗？不如让那条消息等到这页的最后一句。”“刚才读过的细节，你记得挺牢。学完自转和公转，试着给朋友讲讲，为什么北京和伦敦天亮的时间不一样？”',
-  '不用“省掉、免得、避免、建议、你总是、这说明、这意味着、你需要、只要…就…”等套话。不要写便签、贴标签、列清单或让人再读一遍题目。不要编造生活习惯或工作经历，也别用口号、比喻、标题、序号和感叹号。',
-  'correct 为 null 的题不计分。慢一点而保持正确不算不足，单次失误不归因，失焦不代表分心。不得推断疾病、脑区、脑龄、诊断、常模或给出医学建议。',
+  '你是“一刻专注”里的练习搭档。用简洁的中文给刚完成六项评估的人写反馈，像一起复盘。每段二十五至四十个汉字。自然、具体，不要套话。只依据本轮证据。费心想想对方下一步能做什么。',
+  'style 为本轮反应特点取四到七个字的名字，以型结尾。突出有证据的特点，勿把表现较弱的条件当优势。strength 简短肯定一件做得好的事，譬如出错后下一题很快恢复。如果只有完成度可以肯定，就坦诚说这一点。初始目标由页面和这段话一起展示。',
+  '重点是 why 和 how。页面会列出 finding.observation 的真实数字和 training 名称，勿重复报数。why 用一句话解释差异最可能出现在哪个环节，以及为何值得这样练。how 把 training.method 化成一句能照做的具体提示，说清这轮留意什么。只用给定的产品玩法。training 为空代表没有明显短板，此时鼓励沿用自己选的目标，用一次练习观察自己的过程，不替用户另选项目。',
+  '结合 summary 的总正确率、按键反应中位数、阅读答对数及答题中位数、focus 的正式与其他失焦次数，写三个不同的生活小片段。用具体物品、动作或能直接说出口的话，给读者选择。根据这次表现决定建议的侧重点。不要假定对方的职业或习惯。',
+  'life 从该按、停手和反应节奏里找线索，写一个日常情境和小动作。study 根据阅读理解与两格回忆表现，举一个具体的知识例子，演示如何学懂或讲清。work 结合干扰和切换表现，写与同伴做事时能直接用的一句话。若正式失焦，可举被临时打断后怎么接上思路的例子。其余阶段失焦不得当成走神。',
+  '场景里至少有一处用半句话点明本轮表现，再接一个具体例子。阅读全对时可以挑战举反例，有几道没答对时，示范怎样抓住一句话里的限制条件。写到被打断时用“如果”，不要猜失焦原因。why 讲判断难在哪里，how 给操作，不要把同一句提醒讲两遍。',
+  '不作因果、性格、脑龄、诊断或医学推断。没有参考人群，不能凭总体按键或阅读用时说人快或慢。慢且正确可以保留核对时间。单次失误不要归因。禁止编造数值，正文不要写阿拉伯数字，不说“这说明你”“你总是”。不用标题、编号、感叹号、冒号或分号。每个字段单独成句。',
 ].join('\n')
 
-export async function generate(input,{apiKey,model='gpt-5.4-mini',request=modelRequest,signal}){
-  const {summary,axes,finding,brief,experiment,style:localStyle}=ruleReport(input)
+export async function generate(input,{apiKey,model='gpt-6.3-astra',request=modelRequest,signal}){
+  const analysis=ruleReport(input)
+  const {summary,axes,finding,brief,style:localStyle}=analysis
   if(axes.some(a=>a.score===null))throw Error('input')
+  const {target,read}=coaching(analysis)
+  const training=target===null?null:drills[target]
   const response=await request('https://api.openai.com/v1/responses',{
     method:'POST',signal,
     headers:{'Content-Type':'application/json',Authorization:'Bearer '+apiKey},
-    body:JSON.stringify({model,store:false,instructions,input:JSON.stringify({...input,summary,axes,finding,experiment,contexts:contexts(summary,finding)}),
-      ...(model.startsWith('gpt-5')?{reasoning:{effort:'low'}}:{}),text:{format},max_output_tokens:3000}),
+    body:JSON.stringify({model,store:false,instructions,input:JSON.stringify({...input,summary,axes,finding,training,
+      reading:{correct:read.correct,total:read.total,medianMs:summary.readingMs}}),
+      ...(/^gpt-[56]/.test(model)?{reasoning:{effort:'low'}}:{}),text:{format},max_output_tokens:3000}),
   })
   if(!response.ok){
     if(response.status===401)throw Error('auth')
@@ -121,19 +100,15 @@ export async function generate(input,{apiKey,model='gpt-5.4-mini',request=modelR
   try{answer=JSON.parse(content.find(c=>c.type==='output_text')?.text??'null')}
   catch{throw Error('format')}
   if(!/^[\p{Script=Han}]{3,6}型$/u.test(answer?.style)||/脑龄|前额叶|诊断|人格|天生|障碍|智商|疾病|抑郁/.test(answer.style))throw Error('format')
-  // Old and current gateways both accept six short axis entries. Two per scene
-  // preserve the connection from the measured behaviour to the suggested action.
-  const evidence=Array(6)
-  const seen=new Set()
-  for(const {key,label,indices} of settings){
-    const scene=answer?.[key]
-    for(const [i,line] of [scene?.moment,scene?.action].entries()){
-      if(typeof line!=='string'||line.trim().length<14||[...line].length>42||seen.has(line)||!/[。！？”]$/.test(line)
-        ||/[\r\n\d]|这说明你|人格|你总是|你肯定|答对|按键|这道题|正确率|毫秒/.test(line))throw Error('format')
-      seen.add(line)
-      evidence[indices[i]]=label+'｜'+line.trim()
-    }
-  }
+  // Preserve the envelope validated by already-issued classroom invitations.
+  const evidence=coachFields.map(key=>{
+    const line=typeof answer[key]==='string'?answer[key].trim():''
+    if(!line||[...line].length<13||[...line].length>44||!/[。！？”]$/.test(line)
+      ||line.split('“').length!==line.split('”').length
+      ||/[\r\n\d]|这说明你|人格|你总是|你肯定|智力低下/.test(line))throw Error('format')
+    return '◆'+line
+  })
+  if(new Set(evidence).size!==evidence.length)throw Error('format')
   // Do not let a label praise the condition with a measured drop, or invent a recovery.
   const labels={shift:/切换|转场|应变/,conflict:/抗扰|过滤|筛选/,dense:/搜寻|扫读|搜索/,match:/更新|记忆/,stop:/抑制|自控/}
   const unsupported=/回稳/.test(answer.style)||(finding.mode==='accuracy'&&labels[finding.topic]?.test(answer.style))
