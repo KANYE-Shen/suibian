@@ -49,7 +49,7 @@ const errors:Record<string,string>={
   expired:'内测邀请已失效，可以继续查看本地结果。',
   exhausted:'本轮内测的 AI 次数已用完，本地报告已保存。',
   offline:'暂时连不上内测服务，本地结果已保留，请稍后再试。',
-  unreachable:'未连上内测通道，作答尚未提交。这次没有扣除额度，请稍后重试。',
+  unreachable:'未连上内测通道。作答已保留，未扣次数。网络恢复后点「重试分析」，无需重做。',
   interrupted:'连接中断，未收到 AI 报告。请检查网络后重试。',
   provider:'AI 服务暂时没有响应，请稍后重试。',
   gateway:'内测通道没有返回有效报告，请稍后重试。',

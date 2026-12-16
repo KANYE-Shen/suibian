@@ -1,4 +1,5 @@
 node_modules/
+invite-recovery.json
 test-results/
 playwright-report/
 *.tsbuildinfo

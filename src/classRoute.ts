@@ -1,4 +1,4 @@
-import {type Invitation,reportPath} from './invitation.ts'
+import {type Invitation,demoUrl,reportPath} from './invitation.ts'
 
 const encoder=new TextEncoder()
 const allowed=/^https:\/\/[a-z0-9][a-z0-9-]{0,61}[a-z0-9]\.trycloudflare\.com$/
@@ -18,8 +18,10 @@ export async function sealRoute(invite:Invitation,origin:string){
   const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},await routeKey(invite),encoder.encode(origin))
   return {expires:invite.expires,iv:base64(iv),data:base64(new Uint8Array(data))}
 }
-export async function openRoute(invite:Invitation,sealed:Awaited<ReturnType<typeof sealRoute>>){
-  if(invite.expires<=Date.now()||sealed.expires!==invite.expires)return null
+type SealedRoute=Awaited<ReturnType<typeof sealRoute>>
+export type RouteFile=SealedRoute&{standby?:SealedRoute}
+export async function openRoute(invite:Invitation,sealed?:SealedRoute){
+  if(invite.expires<=Date.now()||sealed?.expires!==invite.expires)return null
   try{
     const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(sealed.iv)},await routeKey(invite),bytes(sealed.data))
     const origin=new TextDecoder().decode(raw)
@@ -28,10 +30,20 @@ export async function openRoute(invite:Invitation,sealed:Awaited<ReturnType<type
 }
 
 export const transport={method:'POST',credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store'} as const
+// A tab may predate the current tunnel. Ask Pages for the latest sealed address
+// only after a failed probe. Never send the invite, the page URL or trial data.
+async function latestRoutes(signal:AbortSignal):Promise<RouteFile|undefined>{
+  try{
+    const response=await fetch(demoUrl+'invite-recovery.json?t='+Date.now(),{
+      ...transport,method:'GET',mode:'same-origin',signal:AbortSignal.any([signal,AbortSignal.timeout(3000)])})
+    if(response.ok)return await response.json()
+  }catch{signal.throwIfAborted()}
+}
+
 // Check the same CORS and TLS path with an empty payload. The gateway validates
 // the invitation, then rejects {} before reserving quota or contacting the model.
-export async function classEndpoint(invite:Invitation,recovery:string|null,headers:Headers,signal:AbortSignal){
-  for(const origin of [recovery??invite.origin,invite.origin]){
+export async function classEndpoint(invite:Invitation,bundled:RouteFile,headers:Headers,signal:AbortSignal){
+  async function probe(origin:string){
     if(invite.expires<=Date.now())throw Error('expired')
     signal.throwIfAborted()
     let data,response
@@ -41,10 +53,31 @@ export async function classEndpoint(invite:Invitation,recovery:string|null,heade
       data=await response.json()
     }catch{
       signal.throwIfAborted()
-      continue
+      return null
     }
     if(response.status===400&&data?.error==='input')return origin+reportPath
     if(data?.error==='expired')throw Error('expired')
+    return null
   }
+  const first=await openRoute(invite,bundled)??invite.origin
+  const ready=await probe(first)
+  if(ready)return ready
+  const latest=await latestRoutes(signal)
+  const candidates=new Set([
+    await openRoute(invite,latest),
+    await openRoute(invite,latest?.standby),
+    await openRoute(invite,bundled.standby),
+    invite.origin,
+  ])
+  candidates.delete(null)
+  candidates.delete(first)
+  // If there is only one address, allow one empty retry for a transient reset.
+  if(!candidates.size)candidates.add(first)
+  for(const origin of candidates){
+    if(!origin)continue
+    const endpoint=await probe(origin)
+    if(endpoint)return endpoint
+  }
+  if(invite.expires<=Date.now())throw Error('expired')
   throw Error('unreachable')
 }

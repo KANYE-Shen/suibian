@@ -1,5 +1,5 @@
 import {build,transform} from 'esbuild'
-import {readFile, writeFile} from 'node:fs/promises'
+import {readFile, writeFile, copyFile} from 'node:fs/promises'
 const result = await build({
   entryPoints:['src/main.tsx'],bundle:true,write:false,format:'iife',target:'es2022',
   charset:'utf8',minify:true,loader:{'.webp':'dataurl'},legalComments:'inline',
@@ -34,4 +34,5 @@ const html=`<!doctype html>
 <!-- ${notices.join('\n').replaceAll('--','—')} -->
 </body></html>`
 await writeFile('index.html',html,'utf8')
+await copyFile('src/invite-recovery.json','invite-recovery.json')
 console.log('index.html',Math.round(Buffer.byteLength(html)/1024),'KiB')

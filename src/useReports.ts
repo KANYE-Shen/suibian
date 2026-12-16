@@ -51,7 +51,8 @@ export function useReports(access:Access,study:Study|null,save:(s:Study)=>void){
     }
     active.current.set(run.start,request)
     update({reportAttempt:'pending'})
-    const timer=window.setTimeout(()=>request.abort('timeout'),access.kind==='class'?60000:50000)
+    // Leave the full model window after route discovery and empty network probes.
+    const timer=window.setTimeout(()=>request.abort('timeout'),access.kind==='class'?75000:50000)
     try{
       const data=await requestReport(access,input,request.signal)
       if(!validReport(data,summary.anchors))throw Error('format')

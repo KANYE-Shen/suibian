@@ -1,5 +1,5 @@
 import {setTimeout as delay} from 'node:timers/promises'
-import {sealRoute} from '../src/classRoute.ts'
+import {sealRoute,openRoute} from '../src/classRoute.ts'
 import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
 import {readFile,writeFile} from 'node:fs/promises'
@@ -63,10 +63,22 @@ createInterface({input:tunnel.stderr}).on('line',async line=>{
     if(closed||!await check(host))continue
     try{
       const route=await sealRoute(current,host)
+      const file=new URL('../src/invite-recovery.json',import.meta.url)
+      const previous=JSON.parse(await readFile(file,'utf8'))
+      // Keep one verified fallback for the same gateway. Do not carry it across a handoff.
+      if(!staged){
+        for(const candidate of [previous,previous.standby]){
+          const priorHost=await openRoute(current,candidate)
+          if(!priorHost||priorHost===host||!await check(priorHost))continue
+          const {expires,iv,data}=candidate
+          route.standby={expires,iv,data}
+          break
+        }
+      }
       if(closed)return
-      await writeFile(new URL('../src/invite-recovery.json',import.meta.url),JSON.stringify(route,null,2)+'\n')
+      await writeFile(file,JSON.stringify(route,null,2)+'\n')
       clearTimeout(startLimit)
-      console.log('备用通道可用。请保持当前窗口打开，重新构建并发布 index.html。')
+      console.log('备用通道可用。保持窗口打开，将 src/invite-recovery.json 发布到演示站根目录。新版页面能自动读取。')
     }catch{
       console.error('未能保存备用通道配置')
       shutdown()
