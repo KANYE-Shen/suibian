@@ -9,6 +9,23 @@ const goalTopics=['go','conflict','dense','match','shift','read'] as const
 const sizes=['3 轮 · 首轮 20 秒','24 行符号','顺序找出 16 个数字','6 组 · 每组 5 个数字','16 次分类','2 段短文']
 export const drills=goalTopics.map((topic,id)=>({id,topic,name:activities[id],size:sizes[id]}))
 
+// Give the model the actual exercise and its observable feedback, never the
+// canned preview paragraphs. The user's original goal stays in the browser.
+const practice=[
+  '自然呼吸三轮。每轮后自评是否跟得上呼吸、走神后能否回来，时长随自评调整。',
+  '在每行符号中找星形右边紧挨实心圆的组合。练完可核对漏看和误按。',
+  '在打乱的方格中按顺序找数字，练完可核对错点次数。',
+  '看完一组依次出现的数字，选出倒数第二个。练完可核对回忆是否准确。',
+  '看提示，在形状和填充之间来回切换。形状分圆形和方形，填充分空心和实心。每次选择后立即反馈正误。',
+  '读两段短文，每段用一句话写下大意。可自行对照原文核对遗漏，没有自动评分。',
+]
+export function trainingContext(plan:ReturnType<typeof coaching>){
+  if(plan.target===null)return {focus:plan.focus,concept:'速度与准确性',action:'沿用顺手的做法',
+    practice:'本轮没有明显短板，浏览器按用户原目标打开练习。只写适用于任一练习的观察方法，不猜测具体项目。'}
+  const {focus,concept,action,target}=plan
+  return {name:drills[target].name,focus,concept,action,practice:practice[target]}
+}
+
 const priorities={
   go:{
     target:0,focus:'持续专注',
@@ -116,9 +133,17 @@ export function coaching({finding,summary}:Analysis){
 
 export function trainingCard(plan:ReturnType<typeof coaching>,goal:number,coach:ReturnType<typeof coachingText>){
   const drill=drills[plan.target??goal]
+  if(coach?.science&&coach.focus===plan.focus){
+    const {focus,concept,action}=trainingContext(plan)
+    return {drill,source:'gpt',points:[
+      {title:focus,text:coach.why},
+      {title:concept,text:coach.science},
+      {title:action,text:coach.how},
+    ]}
+  }
   const lesson=plan.target===null?priorities[drill.topic]:plan
   const guidance=plan.target!==null&&coach?.focus===plan.focus?coach:null
-  return {drill,points:[
+  return {drill,source:guidance?'legacy':'local',points:[
     {title:lesson.focus,text:guidance?.why??plan.reason},
     {title:lesson.concept,text:lesson.explanation},
     {title:lesson.action,text:guidance?.how??lesson.method},
@@ -130,15 +155,20 @@ export function goalProgress(summary:Analysis['summary'],goal:number){
   return group?labels[goal]+' '+group.correct+'/'+group.total:''
 }
 
-// The active gateway expects six short lines. The first identifies the skill.
-// Older ◆ reports keep their three personalized scenes, with updated guidance locally.
-export const coachFields=['why','how','life','study','work'] as const
-export type CoachingText=Record<typeof coachFields[number],string>
+// Keep the six-line invitation format. 2.5 adds the model's explanation to
+// the skill line. 2.3/2.4 have just the skill, 2.2 starts with ◆.
+const previousFields=['why','how','life','study','work'] as const
+export const coachFields=['why','science','how','life','study','work'] as const
+type CoachingText=Record<typeof previousFields[number],string>
+export function coachEvidence(focus:string,text:Record<typeof coachFields[number],string>){
+  return ['◇'+focus+'｜'+text.science,...previousFields.map(key=>'◆'+text[key])]
+}
 export function coachingText(report?:AiReport){
   if(!report||!report.evidence.slice(1).every(line=>line.startsWith('◆')&&line.length>1))return null
   const [first]=report.evidence
   if(!/^[◆◇]./.test(first))return null
-  const text=Object.fromEntries(coachFields.map((key,i)=>[key,report.evidence[i+1].slice(1)])) as CoachingText
-  return {...text,focus:first.startsWith('◇')?first.slice(1):null}
+  const text=Object.fromEntries(previousFields.map((key,i)=>[key,report.evidence[i+1].slice(1)])) as CoachingText
+  const [focus,science]=first.startsWith('◇')?first.slice(1).split('｜'):[null]
+  return {...text,focus,science}
 }
 export const coachingScenes=(text:CoachingText)=>settings.map(({key,label})=>({key,label,text:text[key]}))

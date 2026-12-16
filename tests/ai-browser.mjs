@@ -40,7 +40,7 @@ const seed=async(study,key=storageKey)=>{
 }
 try{
   await open(live?'https://kanye-shen.github.io/suibian-demo/':pathToFileURL('index.html').href)
-  assert.match(await page.locator('footer').innerText(),/2\.4/)
+  assert.match(await page.locator('footer').innerText(),/2\.5/)
   const art=()=>page.locator('.goal img').evaluateAll(images=>images.map(i=>i.src))
   const initial=await art()
   await click('个人报告')
@@ -52,6 +52,8 @@ try{
   assert.equal(first.series.length,0)
   assert.equal(first.account,undefined)
   assert.equal(first.simulation.reportConsent,undefined)
+  assert.equal(await page.locator('.ai-copy h2').innerText(),'本地分析')
+  assert.equal(await page.locator('.training-points').getAttribute('data-source'),'local')
   assert.equal(reportInput(first.simulation).rows.length,129)
   assert.equal(await page.locator('.report-title h1').innerText(),'模拟报告')
   assert.deepEqual(await page.locator('.radar .rate').allTextContents(),profile(first.simulation).axes.map(a=>String(a.score)))
@@ -159,7 +161,8 @@ try{
     assert.equal(await points.count(),3)
     assert.deepEqual(await points.locator('strong').allTextContents(),['抗干扰能力','选择性注意','只核对相邻的符号'])
     assert.ok((await points.first().innerText()).includes(scenes.why))
-    assert.match(await points.nth(1).innerText(),/车站大屏/)
+    assert.equal(await page.locator('.training-points').getAttribute('data-source'),'gpt')
+    assert.ok((await points.nth(1).innerText()).includes(scenes.science))
     assert.ok((await points.last().innerText()).includes(scenes.how))
     assert.doesNotMatch(await page.locator('.prescription').innerText(),/答对|\/14|按空格/)
     await page.locator('.records-toggle').click()
@@ -170,6 +173,7 @@ try{
     await click('个人报告')
     await page.locator('[data-source=openai]').waitFor()
     assert.equal(calls,2)
+    assert.ok((await points.nth(1).innerText()).includes(scenes.science))
     const fresh=switchSample()
     const plan={goal:0,since:Date.now()-5000}
     await seed({series:[{...fresh,reportConsent:'local'}],logs:[],plan})

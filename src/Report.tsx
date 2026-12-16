@@ -1,10 +1,11 @@
 import {useState} from 'react'
-import {ChartNoAxesCombined, ChevronDown, Dices, Printer, RotateCcw} from 'lucide-react'
+import {ChartNoAxesCombined, ChevronDown, Dices, Printer, RotateCcw, Sparkles} from 'lucide-react'
+import {connectInvitation,onDemoSite} from './reportAccess.ts'
 import type {useReports} from './useReports.ts'
 import {goals, meta, no, tasks} from './bank.ts'
 import {complete, dateText, type Session, type Study} from './study.ts'
 import {dimensions, format, headline, num, reading, resultBars, unit, values} from './report.ts'
-import {Export, Next, type Navigate} from './ui.tsx'
+import {Export, Modal, Next, type Navigate} from './ui.tsx'
 import {MistakeList} from './Feedback.tsx'
 import {participant} from './account.ts'
 import {Portrait} from './Portrait.tsx'
@@ -73,6 +74,29 @@ function SelfReport({session:s}:{session:Session}){
   </section>
 }
 
+function ConnectAI(){
+  const [open,show]=useState(false)
+  const [invalid,fail]=useState(false)
+  return <>
+    <button className="secondary connect-ai" aria-label="连接 AI" title="连接 AI 内测"
+      onClick={()=>{fail(false);show(true)}}><Sparkles aria-hidden/>连接 AI</button>
+    {open&&<Modal title="连接 AI 内测" close={()=>show(false)}>
+      <p>连接后，点「随机生成」会把本次模拟作答交给 GPT 分析，消耗一次内测额度。已保存的报告保持不变。</p>
+      <form className="access-form" autoComplete="off" onSubmit={async event=>{
+        event.preventDefault()
+        const link=String(new FormData(event.currentTarget).get('invite')??'').trim()
+        if(!await connectInvitation(link))fail(true)
+      }}>
+        <label>完整内测邀请链接<input type="password" name="invite" autoComplete="off" required maxLength={300}
+          onInput={()=>fail(false)} aria-invalid={invalid}/></label>
+        {invalid&&<p className="error" role="alert">链接不完整或已过期，请核对原内测邀请。</p>}
+        <div className="actions"><button type="button" className="subtle" onClick={()=>show(false)}>取消</button>
+          <button type="submit" className="primary">使用邀请</button></div>
+      </form>
+    </Modal>}
+  </>
+}
+
 type ReportProps={
   study:Study;reports:ReturnType<typeof useReports>;go:Navigate;train:(goal:number,index:number)=>void;initialIndex?:number
   admin:boolean;guest:boolean;switchGuest:(guest:boolean)=>void;unlock?:React.ReactNode
@@ -85,15 +109,17 @@ export function Report({study,reports,go,train,initialIndex,admin,guest,switchGu
   const archive=admin&&(!guest||picked===-1)?study.simulation:undefined
   const simulated=index===-1&&!!archive
   const last=simulated?archive:history[index]
-  const cost=reports.access==='class'?'消耗 1 次':reports.access==='local'?'调用 AI':''
+  const cost=reports.access==='class'?'AI · 1 次':reports.access==='local'?'调用 AI':'本地'
+  const connected=reports.access==='class'||reports.access==='local'
+  const connect=admin&&!connected&&onDemoSite()&&<ConnectAI/>
   const simulate=admin&&<button className="secondary simulate" aria-label="随机生成"
-    disabled={reports.simulating} title={'模拟六项作答，只替换上次模拟。'+(cost?'自动生成 AI 报告，使用一次模型额度。':'')}
+    disabled={reports.simulating} title={'模拟六项作答，只替换上次模拟。'+(connected?'自动生成 AI 报告，使用一次模型额度。':'用内测邀请打开网页可启用 AI。')}
     onClick={()=>{
       reports.simulate()
       select(-1)
       window.scrollTo(0,0)
     }}>
-    <Dices aria-hidden/>随机生成{cost&&<small>{cost}</small>}
+    <Dices aria-hidden/>随机生成<small>{cost}</small>
   </button>
   const tabs=guests.length>0&&<div className="switcher report-switch" role="group" aria-label="报告归属">
     <button aria-pressed={!guest} onClick={()=>switchGuest(false)}>我的报告</button>
@@ -102,8 +128,8 @@ export function Report({study,reports,go,train,initialIndex,admin,guest,switchGu
   if(!last)return <main className="wrap centered empty">
     <ChartNoAxesCombined size={52}/><h1>个人报告</h1>
     {tabs}
-    <p>{admin?'模拟六项作答，直接预览报告和推荐训练。':'完成六项评估后，这里会显示你的专注画像和推荐训练。'}</p>
-    {simulate}
+    <p>{admin?(connected?'随机模拟六项作答，GPT 会根据这轮表现生成分析和训练建议。':'可在本地模拟六项作答。有内测邀请时，还能连接 GPT。'):'完成六项评估后，这里会显示你的专注画像和推荐训练。'}</p>
+    {admin&&<div className="tools">{simulate}{connect}</div>}
     <Next onClick={()=>go('home')}>{study.series.length?'继续评估':'开始初测'}</Next>
   </main>
   const exported=simulated?{series:[],logs:[],simulation:last}:guest?{series:[last],logs:[]}:{series:study.series,logs:study.logs,plan:study.plan}
@@ -120,6 +146,7 @@ export function Report({study,reports,go,train,initialIndex,admin,guest,switchGu
       {tabs}
       <div className="tools">
         {simulate}
+        {connect}
         {admin?<button className="secondary" aria-label="再测一次" title="再测一次" onClick={()=>go('home')}><RotateCcw/>再测一次</button>:!guest&&unlock}
         <button className="secondary" aria-label="打印" title="打印" onClick={()=>window.print()}><Printer/>打印</button><Export study={exported}/>
       </div>

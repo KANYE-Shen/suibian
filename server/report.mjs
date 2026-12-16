@@ -3,7 +3,7 @@ import {counts,ids} from '../src/bank.ts'
 import {modelRequest} from './modelRequest.mjs'
 
 // Keep the rules and prompt on the same revision during a live classroom test.
-const {coaching,drills,coachFields}=await import('../src/coaching.ts'+new URL(import.meta.url).search)
+const {coaching,trainingContext,coachFields,coachEvidence}=await import('../src/coaching.ts'+new URL(import.meta.url).search)
 const {ruleReport}=await import('../src/reportRules.ts'+new URL(import.meta.url).search)
 
 const groups={
@@ -55,35 +55,43 @@ export function validInput(input){
   return index===rows.length&&Object.values(remaining).every(n=>n===0)
 }
 
-const textField={type:'string',pattern:'^[^\\r\\n]{12,43}[。！？”]$'}
+// The current signed gateway accepts six lines of up to 45 characters.
+// The first line shares its space with the longest skill name and two delimiters.
+const limits={why:[26,44],science:[26,37],how:[26,44],life:[13,44],study:[13,44],work:[13,44]}
+const textFields=Object.fromEntries(coachFields.map(key=>{
+  const [min,max]=limits[key]
+  return [key,{type:'string',pattern:'^[^\\r\\n0-9｜*<>]{'+(min-1)+','+(max-1)+'}[。？”]$'}]
+}))
 const format={
   type:'json_schema',name:'personal_training_report',strict:true,
   schema:{type:'object',additionalProperties:false,required:['style',...coachFields],
-    properties:{style:{type:'string',pattern:'^[一-龥]{3,6}型$'},...Object.fromEntries(coachFields.map(k=>[k,textField]))}},
+    properties:{style:{type:'string',pattern:'^[一-龥]{3,6}型$'},...textFields}},
 }
 const instructions=[
-  '你是“一刻专注”里的练习搭档。用简洁的中文给刚完成六项评估的人写反馈，像一起复盘。每段二十五至四十个汉字。自然、具体，不要套话。只依据本轮证据。费心想想对方下一步能做什么。',
-  'style 只给本轮表现取四到七个汉字的名字，以型结尾，不把薄弱处当优势。不加夸赞或题目解说。',
-  '训练卡共三点。你写第一点 why 和第三点 how 的正文。中间一段由网页展示 training.concept、training.explanation 中的科学解释和例子。不要复述这段，后面的生活、学习、工作也要换场景。小标题和粗体由网页处理，所有回复用纯文本。',
-  'why 接在 training.focus 后，结合 training.reason 说清这轮哪种情境更费心、对判断有什么影响。比较同一任务的两种条件。若 finding.recovered 有值，写到失误后很快恢复。若准确率保持而反应较慢，肯定准确性，保留核对时间。区分没来得及回应和作出错误判断。不要断言走神或臆测原因，不列题名、成绩、题数、符号、按键、用时或超时。',
-  'how 接在 training.action 后，结合 training.name 和 training.method，给一个能直接在该练习里做的小动作，再说明下次留意什么变化。尽量写满三十到四十个汉字。不要重复标题、why 或写成按键教程。不承诺训练能改变日常表现。training 为空时只建议巩固原目标。',
-  '结合 summary 的总正确率、按键反应中位数、阅读答对数及答题中位数、focus 的正式与其他失焦次数，写三个不同的生活小片段。用具体物品、动作或能直接说出口的话，给读者选择。根据这次表现决定建议的侧重点。不要假定对方的职业或习惯。',
-  'life 从该按、停手和反应节奏里找线索，写一个日常情境和小动作。study 根据阅读理解与两格回忆表现，举一个具体的知识例子，演示如何学懂或讲清。work 结合干扰和切换表现，写与同伴做事时能直接用的一句话。若正式失焦，可举被临时打断后怎么接上思路的例子。其余阶段失焦不得当成走神。',
-  '场景里至少有一处用半句话点明本轮表现，再接一个具体例子。阅读全对时可以挑战举反例，有几道没答对时，示范怎样抓住一句话里的限制条件。写到被打断时用“如果”，不要猜失焦原因。why 讲判断难在哪里，how 给操作，不要把同一句提醒讲两遍。',
-  '不作因果、性格、脑龄、诊断或医学推断。没有参考人群，不能凭总体按键或阅读用时说人快或慢。慢且正确可以保留核对时间。单次失误不要归因。禁止编造数值，正文不要写阿拉伯数字，不说“这说明你”“你总是”。不用标题、编号、感叹号、冒号或分号。每个字段单独成句。',
+  '你是“一刻专注”的练习搭档。根据这位用户本轮的逐题作答 rows、各条件统计 summary、六维指数 axes 和重点线索 finding，独立写一份简体中文反馈。让读者知道遇到什么情形会更费心、为什么值得练以及怎么练。像和本人一起复盘，语气温和具体。',
+  'style 用四到七个汉字为本轮表现命名，以型结尾。不给人贴固定标签，不把表现下降的能力写成优势。',
+  '优先训练卡的三点正文全部由你写，依次是 why、science、how。页面会把 training.focus、training.concept、training.action 作为各点的加粗标题并自动编号。每段紧扣对应标题，直接写正文。不要输出标题、序号、星号、Markdown 或 HTML。',
+  'why 约三十六至四十二字。根据逐题顺序，把同一任务不同条件的差别解释成能力表现。说清注意力在哪一刻更难维持、干扰从哪里来，或哪个习惯动作更难停下。不要列题名、按键、答对答错或次数，包括中文数字。区分来不及回应和判断错误。若 finding.recovered 有值，点明之后很快跟上。若 mode 为 time，认可准确性，保留核对时间。若为 balanced，不臆造弱项。',
+  'science 约三十二至三十七字，含标点。用大白话解释 training.concept 里的认知现象，再举一个与这轮差异对应的生活或工作瞬间。写出具体的人、物或动作，让人能想象当时的情况。用“比如”或“像”引出例子，别把假设当成用户的亲身经历。不要编造研究、脑区或因果关系。',
+  'how 约三十六至四十二字。结合 training.practice 的真实玩法，写一个能在下轮试的动作，再说读者能观察到的细微变化。扣住 why 中的难点，避免重述小标题、按键教程和“少选错”这类空泛目标。若没有指定训练，只说怎样在原目标下观察自己的变化。不可承诺训练效果。',
+  '下方 life、study、work 各二十五至四十字，与 science 使用不同的例子。结合总正确率、按键反应中位数、阅读答对数及答题中位数、正式与其他失焦次数综合判断。只在一处用半句话点明本次表现，其余直接从情境写起，避免每段都说“这轮”。不给出虚构的个人经历。',
+  'life 从按下、停手和反应节奏里找线索，给一个具体生活动作。study 结合阅读理解与记忆更新，举个能讲清的知识点，漏读时示范怎样找限制条件。work 结合干扰与切换，给出和同伴做事时能直接说的一句话。有正式失焦时可用“如果”举临时打断后怎样接续的例子。失焦不能视为走神。',
+  '单次失误不归因。没有人群常模，不能凭总体反应时给人贴快慢标签。不作医学、人格或脑龄判断。不编造数字。所有正文都用完整句子，不写阿拉伯数字、竖线、“这说明你”或“你总是”。句末用句号或问号。',
 ].join('\n')
 
 export async function generate(input,{apiKey,model='gpt-6.3-astra',request=modelRequest,signal}){
   const analysis=ruleReport(input)
   const {summary,axes,finding,brief,style:localStyle}=analysis
   if(axes.some(a=>a.score===null))throw Error('input')
-  const {read,...plan}=coaching(analysis)
-  const {target,focus}=plan
-  const training=target===null?null:{...drills[target],...plan}
+  const plan=coaching(analysis)
+  const {read}=plan
+  const training=trainingContext(plan)
+  const {topic,anchor,mode,observation,recovered}=finding
   const response=await request('https://api.openai.com/v1/responses',{
     method:'POST',signal,
     headers:{'Content-Type':'application/json',Authorization:'Bearer '+apiKey},
-    body:JSON.stringify({model,store:false,instructions,input:JSON.stringify({...input,summary,axes,finding,training,
+    body:JSON.stringify({model,store:false,instructions,input:JSON.stringify({...input,summary,axes,training,
+      finding:{topic,anchor,mode,observation,recovered},
       reading:{correct:read.correct,total:read.total,medianMs:summary.readingMs}}),
       ...(/^gpt-[56]/.test(model)?{reasoning:{effort:'low'}}:{}),text:{format},max_output_tokens:3000}),
   })
@@ -103,16 +111,16 @@ export async function generate(input,{apiKey,model='gpt-6.3-astra',request=model
   try{answer=JSON.parse(content.find(c=>c.type==='output_text')?.text??'null')}
   catch{throw Error('format')}
   if(!/^[\p{Script=Han}]{3,6}型$/u.test(answer?.style)||/脑龄|前额叶|诊断|人格|天生|障碍|智商|疾病|抑郁/.test(answer.style))throw Error('format')
-  // Preserve the envelope validated by already-issued classroom invitations.
-  const evidence=coachFields.map(key=>{
+  const lines=coachFields.map(key=>{
     const line=typeof answer[key]==='string'?answer[key].trim():''
-    if(!line||[...line].length<13||[...line].length>44||!/[。！？”]$/.test(line)
+    const [min,max]=limits[key]
+    if([...line].length<min||[...line].length>max||!/[。？”]$/.test(line)
       ||line.split('“').length!==line.split('”').length
-      ||/[\r\n\d]|这说明你|人格|你总是|你肯定|智力低下/.test(line))throw Error('format')
-    return '◆'+line
+      ||/[\r\n\d｜*<>]|这说明你|人格|你总是|你肯定|智力低下/.test(line))throw Error('format')
+    return line
   })
-  if(new Set(evidence).size!==evidence.length)throw Error('format')
-  evidence.unshift('◇'+focus)
+  if(new Set(lines).size!==lines.length)throw Error('format')
+  const evidence=coachEvidence(training.focus,Object.fromEntries(coachFields.map((key,i)=>[key,lines[i]])))
   // Do not let a label praise the condition with a measured drop, or invent a recovery.
   const labels={shift:/切换|转场|应变/,conflict:/抗扰|过滤|筛选/,dense:/搜寻|扫读|搜索/,match:/更新|记忆/,stop:/抑制|自控/}
   const unsupported=/回稳/.test(answer.style)||(finding.mode==='accuracy'&&labels[finding.topic]?.test(answer.style))

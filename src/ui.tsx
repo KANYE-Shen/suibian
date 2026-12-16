@@ -119,7 +119,7 @@ export function TopBar({tab,go,admin,clearAdmin,wallet}:{tab:Tab;go:Navigate;adm
       <p>尽量在相近时段使用同一台电脑、键盘和浏览器。练习可选，正式作答中请勿切出页面。</p>
       {admin?<p>模拟钱包可测试充值、消费和查看流水。也可直接开始评估，无需消费。</p>:
         <p>本人首次评估免费，访客报告单独保存。每天可在首页签到领 80 积分。</p>}
-      <p className="small">中文成人试用版 2.4。结果仅供个人参考，不用于医学诊断。</p>
+      <p className="small">中文成人试用版 2.5。结果仅供个人参考，不用于医学诊断。</p>
     </Modal>}
   </div></header>
 }
@@ -130,7 +130,7 @@ export function Footer({admin,toggle}:{admin:boolean;toggle:()=>void}) {
   return <footer className="wrap between">
     <span><LockKeyhole/>{access.kind==='class'?'AI 内测 · 评估前可选择本地报告':access.kind==='expired'?'邀请已失效 · 可继续本地评估':
       admin?'管理员测试记录单独保存在本机':'记录保存在本机浏览器'}</span>
-    <span>中文成人试用版 2.4</span>
+    <span>中文成人试用版 2.5</span>
     {admin?<button className="access exit-admin" onClick={toggle}><LogOut/>退出管理模式</button>:
       <button className="access" aria-label="管理员入口" title="管理员入口" onClick={()=>{fail(false);show(true)}}><Shield/></button>}
     {open && <Modal title="管理员模式" close={()=>show(false)}>

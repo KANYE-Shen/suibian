@@ -22,7 +22,8 @@ const check=async(origin=gateway)=>{try{
   return response.status===400&&(await response.json()).error==='input'
 }catch{return false}}
 if(!await check())throw Error('Current gateway not available')
-const tunnel=spawn('cloudflared',['tunnel','--no-autoupdate','--url',gateway],{
+const protocol=process.argv.includes('--http2')?['--protocol','http2']:[]
+const tunnel=spawn('cloudflared',['tunnel','--no-autoupdate',...protocol,'--url',gateway],{
   windowsHide:true,stdio:['ignore','ignore','pipe'],
   env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,USERPROFILE:process.env.USERPROFILE,
        HOME:process.env.HOME,TEMP:process.env.TEMP,TMP:process.env.TMP}
@@ -32,12 +33,18 @@ const shutdown=()=>{closed=true;if(tunnel.pid&&tunnel.exitCode===null)tunnel.kil
 watchFile(stop,{interval:1000},s=>{if(s.mtimeMs>=started)shutdown()})
 const expiry=setTimeout(shutdown,current.expires-Date.now())
 const monitor=setInterval(async()=>{if(!await check())shutdown()},30000)
-const startLimit=setTimeout(shutdown,600000)
+const startLimit=setTimeout(()=>{console.error('备用通道未能通过连接检查');shutdown()},600000)
 process.on('SIGINT',shutdown)
 process.on('SIGTERM',shutdown)
 tunnel.on('error',()=>{console.error('无法运行 cloudflared');shutdown()})
 tunnel.on('close',()=>{closed=true;clearTimeout(expiry);clearInterval(monitor);clearTimeout(startLimit);unwatchFile(stop);console.log('备用通道已关闭')})
 createInterface({input:tunnel.stderr}).on('line',async line=>{
+  // Never log the signed origin, tunnel name or headers.
+  if(!registered&&/\bERR\b/.test(line)){
+    const reason=/timeout|deadline exceeded/i.test(line)?'连接超时':/resolve|lookup/i.test(line)?'域名解析失败':
+      /reset|closed|EOF/i.test(line)?'连接断开':'连接失败'
+    console.error((host?'网关注册':'临时域名申请')+' · '+reason)
+  }
   host??=line.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com\b/)?.[0]
   if(registered||!host||!line.includes('Registered tunnel connection'))return
   registered=true

@@ -87,9 +87,11 @@ export function Portrait({session,busy,analyze,train,children}:PortraitProps){
   const radius=94
   const polygon=(size?:number)=>axes.map((axis,i)=>point(i,radius*(size??(axis.score??0)/100)).join(',')).join(' ')
   const focusInfo=session.focusLosses?(input?.focus.formal?'正式作答 '+input.focus.formal+' 次':losses?'均在作答之外':'全程未切出'):'旧版中断记录'
-  const source=busy?'AI 正在分析…':coach?'OpenAI · GPT-6.3 Astra':ai?'历史 GPT 报告':access.kind==='expired'?'邀请已失效 · 本地预览':'本地分析'
+  const title=busy||ai?'AI 分析报告':'本地分析'
+  const source=busy?'GPT 正在分析 · 暂显本地结果':card?.source==='gpt'?'OpenAI · GPT-6.3 Astra':
+    ai?'历史 GPT 报告':access.kind==='expired'?'邀请已失效':access.kind==='preview'?'AI 需内测邀请':'本轮仅本地分析'
   return <>
-  <section className="style-card" aria-label="AI 分析报告" aria-busy={busy} data-source={ai?'openai':'local'}>
+  <section className="style-card" aria-label={title} aria-busy={busy} data-source={ai?'openai':'local'}>
     <div className="overview-grid">
       <section className="portrait" aria-label="六维专注画像">
     <svg className="radar" viewBox="0 0 380 292" role="img"
@@ -120,7 +122,7 @@ export function Portrait({session,busy,analyze,train,children}:PortraitProps){
       </section>
       <div className="ai-copy">
         <div className="titleline">
-          <h2><Sparkles aria-hidden/>AI 分析报告</h2>
+          <h2><Sparkles aria-hidden/>{title}</h2>
           <span className="ai-state" role="status">{source}</span>
         </div>
         {busy&&<div className="progress-bar"><div className="progress-bar-fill"/></div>}
@@ -133,7 +135,7 @@ export function Portrait({session,busy,analyze,train,children}:PortraitProps){
             <h3><span>{plan.target===null||finding.mode==='time'?'巩固训练':'优先训练'}</span>{card.drill.name}</h3>
             <span className="dose">{card.drill.size}</span>
           </div>
-          <ol className="training-points">
+          <ol className="training-points" data-source={card.source}>
             {card.points.map(({title,text})=><li key={title}>
               <p><strong>{title}</strong>{text}</p>
             </li>)}

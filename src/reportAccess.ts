@@ -10,10 +10,24 @@ export const consentFor=(access:Access)=>access.kind==='class'?access.expires:ac
 const base:Access=document.documentElement.dataset.ai==='available'?{kind:'local'}:{kind:'preview'}
 export const ReportAccess=createContext<Access>(base)
 
+export const onDemoSite=()=>location.origin+location.pathname===demoUrl
+
+// Reuse the invitation verification and expiry handling for an already-open
+// report tab. Never follow a pasted URL or persist it in study storage.
+export async function connectInvitation(link:string){
+  const prefix=demoUrl+'#invite='
+  if(!onDemoSite()||!link.startsWith(prefix))return false
+  const token=link.slice(prefix.length)
+  if(!await verifyInvitation(token,publicKey))return false
+  history.replaceState({focusInvite:token},'',location.pathname+location.search)
+  window.dispatchEvent(new Event('hashchange'))
+  return true
+}
+
 export function useReportAccess(){
   const [access,set]=useState<Access>(base)
   useEffect(()=>{
-    if(location.origin+location.pathname!==demoUrl)return
+    if(!onDemoSite())return
     let revision=0,timeout=0
     async function update(){
       const current=++revision
