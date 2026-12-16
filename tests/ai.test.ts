@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import {EventEmitter} from 'node:events'
+import {Readable} from 'node:stream'
+import {modelRequest} from '../server/modelRequest.mjs'
 import {reportInput,summarize,validReport} from '../src/ai.ts'
 import {profile} from '../src/profile.ts'
 import {simulateSession} from '../src/simulation.ts'
@@ -77,11 +80,18 @@ test('逐题数据与规则先计算，GPT 只写建议和风格，网关兼容�
     assert.equal(url,'https://api.openai.com/v1/responses')
     const body=JSON.parse(init.body as string)
     assert.equal(body.store,false)
+    assert.equal(body.reasoning.effort,'low')
     assert.equal(body.text.format.strict,true)
     assert.equal(body.text.format.type,'json_schema')
     assert.equal(JSON.parse(body.input).summary.readingMs,4700)
     assert.deepEqual(JSON.parse(body.input).rows,input.rows)
     assert.equal(JSON.parse(body.input).finding.topic,'conflict')
+    const context=JSON.parse(body.input).contexts
+    assert.equal(context.work.primary,true)
+    assert.equal(context.life.primary||context.study.primary,false)
+    assert.deepEqual(context.life.evidence.map(g=>g.key),['go','stop'])
+    assert.deepEqual(context.study.evidence.map(g=>g.key),['match','different','read'])
+    assert.equal(context.work.evidence.find(g=>g.key==='conflict').correct,8)
     assert.deepEqual(JSON.parse(body.input).axes,local)
     assert.deepEqual(body.text.format.schema.required,['style','life','study','work'])
     return reply({...scenes,scores:Array(6).fill(0)})
@@ -104,6 +114,44 @@ test('逐题数据与规则先计算，GPT 只写建议和风格，网关兼容�
     await assert.rejects(generate(input,{apiKey:'test-only',request:async()=>response(data)}),/incomplete/)
   for(const [status,code,expected] of [[401,'invalid_api_key','auth'],[429,'insufficient_quota','quota'],[429,'rate_limit_exceeded','busy'],[403,'forbidden','model']] as const)
     await assert.rejects(generate(input,{apiKey:'test-only',request:async()=>Response.json({error:{code}},{status})}),new RegExp(expected))
+})
+test('握手失败后仅在可用的加密连接上发送一次；传输中断、证书错误和取消不重发',async()=>{
+  const reset=Object.assign(new Error('reset'),{code:'ECONNRESET'})
+  for(const [outcomes,tryCount,sends] of [
+    [['reset','success'],2,1],[['reset','reset','reset'],3,0],[['disconnect'],1,1],
+    [['untrusted'],1,0],[['cancelled'],1,0],
+  ] as const){
+    const ctrl=new AbortController()
+    const options={signal:ctrl.signal,method:'POST',body:'{}',headers:{Authorization:'test-only'}}
+    let count=0,bodies=0
+    const open=(_url:string,init:{headers?:unknown})=>{
+      assert.equal(init.headers,undefined)
+      const outcome=outcomes[count++]
+      const socket=Object.assign(new EventEmitter(),{authorized:outcome!=='untrusted'})
+      let secure=false
+      const req=Object.assign(new EventEmitter(),{
+        setHeader:()=>assert.ok(secure&&socket.authorized),
+        end:()=>{
+          bodies++
+          if(outcome==='disconnect')return req.emit('error',reset)
+          req.emit('response',Object.assign(Readable.from([Buffer.from('{}')]),{statusCode:200}))
+        },
+        destroy:(error:Error)=>req.emit('error',error),
+      })
+      queueMicrotask(()=>{
+        req.emit('socket',socket)
+        if(outcome==='cancelled')ctrl.abort()
+        if(outcome==='reset'||outcome==='cancelled')return req.emit('error',reset)
+        secure=true
+        socket.emit('secureConnect')
+      })
+      return req
+    }
+    const result=modelRequest('https://api.openai.com/v1/responses',options,open)
+    if(outcomes.at(-1)==='success')assert.deepEqual(await (await result).json(),{})
+    else await assert.rejects(result)
+    assert.deepEqual([count,bodies],[tryCount,sends])
+  }
 })
 test('有效计时不足时，本机接口不请求模型',async()=>{
   const sparse=structuredClone(input)
