@@ -79,7 +79,7 @@
 .report-choice label {display:flex;align-items:center;gap:8px;font-size:15px}
 main.wrap.report {padding:16px 0 28px}
 .topbar:has(+.report) .top-inner {padding-block:12px 6px}
-.report-tools,.report-title,.report .tools,.initial-goal,.training-title,.training-action,.records-strip,.report-error {display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px}
+.report-tools,.report-title,.report .tools,.initial-goal,.training-title,.records-strip,.report-error {display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px}
 .report-tools,.records-strip {justify-content:space-between}
 .report-tools {margin-bottom:16px}
 .report-title h1 {font-size:24px}
@@ -114,15 +114,19 @@ main.wrap.report {padding:16px 0 28px}
 .initial-goal svg {width:17px;height:17px}
 .initial-goal strong {color:var(--ink)}
 .initial-goal span {display:flex;align-items:center;gap:5px;border-left:1px solid var(--line);padding-left:12px}
-.prescription {margin-top:13px;border-radius:16px;background:color-mix(in srgb,var(--mint) 12%,transparent);padding:14px 18px}
-.training-title {gap:6px 12px;justify-content:space-between}
+.prescription {display:grid;grid-template-columns:1fr auto;align-items:center;gap:10px 12px;
+  margin-top:13px;border-radius:16px;background:color-mix(in srgb,var(--mint) 12%,transparent);padding:14px 18px}
+.training-title {gap:3px 12px}
 .prescription h3 {font-size:20px;color:var(--positive)}
 .prescription h3 span {font-size:14px}
-.prescription .focus-reason {margin-top:9px}
-.focus-reason strong {margin-right:10px}
-.training-action {flex-wrap:nowrap;gap:16px;margin-top:8px}
-.training-action p {flex:1;color:var(--positive);font-weight:500}
-.train-now {background:var(--positive);border-radius:13px;color:white;font-weight:600;font-size:15px;padding:0 16px;box-shadow:0 3px 6px #145a5028}
+.training-points {grid-column:1/-1;display:grid;gap:9px;list-style:none;counter-reset:point}
+.training-points li {display:grid;grid-template-columns:21px 1fr;gap:9px;counter-increment:point}
+.training-points li::before {content:counter(point);display:grid;place-items:center;margin-top:2px;height:21px;
+  background:color-mix(in srgb,var(--positive) 10%,transparent);border-radius:50%;font:600 13px/1 system-ui;color:var(--positive)}
+.training-points strong {font-weight:700;margin-right:9px}
+.training-points li:last-child strong {color:var(--positive)}
+.training-points li:last-child::before {background:var(--positive);color:white}
+.train-now {grid-row:1;grid-column:2;background:var(--positive);border-radius:13px;color:white;font-weight:600;font-size:15px;padding:0 16px;box-shadow:0 3px 6px #145a5028}
 .train-now:hover {filter:brightness(1.12)}
 .train-now svg {width:15px;fill:currentColor}
 .report-error {margin-top:6px;font-size:14px}
@@ -173,7 +177,8 @@ main.wrap.report {padding:16px 0 28px}
   .style-card {padding-block:16px}
   .portrait-stats dl {margin-top:14px;padding-block:10px}
   .report-scenes {padding-top:12px}
-  .prescription {margin-top:10px;padding-block:11px}
+  .prescription {margin-top:10px;padding-block:11px;row-gap:8px}
+  .training-points {gap:7px}
   .radar {max-width:322px}
   .records-strip {margin-top:8px}
 }
@@ -183,8 +188,6 @@ main.wrap.report {padding:16px 0 28px}
   .portrait-stats dl>div {padding-left:12px}
   .portrait-stats dd {font-size:18px}
   .portrait-stats small {display:block;margin:0}
-  .training-action {flex-wrap:wrap}
-  .training-action p {flex-basis:250px}
 }
 @media screen and (max-width:760px){
   .report-tools {gap:10px;margin-bottom:12px}
@@ -198,8 +201,6 @@ main.wrap.report {padding:16px 0 28px}
   .ai-state {font-size:13px}
   .initial-goal span {border:0;margin:0;padding:0}
   .prescription {padding:14px}
-  .training-action {gap:10px}
-  .training-action .train-now {width:100%}
   .portrait-stats dl {grid-template-columns:1fr 1fr;gap:12px 0;margin-top:6px}
   .portrait-stats dl>div:nth-child(odd) {border:0;padding-left:0}
   .portrait-stats dd {font-size:18px}
@@ -223,6 +224,11 @@ main.wrap.report {padding:16px 0 28px}
   .report .style-card {padding:15px}
   .initial-goal strong {margin-right:4px}
   .style-card .titleline {gap:2px 10px}
+  .prescription {grid-template-columns:minmax(0,1fr);gap:14px}
+  .training-points {gap:12px}
+  .training-points li {gap:8px}
+  .training-points strong {display:block;margin:0 0 2px}
+  .train-now {grid-row:auto;grid-column:auto;width:100%}
   .report-switch {order:3;flex-basis:100%}
   .records-strip {justify-content:center}
 }
@@ -231,7 +237,10 @@ main.wrap.report {padding:16px 0 28px}
   .style-card h2,.prescription h3 {font-size:17px}
   .style-card p,.style-card .trait {font-size:13px;line-height:1.5}
   .style-card .trait,.style-card .scene h3 {font-size:15px}
-  .prescription {padding:8px 0}
+  .prescription {display:block;padding:8px 0}
+  .training-points {margin-top:8px;gap:5px}
+  .training-points li {break-inside:avoid;grid-template-columns:17px 1fr;gap:5px}
+  .training-points li::before,.training-points li:last-child::before {margin-top:1px;height:17px;font-size:12px;color:var(--ink);background:none}
   .overview-grid {grid-template-columns:34% 1fr;gap:12px}
   .portrait-stats dl {padding:8px 0;margin-top:10px}
   .portrait-stats dl>div {padding-left:8px}

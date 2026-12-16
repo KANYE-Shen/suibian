@@ -24,7 +24,7 @@ const option=title=>page.locator('.payment-choices button').filter({hasText:titl
 const load=async()=>{
   const response=await page.goto(url,{waitUntil:'domcontentloaded',timeout:30000})
   if(live)assert.equal(response.status(),200)
-  assert.match(await page.locator('footer').innerText(),/2\.3/)
+  assert.match(await page.locator('footer').innerText(),/2\.4/)
 }
 async function begin(){
   await page.locator('.goal>label').first().click()
@@ -74,6 +74,7 @@ async function endRound(guest){
   assert.equal(result.results.reading.metrics.correct,guest?1:6)
   assert.match(await page.locator('.portrait-stats').innerText(),guest?/1 次/:/0 次/)
   assert.match(await page.locator('.style-card').innerText(),/有效按键不足/)
+  assert.equal(await page.locator('.training-points').count(),0)
   assert.equal(await page.locator('.radar-data').count(),0)
   assert.deepEqual(errors,[])
 }

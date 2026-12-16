@@ -6,7 +6,7 @@ import {profile} from './profile.ts'
 import {contextualAdvice,localAdvice,ruleReport} from './reportRules.ts'
 import {ReportAccess} from './reportAccess.ts'
 import {canAnalyze,type Analyze} from './useReports.ts'
-import {coaching,coachingText,coachingScenes,drills,goalProgress} from './coaching.ts'
+import {coaching,coachingText,coachingScenes,trainingCard,goalProgress} from './coaching.ts'
 import type {Session} from './study.ts'
 
 const percent=(rate:number)=>Math.round(rate*100)+'%'
@@ -74,7 +74,7 @@ export function Portrait({session,busy,analyze,train,children}:PortraitProps){
   const finding=analysis?.finding
   const plan=analysis&&coaching(analysis)
   const scenes=advice??(finding&&localAdvice(finding.topic,analysis?.summary,input?.focus.formal))
-  const drill=drills[plan?.target??session.goal]
+  const card=plan&&trainingCard(plan,session.goal,coach)
   const allowed=canAnalyze(session,access)&&eligible
   const issue=!busy&&!ai&&session.reportAttempt
   const error=issue&&(Object.hasOwn(errors,issue)?errors[issue]:
@@ -88,7 +88,6 @@ export function Portrait({session,busy,analyze,train,children}:PortraitProps){
   const polygon=(size?:number)=>axes.map((axis,i)=>point(i,radius*(size??(axis.score??0)/100)).join(',')).join(' ')
   const focusInfo=session.focusLosses?(input?.focus.formal?'正式作答 '+input.focus.formal+' 次':losses?'均在作答之外':'全程未切出'):'旧版中断记录'
   const source=busy?'AI 正在分析…':coach?'OpenAI · GPT-6.3 Astra':ai?'历史 GPT 报告':access.kind==='expired'?'邀请已失效 · 本地预览':'本地分析'
-  const guidance=coach&&plan&&plan.target!==null&&coach.focus===plan.focus?coach:null
   return <>
   <section className="style-card" aria-label="AI 分析报告" aria-busy={busy} data-source={ai?'openai':'local'}>
     <div className="overview-grid">
@@ -129,17 +128,19 @@ export function Portrait({session,busy,analyze,train,children}:PortraitProps){
           <b className="trait">{ai?.style??(finding?.recovered?'快速回稳型':style.name)}</b>
           <span><Target aria-hidden/>最初目标 <strong>{goals[session.goal]}</strong></span>
         </div>
-        {plan&&finding?<div className="prescription">
+        {plan&&finding&&card?<section className="prescription" aria-label="本轮训练建议">
           <div className="training-title">
-            <h3><span>{plan.target===null||finding.mode==='time'?'巩固训练':'优先训练'}</span>{drill.name}</h3>
-            <span className="dose">{drill.size}</span>
+            <h3><span>{plan.target===null||finding.mode==='time'?'巩固训练':'优先训练'}</span>{card.drill.name}</h3>
+            <span className="dose">{card.drill.size}</span>
           </div>
-          <p className="focus-reason">{plan.target!==null&&<strong>{plan.focus}</strong>}{guidance?.why??plan.reason}</p>
-          <div className="training-action">
-            <p>{guidance?.how??plan.method??drill.method}</p>
-            <button className="train-now" onClick={()=>train(drill.id)} aria-label={'开始练习'+drill.name}><Play aria-hidden/>开始练习</button>
-          </div>
-        </div>:<p className="small">{input?'有效作答不足，先查看下方的分项记录。':'这份旧记录没有完整题序，已保留可复算的结果。'}</p>}
+          <ol className="training-points">
+            {card.points.map(({title,text})=><li key={title}>
+              <p><strong>{title}</strong>{text}</p>
+            </li>)}
+          </ol>
+          <button className="train-now" onClick={()=>train(card.drill.id)} aria-label={'开始练习'+card.drill.name}><Play aria-hidden/>开始练习</button>
+        </section>:<p className="small">{!input?'这份旧记录没有完整题序，已保留可复算的结果。':
+          style.id==='pending'?style.evidence:'有效作答不足，先查看下方的分项记录。'}</p>}
         {error&&<div className="report-error"><span role="alert">{error}</span>
           {allowed&&issue!=='exhausted'&&issue!=='expired'&&<button className="subtle" aria-label="重试分析" onClick={()=>analyze(session,true)}><RotateCcw/>重试分析{access.kind==='class'&&<small>提交后消耗 1 次</small>}</button>}</div>}
       </div>

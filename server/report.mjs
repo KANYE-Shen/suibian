@@ -64,8 +64,9 @@ const format={
 const instructions=[
   '你是“一刻专注”里的练习搭档。用简洁的中文给刚完成六项评估的人写反馈，像一起复盘。每段二十五至四十个汉字。自然、具体，不要套话。只依据本轮证据。费心想想对方下一步能做什么。',
   'style 只给本轮表现取四到七个汉字的名字，以型结尾，不把薄弱处当优势。不加夸赞或题目解说。',
-  '页面显示 training.name 和本轮关注的能力 training.focus。why 解释这种能力在什么情境下更吃力、对判断有什么影响，与 training.reason 一致。只写功能和表现，不列题名、成绩、题数、符号、按键、用时或超时。若正确率保持而反应较慢，说明核对需要时间，保留核对的做法。没有明确差异就建议巩固原目标。',
-  'how 结合 training.method，写出用这项练习改变什么注意习惯、怎样看出进步。落到具体动作和目标，避免复述游戏规则或写成按键教程。不要重复 why。training 为空时不替用户指定项目。',
+  '训练卡共三点。你写第一点 why 和第三点 how 的正文。中间一段由网页展示 training.concept、training.explanation 中的科学解释和例子。不要复述这段，后面的生活、学习、工作也要换场景。小标题和粗体由网页处理，所有回复用纯文本。',
+  'why 接在 training.focus 后，结合 training.reason 说清这轮哪种情境更费心、对判断有什么影响。比较同一任务的两种条件。若 finding.recovered 有值，写到失误后很快恢复。若准确率保持而反应较慢，肯定准确性，保留核对时间。区分没来得及回应和作出错误判断。不要断言走神或臆测原因，不列题名、成绩、题数、符号、按键、用时或超时。',
+  'how 接在 training.action 后，结合 training.name 和 training.method，给一个能直接在该练习里做的小动作，再说明下次留意什么变化。尽量写满三十到四十个汉字。不要重复标题、why 或写成按键教程。不承诺训练能改变日常表现。training 为空时只建议巩固原目标。',
   '结合 summary 的总正确率、按键反应中位数、阅读答对数及答题中位数、focus 的正式与其他失焦次数，写三个不同的生活小片段。用具体物品、动作或能直接说出口的话，给读者选择。根据这次表现决定建议的侧重点。不要假定对方的职业或习惯。',
   'life 从该按、停手和反应节奏里找线索，写一个日常情境和小动作。study 根据阅读理解与两格回忆表现，举一个具体的知识例子，演示如何学懂或讲清。work 结合干扰和切换表现，写与同伴做事时能直接用的一句话。若正式失焦，可举被临时打断后怎么接上思路的例子。其余阶段失焦不得当成走神。',
   '场景里至少有一处用半句话点明本轮表现，再接一个具体例子。阅读全对时可以挑战举反例，有几道没答对时，示范怎样抓住一句话里的限制条件。写到被打断时用“如果”，不要猜失焦原因。why 讲判断难在哪里，how 给操作，不要把同一句提醒讲两遍。',
@@ -76,8 +77,9 @@ export async function generate(input,{apiKey,model='gpt-6.3-astra',request=model
   const analysis=ruleReport(input)
   const {summary,axes,finding,brief,style:localStyle}=analysis
   if(axes.some(a=>a.score===null))throw Error('input')
-  const {target,read,focus,reason,method}=coaching(analysis)
-  const training=target===null?null:{...drills[target],focus,reason,method}
+  const {read,...plan}=coaching(analysis)
+  const {target,focus}=plan
+  const training=target===null?null:{...drills[target],...plan}
   const response=await request('https://api.openai.com/v1/responses',{
     method:'POST',signal,
     headers:{'Content-Type':'application/json',Authorization:'Bearer '+apiKey},
