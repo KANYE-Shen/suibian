@@ -104,22 +104,22 @@ main.wrap.report {padding:16px 0 28px}
 .style-card h2 {font-size:21px;color:var(--accent)}
 .style-card h2 svg {width:24px;height:24px;stroke-width:1.75}
 .style-card p,.axis-explainer dd {font-size:15px;line-height:1.65;text-wrap:pretty;color:var(--ink)}
-.style-card .trait {margin-top:8px;font-size:16px}
-.style-card .trait b {font-size:17px;color:var(--positive);margin-right:12px;white-space:nowrap}
-.style-card .old-brief {font-size:14px;margin-top:4px}
+.style-card .trait {font-size:17px;color:var(--positive);white-space:nowrap}
+.records-notes p+p {margin-top:5px}
 .style-card .progress-bar {margin:9px 0}
 .style-card .titleline {gap:6px 16px;justify-content:space-between}
 .ai-state {font-size:14px;color:var(--muted)}
 [data-source=openai] .ai-state {font-weight:600;color:var(--positive)}
-.initial-goal {font-size:14px;color:var(--muted);gap:5px;margin-top:6px}
+.initial-goal {font-size:14px;color:var(--muted);gap:4px 12px;margin-top:10px}
 .initial-goal svg {width:17px;height:17px}
 .initial-goal strong {color:var(--ink)}
-.initial-goal span {border-left:1px solid var(--line);margin-left:5px;padding-left:10px}
+.initial-goal span {display:flex;align-items:center;gap:5px;border-left:1px solid var(--line);padding-left:12px}
 .prescription {margin-top:13px;border-radius:16px;background:color-mix(in srgb,var(--mint) 12%,transparent);padding:14px 18px}
 .training-title {gap:6px 12px;justify-content:space-between}
 .prescription h3 {font-size:20px;color:var(--positive)}
 .prescription h3 span {font-size:14px}
-.prescription .evidence-line {font-weight:600;margin:7px 0 2px}
+.prescription .focus-reason {margin-top:9px}
+.focus-reason strong {margin-right:10px}
 .training-action {flex-wrap:nowrap;gap:16px;margin-top:8px}
 .training-action p {flex:1;color:var(--positive);font-weight:500}
 .train-now {background:var(--positive);border-radius:13px;color:white;font-weight:600;font-size:15px;padding:0 16px;box-shadow:0 3px 6px #145a5028}
@@ -127,6 +127,7 @@ main.wrap.report {padding:16px 0 28px}
 .train-now svg {width:15px;fill:currentColor}
 .report-error {margin-top:6px;font-size:14px}
 .report-error button {font-weight:600;color:var(--accent);min-height:34px}
+.report-error small {font-weight:400;color:var(--muted)}
 .portrait-stats dl {display:grid;grid-template-columns:.93fr 1fr 1.16fr 1fr;margin-top:20px;padding:14px 0;border-block:1px solid var(--line)}
 .portrait-stats dl>div {padding-left:clamp(12px,2.5vw,36px)}
 .portrait-stats dl>div+div {border-left:1px solid var(--line)}
@@ -229,7 +230,7 @@ main.wrap.report {padding:16px 0 28px}
   .style-card {padding:6px 0;break-inside:avoid}
   .style-card h2,.prescription h3 {font-size:17px}
   .style-card p,.style-card .trait {font-size:13px;line-height:1.5}
-  .style-card .trait b,.style-card .scene h3 {font-size:15px}
+  .style-card .trait,.style-card .scene h3 {font-size:15px}
   .prescription {padding:8px 0}
   .overview-grid {grid-template-columns:34% 1fr;gap:12px}
   .portrait-stats dl {padding:8px 0;margin-top:10px}

@@ -49,6 +49,11 @@ const errors:Record<string,string>={
   expired:'内测邀请已失效，可以继续查看本地结果。',
   exhausted:'本轮内测的 AI 次数已用完，本地报告已保存。',
   offline:'暂时连不上内测服务，本地结果已保留，请稍后再试。',
+  unreachable:'未连上内测通道，作答尚未提交。这次没有扣除额度，请稍后重试。',
+  interrupted:'连接中断，未收到 AI 报告。请检查网络后重试。',
+  provider:'AI 服务暂时没有响应，请稍后重试。',
+  gateway:'内测通道没有返回有效报告，请稍后重试。',
+  pending:'上次分析中断，本地报告已保留。',
   input:'请重新完成六项评估后再试。',
 }
 type PortraitProps={
@@ -57,7 +62,7 @@ type PortraitProps={
 export function Portrait({session,busy,analyze,train,children}:PortraitProps){
   const access=useContext(ReportAccess)
   const [expanded,expand]=useState(false)
-  const {axes:local,hits,total,accuracy,keyMs,readingMs,losses,style,brief,context}=profile(session)
+  const {axes:local,hits,total,accuracy,keyMs,readingMs,losses,style,context}=profile(session)
   const input=reportInput(session)
   const eligible=input&&total===124&&local.every(a=>a.score!==null)
   const analysis=input&&eligible?ruleReport(input):null
@@ -72,7 +77,8 @@ export function Portrait({session,busy,analyze,train,children}:PortraitProps){
   const drill=drills[plan?.target??session.goal]
   const allowed=canAnalyze(session,access)&&eligible
   const issue=!busy&&!ai&&session.reportAttempt
-  const error=issue&&(Object.hasOwn(errors,issue)?errors[issue]:issue==='pending'?'上次分析中断，本地报告已保留。':'未能完成 AI 分析，已保留本地报告。')
+  const error=issue&&(Object.hasOwn(errors,issue)?errors[issue]:
+    /fetch|network|load failed/i.test(issue)?errors.interrupted:'上次未收到 AI 报告，可用本轮作答重试。')
   useEffect(()=>{
     if(allowed&&!session.reportAttempt)analyze(session)
   },[session,allowed,analyze])
@@ -82,7 +88,7 @@ export function Portrait({session,busy,analyze,train,children}:PortraitProps){
   const polygon=(size?:number)=>axes.map((axis,i)=>point(i,radius*(size??(axis.score??0)/100)).join(',')).join(' ')
   const focusInfo=session.focusLosses?(input?.focus.formal?'正式作答 '+input.focus.formal+' 次':losses?'均在作答之外':'全程未切出'):'旧版中断记录'
   const source=busy?'AI 正在分析…':coach?'OpenAI · GPT-6.3 Astra':ai?'历史 GPT 报告':access.kind==='expired'?'邀请已失效 · 本地预览':'本地分析'
-  const reason=plan?.target===null?'这次没有特别突出的短板。按你最初的目标练一轮，观察自己在哪一步最顺手。':coach?.why??finding?.meaning
+  const guidance=coach&&plan&&plan.target!==null&&coach.focus===plan.focus?coach:null
   return <>
   <section className="style-card" aria-label="AI 分析报告" aria-busy={busy} data-source={ai?'openai':'local'}>
     <div className="overview-grid">
@@ -119,25 +125,23 @@ export function Portrait({session,busy,analyze,train,children}:PortraitProps){
           <span className="ai-state" role="status">{source}</span>
         </div>
         {busy&&<div className="progress-bar"><div className="progress-bar-fill"/></div>}
-        <p className="trait"><b>{ai?.style??(finding?.recovered?'快速回稳型':style.name)}</b>
-          <span>{coach?.strength??plan?.strength??ai?.brief??brief}</span></p>
-        <div className="initial-goal"><Target aria-hidden/>最初目标 <strong>{goals[session.goal]}</strong>
-          {summary&&<span>{goalProgress(summary,session.goal)}</span>}</div>
-        {finding?<div className="prescription">
+        <div className="initial-goal">
+          <b className="trait">{ai?.style??(finding?.recovered?'快速回稳型':style.name)}</b>
+          <span><Target aria-hidden/>最初目标 <strong>{goals[session.goal]}</strong></span>
+        </div>
+        {plan&&finding?<div className="prescription">
           <div className="training-title">
-            <h3><span>{plan?.target===null?'巩固训练':'优先训练'}</span>{drill.name}</h3>
+            <h3><span>{plan.target===null||finding.mode==='time'?'巩固训练':'优先训练'}</span>{drill.name}</h3>
             <span className="dose">{drill.size}</span>
           </div>
-          <p className="evidence-line">{finding.observation}</p>
-          <p>{reason}</p>
+          <p className="focus-reason">{plan.target!==null&&<strong>{plan.focus}</strong>}{guidance?.why??plan.reason}</p>
           <div className="training-action">
-            <p>{coach&&plan?.target!==null?coach.how:drill.method}</p>
+            <p>{guidance?.how??plan.method??drill.method}</p>
             <button className="train-now" onClick={()=>train(drill.id)} aria-label={'开始练习'+drill.name}><Play aria-hidden/>开始练习</button>
           </div>
         </div>:<p className="small">{input?'有效作答不足，先查看下方的分项记录。':'这份旧记录没有完整题序，已保留可复算的结果。'}</p>}
-        {legacy&&finding&&<p className="old-brief">上次短评　{legacy.brief}</p>}
         {error&&<div className="report-error"><span role="alert">{error}</span>
-          {allowed&&issue!=='exhausted'&&issue!=='expired'&&<button className="subtle" onClick={()=>analyze(session,true)}><RotateCcw/>重试分析</button>}</div>}
+          {allowed&&issue!=='exhausted'&&issue!=='expired'&&<button className="subtle" aria-label="重试分析" onClick={()=>analyze(session,true)}><RotateCcw/>重试分析{access.kind==='class'&&<small>提交后消耗 1 次</small>}</button>}</div>}
       </div>
     </div>
     <div className="portrait-stats">
@@ -166,6 +170,9 @@ export function Portrait({session,busy,analyze,train,children}:PortraitProps){
   <div className="report-records" id="report-records" data-open={expanded} inert={!expanded}>
     <div className="records-content">
       <div className="records-notes">
+        {finding&&<p className="training-evidence"><strong>推荐依据</strong>　{finding.observation}</p>}
+        {summary&&<p className="goal-progress"><strong>{goals[session.goal]}</strong>　{goalProgress(summary,session.goal)}</p>}
+        {legacy&&<p className="old-brief">上次短评　{legacy.brief}</p>}
         <p className="context-line">{context}</p>
         <details className="axis-explainer">
           <summary>{legacy?'原报告的六维判断依据':'六维指数怎么算？'}</summary>

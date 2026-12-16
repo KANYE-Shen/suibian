@@ -6,6 +6,7 @@ import {issueInvitation} from '../server/invitations.mjs'
 import {classroom} from '../server/classroom.mjs'
 import {reportInput} from '../src/ai.ts'
 import {verifyInvitation,demoUrl,reportPath} from '../src/invitation.ts'
+import {sealRoute,openRoute} from '../src/classRoute.ts'
 import {sample} from './profile-fixture.ts'
 
 const pair=generateKeyPairSync('ec',{namedCurve:'prime256v1'})
@@ -26,6 +27,19 @@ test('只有签过名的有效邀请才能指定接收作答的地址',async()=>
   }
   assert.equal(await verifyInvitation(token,publicKey,invite.expires),null)
   assert.throws(()=>issueInvitation(pair.privateKey,'https://unrelated.example',invite.expires))
+})
+
+test('内测备用连接仅限原邀请，不能更换来源、期限、域名或篡改密文',async()=>{
+  const active={origin:domain,proof:invite.proof,expires:invite.expires}
+  const recovery='https://backup-only.trycloudflare.com'
+  const sealed=await sealRoute(active,recovery)
+  assert.ok(!JSON.stringify(sealed).includes(active.proof))
+  assert.equal(await openRoute(active,sealed),recovery)
+  assert.equal(await openRoute({...active,origin:recovery},sealed),null)
+  assert.equal(await openRoute({...active,expires:invite.expires+1},sealed),null)
+  assert.equal(await openRoute({...active,proof:'other'},sealed),null)
+  assert.equal(await openRoute(active,{...sealed,data:sealed.data.slice(4)}),null)
+  await assert.rejects(sealRoute(active,'https://unrelated.example'),/Invalid/)
 })
 
 async function setup(limit:number,send:Function,expires=invite.expires){

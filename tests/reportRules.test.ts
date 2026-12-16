@@ -3,7 +3,7 @@ import test from 'node:test'
 import {reportInput,validReport,type ReportInput} from '../src/ai.ts'
 import {localAdvice,ruleReport} from '../src/reportRules.ts'
 import {coaching,drills,goalProgress} from '../src/coaching.ts'
-import {switchSample} from './profile-fixture.ts'
+import {interferenceSample,switchSample} from './profile-fixture.ts'
 
 const fixture=()=>reportInput(switchSample())!
 function perfect(){
@@ -58,9 +58,22 @@ test('只错一次不解释为弱项，答得准但用时更长可以单独解�
   for(const r of input.rows)if(r.condition==='shift')r.ms=717
   const slower=check(input)
   assert.equal(slower.finding.mode,'time')
+  assert.match(coaching(slower).reason,/保持判断的准确性/)
   assert.match(slower.finding.observation,/200 毫秒/)
   for(const r of input.rows)if(r.condition==='shift')r.ms=617
   assert.equal(check(input).finding.mode,'balanced')
+})
+test('干扰条件下漏答时，主卡解释抗干扰和练习目的，原始数字保留在依据里',()=>{
+  const report=check(reportInput(interferenceSample())!)
+  const {summary,finding}=report
+  assert.deepEqual([summary.hits,summary.total,summary.keyMs,summary.readingMs,summary.focusLosses],[110,124,526,4600,3])
+  assert.match(finding.observation,/13\/14.*10\/14/)
+  const plan=coaching(report)
+  assert.equal(plan.focus,'抗干扰能力')
+  assert.equal(drills[plan.target!].name,'过滤无关线索')
+  assert.match(plan.reason,/错过回应/)
+  assert.match(plan.method!,/减少漏看/)
+  assert.doesNotMatch(plan.reason+plan.method,/答对|按空格|箭头|星星|\d/)
 })
 test('反应速度不混入找不到目标的题，正确计时只有两次时不解释速度差',()=>{
   const input=perfect()

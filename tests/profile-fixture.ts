@@ -11,9 +11,8 @@ export const oldScenes={
 
 export const scenes={
   style:'节奏探索型',
-  strength:'刚才读完短文，你记住了不少细节。',
-  why:'身边的提示越多，越值得分清哪些真正影响眼下的选择。',
-  how:'先找到星星，再看右边紧挨着的是不是圆点。',
+  why:'周围的提示互相冲突时，你容易被无关的信息带偏，影响对目标的判断。',
+  how:'把目光带回关键线索，练习在干扰中保持判断，先求稳再加快节奏。',
   life:'逛超市时，先想好这次要买的两样东西，再去看促销。',
   study:'学到水循环，合上书讲讲一滴水怎样从海面回到山上。',
   work:'几位同伴都在改海报，不妨先问“路过的人最该看到哪句话？”',
@@ -52,6 +51,43 @@ export function sample(){
       return {key:(t.answer==='right')!==wrong?'right':'left',ms}
     })
     s=record(s,id,measure('A',id,data,seq))
+  }
+  return s
+}
+
+// Synthetic example: 13/14 with matching arrows, 10/14 with conflict (two timeouts).
+export function interferenceSample(){
+  const s=sample()
+  delete s.ticket
+  for(const id of ids){
+    if(id==='reading'){
+      const data=s.results.reading!.data
+      if(Array.isArray(data))throw Error('reading')
+      s.results.reading=measure('A',id,{...data,answerMs:[2200,3700,4200,5000,5700,7200]})
+      continue
+    }
+    const seq=s.results[id]!.sequence!
+    const counts:Record<string,number>={}
+    const seen=(key:string)=>counts[key]=(counts[key]??0)+1
+    const data:Response[]=seq.map((t,i)=>{
+      if(t.answer===null)return null
+      if(t.answer==='hold')return seen('stop')>10?{key:'press',ms:345}:null
+      if(t.answer==='press')return seen('go')>23?null:{key:'press',ms:i%2?455:526}
+      let ms=526,wrong=false
+      if('condition' in t){
+        const n=seen(t.condition)
+        if(t.condition==='opposite'){
+          if(n===5||n===12)return null
+          ms=630
+          wrong=n===4||n===13
+        }else wrong=n===8
+      }
+      if('size' in t){wrong=seen(String(t.size))===4;ms=t.size===8?725:880}
+      if(id==='two_back')wrong=seen(t.answer)===3
+      if('transition' in t)wrong=t.transition==='switch'&&seen('shift')===6
+      return {key:(t.answer==='right')!==wrong?'right':'left',ms}
+    })
+    s.results[id]=measure('A',id,data,seq)
   }
   return s
 }

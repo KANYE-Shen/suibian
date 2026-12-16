@@ -51,7 +51,7 @@ export function useReports(access:Access,study:Study|null,save:(s:Study)=>void){
     }
     active.current.set(run.start,request)
     update({reportAttempt:'pending'})
-    const timer=window.setTimeout(()=>request.abort('timeout'),50000)
+    const timer=window.setTimeout(()=>request.abort('timeout'),access.kind==='class'?60000:50000)
     try{
       const data=await requestReport(access,input,request.signal)
       if(!validReport(data,summary.anchors))throw Error('format')

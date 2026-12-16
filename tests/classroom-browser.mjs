@@ -29,6 +29,7 @@ await mkdir('test-results',{recursive:true})
 const btn=name=>page.getByRole('button',{name,exact:true})
 page.setDefaultTimeout(7000)
 let calls=0
+let checks=0
 let simulatedInput
 const errors=[]
 page.on('pageerror',e=>errors.push(e.message))
@@ -42,10 +43,15 @@ await page.route('**/*',async route=>{
   const headers={'Access-Control-Allow-Origin':new URL(demoUrl).origin,'Access-Control-Allow-Methods':'POST',
     'Access-Control-Allow-Headers':'Content-Type, X-Focus-Invite'}
   if(req.method()==='OPTIONS')return route.fulfill({status:204,headers})
-  calls++
   assert.equal(req.headers()['x-focus-invite'],invitation.proof)
   assert.equal(req.headers()['referer'],undefined)
   const input=req.postDataJSON()
+  if(req.postData()==='{}'){
+    // The first two checks fail without submitting the participant's answers.
+    if(++checks<=2)return route.abort('connectionclosed')
+    return route.fulfill({status:400,headers,json:{error:'input'}})
+  }
+  calls++
   if(calls===4)simulatedInput=input
   else assert.deepEqual(input,reportInput(record))
   if(calls===1)return route.fulfill({status:502,headers,json:{error:'offline'}})
@@ -82,12 +88,17 @@ try{
   }
   await setData({...record,aiReport:report})
   const ai=page.locator('.style-card')
-  assert.match(await ai.innerText(),/上次短评/)
+  assert.doesNotMatch(await ai.innerText(),/上次短评/)
+  assert.match(await page.locator('.old-brief').textContent(),/上次短评/)
   assert.deepEqual(await page.locator('.radar .rate').allTextContents(),report.scores.map(String))
   await setData(record)
   assert.equal(calls,0)
   await setData({...record,reportConsent})
   await btn('重试分析').waitFor()
+  assert.match(await ai.innerText(),/未连上内测通道/)
+  assert.equal(calls,0)
+  await btn('重试分析').click()
+  await page.getByText(/暂时连不上/).waitFor()
   assert.match(await ai.innerText(),/暂时连不上/)
   assert.equal(await btn('生成 AI 分析').count(),0)
   await btn('重试分析').click()

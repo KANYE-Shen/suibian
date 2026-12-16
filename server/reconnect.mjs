@@ -1,0 +1,60 @@
+import {setTimeout as delay} from 'node:timers/promises'
+import {sealRoute} from '../src/classRoute.ts'
+import {spawn} from 'node:child_process'
+import {createInterface} from 'node:readline'
+import {readFile,writeFile} from 'node:fs/promises'
+import {watchFile,unwatchFile} from 'node:fs'
+import {join} from 'node:path'
+import {userFolder} from './invitations.mjs'
+import {demoUrl,reportPath,verifyInvitation} from '../src/invitation.ts'
+import key from '../src/invite-public.json' with {type:'json'}
+
+const link=(await readFile(join(userFolder,'invite.txt'),'utf8')).trim()
+const current=link.startsWith(demoUrl+'#invite=')&&await verifyInvitation(new URL(link).hash.slice(8),key)
+if(!current||current.expires-Date.now()>86400000)throw Error('No active invitation')
+const site=new URL(demoUrl).origin
+const gateway='http://127.0.0.1:8788'
+const stop=join(userFolder,'stop')
+const started=Date.now()
+const check=async(origin=gateway)=>{try{
+  const response=await fetch(origin+reportPath,{method:'POST',signal:AbortSignal.timeout(3000),redirect:'error',
+    headers:{Origin:site,'X-Focus-Invite':current.proof,'Content-Type':'application/json'},body:'{}'})
+  return response.status===400&&(await response.json()).error==='input'
+}catch{return false}}
+if(!await check())throw Error('Current gateway not available')
+const tunnel=spawn('cloudflared',['tunnel','--no-autoupdate','--url',gateway],{
+  windowsHide:true,stdio:['ignore','ignore','pipe'],
+  env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,USERPROFILE:process.env.USERPROFILE,
+       HOME:process.env.HOME,TEMP:process.env.TEMP,TMP:process.env.TMP}
+})
+let registered=false,host,closed=false
+const shutdown=()=>{closed=true;if(tunnel.pid&&tunnel.exitCode===null)tunnel.kill()}
+watchFile(stop,{interval:1000},s=>{if(s.mtimeMs>=started)shutdown()})
+const expiry=setTimeout(shutdown,current.expires-Date.now())
+const monitor=setInterval(async()=>{if(!await check())shutdown()},30000)
+const startLimit=setTimeout(shutdown,600000)
+process.on('SIGINT',shutdown)
+process.on('SIGTERM',shutdown)
+tunnel.on('error',()=>{console.error('无法运行 cloudflared');shutdown()})
+tunnel.on('close',()=>{closed=true;clearTimeout(expiry);clearInterval(monitor);clearTimeout(startLimit);unwatchFile(stop);console.log('备用通道已关闭')})
+createInterface({input:tunnel.stderr}).on('line',async line=>{
+  host??=line.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com\b/)?.[0]
+  if(registered||!host||!line.includes('Registered tunnel connection'))return
+  registered=true
+  console.log('正在验证备用通道')
+  while(!closed){
+    await delay(5000,undefined,{ref:false})
+    if(closed||!await check(host))continue
+    try{
+      const route=await sealRoute(current,host)
+      if(closed)return
+      await writeFile(new URL('../src/invite-recovery.json',import.meta.url),JSON.stringify(route,null,2)+'\n')
+      clearTimeout(startLimit)
+      console.log('备用通道可用。请保持当前窗口打开，重新构建并发布 index.html。')
+    }catch{
+      console.error('未能保存备用通道配置')
+      shutdown()
+    }
+    break
+  }
+})

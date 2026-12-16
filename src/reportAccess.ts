@@ -1,6 +1,8 @@
 import {createContext,useEffect,useState} from 'react'
 import {demoUrl,reportPath,verifyInvitation,type Invitation} from './invitation.ts'
 import publicKey from './invite-public.json'
+import recovery from './invite-recovery.json'
+import {openRoute,classEndpoint,transport} from './classRoute.ts'
 import type {ReportInput} from './ai.ts'
 
 export type Access={kind:'local'|'preview'|'expired'}|({kind:'class'}&Invitation)
@@ -41,12 +43,14 @@ export async function requestReport(access:Access,input:ReportInput,signal:Abort
   let endpoint=reportPath
   if(access.kind==='class'){
     if(access.expires<=Date.now())throw Error('expired')
-    endpoint=access.origin+reportPath
     headers.set('X-Focus-Invite',access.proof)
+    endpoint=await classEndpoint(access,await openRoute(access,recovery),headers,signal)
+    if(access.expires<=Date.now())throw Error('expired')
   }
-  const res=await fetch(endpoint,{method:'POST',headers,body:JSON.stringify(input),signal,
-    credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store'})
-  const data=await res.json()
+  // Once a complete submission starts, only the user can initiate another.
+  const res=await fetch(endpoint,{...transport,headers,body:JSON.stringify(input),signal})
+    .catch(()=>{throw Error('interrupted')})
+  const data=await res.json().catch(()=>{throw Error('gateway')})
   if(!res.ok)throw Error(data.error||'provider')
   return data
 }

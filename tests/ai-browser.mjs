@@ -40,7 +40,7 @@ const seed=async(study,key=storageKey)=>{
 }
 try{
   await open(live?'https://kanye-shen.github.io/suibian-demo/':pathToFileURL('index.html').href)
-  assert.match(await page.locator('footer').innerText(),/2\.2/)
+  assert.match(await page.locator('footer').innerText(),/2\.3/)
   const art=()=>page.locator('.goal img').evaluateAll(images=>images.map(i=>i.src))
   const initial=await art()
   await click('个人报告')
@@ -152,8 +152,13 @@ try{
     await page.locator('[data-source=openai]').waitFor()
     assert.deepEqual(await page.locator('.radar .rate').allTextContents(),profile(run).axes.map(a=>String(a.score)))
     assert.deepEqual(await page.locator('[data-advice=gpt] .scene p').allTextContents(),[scenes.life,scenes.study,scenes.work])
-    assert.match(await page.locator('.trait').innerText(),/读完短文/)
+    assert.equal(await page.locator('.trait').innerText(),scenes.style)
+    assert.equal(await page.locator('.focus-reason strong').innerText(),'抗干扰能力')
+    assert.ok((await page.locator('.focus-reason').innerText()).includes(scenes.why))
+    assert.equal(await page.locator('.training-action p').innerText(),scenes.how)
+    assert.doesNotMatch(await page.locator('.prescription').innerText(),/答对|\/14|按空格/)
     await page.locator('.records-toggle').click()
+    assert.match(await page.locator('.training-evidence').innerText(),/8\/14/)
     await page.locator('.axis-explainer summary').click()
     assert.deepEqual(await page.locator('.axis-explainer dd').allTextContents(),profile(run).axes.map(a=>a.detail))
     await page.reload()

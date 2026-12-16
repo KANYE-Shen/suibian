@@ -63,8 +63,9 @@ const format={
 }
 const instructions=[
   '你是“一刻专注”里的练习搭档。用简洁的中文给刚完成六项评估的人写反馈，像一起复盘。每段二十五至四十个汉字。自然、具体，不要套话。只依据本轮证据。费心想想对方下一步能做什么。',
-  'style 为本轮反应特点取四到七个字的名字，以型结尾。突出有证据的特点，勿把表现较弱的条件当优势。strength 简短肯定一件做得好的事，譬如出错后下一题很快恢复。如果只有完成度可以肯定，就坦诚说这一点。初始目标由页面和这段话一起展示。',
-  '重点是 why 和 how。页面会列出 finding.observation 的真实数字和 training 名称，勿重复报数。why 用一句话解释差异最可能出现在哪个环节，以及为何值得这样练。how 把 training.method 化成一句能照做的具体提示，说清这轮留意什么。只用给定的产品玩法。training 为空代表没有明显短板，此时鼓励沿用自己选的目标，用一次练习观察自己的过程，不替用户另选项目。',
+  'style 只给本轮表现取四到七个汉字的名字，以型结尾，不把薄弱处当优势。不加夸赞或题目解说。',
+  '页面显示 training.name 和本轮关注的能力 training.focus。why 解释这种能力在什么情境下更吃力、对判断有什么影响，与 training.reason 一致。只写功能和表现，不列题名、成绩、题数、符号、按键、用时或超时。若正确率保持而反应较慢，说明核对需要时间，保留核对的做法。没有明确差异就建议巩固原目标。',
+  'how 结合 training.method，写出用这项练习改变什么注意习惯、怎样看出进步。落到具体动作和目标，避免复述游戏规则或写成按键教程。不要重复 why。training 为空时不替用户指定项目。',
   '结合 summary 的总正确率、按键反应中位数、阅读答对数及答题中位数、focus 的正式与其他失焦次数，写三个不同的生活小片段。用具体物品、动作或能直接说出口的话，给读者选择。根据这次表现决定建议的侧重点。不要假定对方的职业或习惯。',
   'life 从该按、停手和反应节奏里找线索，写一个日常情境和小动作。study 根据阅读理解与两格回忆表现，举一个具体的知识例子，演示如何学懂或讲清。work 结合干扰和切换表现，写与同伴做事时能直接用的一句话。若正式失焦，可举被临时打断后怎么接上思路的例子。其余阶段失焦不得当成走神。',
   '场景里至少有一处用半句话点明本轮表现，再接一个具体例子。阅读全对时可以挑战举反例，有几道没答对时，示范怎样抓住一句话里的限制条件。写到被打断时用“如果”，不要猜失焦原因。why 讲判断难在哪里，how 给操作，不要把同一句提醒讲两遍。',
@@ -75,8 +76,8 @@ export async function generate(input,{apiKey,model='gpt-6.3-astra',request=model
   const analysis=ruleReport(input)
   const {summary,axes,finding,brief,style:localStyle}=analysis
   if(axes.some(a=>a.score===null))throw Error('input')
-  const {target,read}=coaching(analysis)
-  const training=target===null?null:drills[target]
+  const {target,read,focus,reason,method}=coaching(analysis)
+  const training=target===null?null:{...drills[target],focus,reason,method}
   const response=await request('https://api.openai.com/v1/responses',{
     method:'POST',signal,
     headers:{'Content-Type':'application/json',Authorization:'Bearer '+apiKey},
@@ -109,6 +110,7 @@ export async function generate(input,{apiKey,model='gpt-6.3-astra',request=model
     return '◆'+line
   })
   if(new Set(evidence).size!==evidence.length)throw Error('format')
+  evidence.unshift('◇'+focus)
   // Do not let a label praise the condition with a measured drop, or invent a recovery.
   const labels={shift:/切换|转场|应变/,conflict:/抗扰|过滤|筛选/,dense:/搜寻|扫读|搜索/,match:/更新|记忆/,stop:/抑制|自控/}
   const unsupported=/回稳/.test(answer.style)||(finding.mode==='accuracy'&&labels[finding.topic]?.test(answer.style))
