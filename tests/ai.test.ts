@@ -101,6 +101,7 @@ test('逐题数据与规则先计算，GPT 只写建议和风格，网关兼容�
     assert.doesNotMatch(body.input,/车站大屏|晚点提示|只看它右边一格/)
     assert.equal(context.training.action,'只核对相邻的符号')
     assert.match(body.instructions,/science.*training\.concept/)
+    assert.match(body.instructions,/how 只依据 training\.practice/)
     assert.doesNotMatch(body.input,/不应出现在分析中的备注|guest|ticket|payment/)
     assert.deepEqual(body.text.format.schema.required,['style','why','science','how','life','study','work'])
     return reply({...scenes,scores:Array(6).fill(0)})

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {reportInput,validReport,type ReportInput} from '../src/ai.ts'
 import {localAdvice,ruleReport} from '../src/reportRules.ts'
-import {coaching,drills,goalProgress,trainingCard} from '../src/coaching.ts'
+import {coaching,drills,goalProgress,trainingCard,trainingContext} from '../src/coaching.ts'
 import {interferenceSample,switchSample} from './profile-fixture.ts'
 
 const fixture=()=>reportInput(switchSample())!
@@ -132,6 +132,11 @@ test('初始目标使用对应条件的真实成绩，优先训练随本轮失�
     const analysis=check(input)
     assert.equal(analysis.finding.topic,condition)
     assert.equal(coaching(analysis).target,id)
+    if(condition==='match'){
+      const {practice}=trainingContext(coaching(analysis))
+      assert.match(practice,/五个互不重复的数字.*倒数第二个/)
+      assert.doesNotMatch(practice,/字母|隔位|匹配/)
+    }
     assert.notEqual(goalProgress(analysis.summary,id),goalProgress(base.summary,id))
     for(const row of input.rows.filter(r=>r.condition===condition&&!r.correct)){
       row.answer=null
