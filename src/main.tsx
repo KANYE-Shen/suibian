@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client'
 import {Wallet} from 'lucide-react'
 import {Export, Footer, Home, ResetNotice, TopBar, type FocusDraft, type Tab} from './ui.tsx'
 import {Assessment} from './Assessment.tsx'
+import {ReportAccess,useReportAccess} from './reportAccess.ts'
 import {Report} from './Report.tsx'
 import {Training} from './Training.tsx'
 import {accountOf,beginAssessment,dateKey} from './account.ts'
@@ -14,6 +15,7 @@ function load(key:string){
   try { return readStudy(key) } catch { return null }
 }
 function App(){
+  const access=useReportAccess()
   const [admin,setAdmin]=useState(()=>{
     try {return sessionStorage.getItem(adminStorageKey)==='active'} catch {return false}
   })
@@ -24,7 +26,9 @@ function App(){
     setAdmin(!admin)
     window.scrollTo(0,0)
   }
-  return <Workspace key={admin?'admin':'user'} admin={admin} toggle={toggle} tab={tab} view={view}/>
+  return <ReportAccess.Provider value={access}>
+    <Workspace key={admin?'admin':'user'} admin={admin} toggle={toggle} tab={tab} view={view}/>
+  </ReportAccess.Provider>
 }
 function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Tab;view:(t:Tab)=>void}){
   const key=admin?adminStorageKey:storageKey

@@ -1,8 +1,9 @@
-import {useEffect,useRef,useState} from 'react'
+import {useContext,useEffect,useRef,useState} from 'react'
 import {Crosshair, Keyboard, BookOpen, PanelsTopLeft, Sparkles, RotateCcw} from 'lucide-react'
 import {conditions,reportInput,summarize,validReport,type AiReport,type Row} from './ai.ts'
 import {ids,tasks,type Task} from './bank.ts'
 import {profile} from './profile.ts'
+import {ReportAccess,requestReport} from './reportAccess.ts'
 import type {Session} from './study.ts'
 
 const percent=(rate:number)=>Math.round(rate*100)+'%'
@@ -33,7 +34,6 @@ function TrialRows({rows}:{rows:Row[]}){
   </details>
 }
 
-const connected=document.documentElement.dataset.ai==='available'
 const errors:Record<string,string>={
   auth:'OpenAI 未通过身份验证，请在本机服务中更新密钥。',
   quota:'OpenAI 项目额度不足，请检查账单或用量限制。',
@@ -42,12 +42,19 @@ const errors:Record<string,string>={
   timeout:'请求超时，请检查网络后重试。',
   format:'模型结果未通过格式或数据检查，可以重新生成。',
   incomplete:'模型未返回完整报告，可以重新生成。',
+  expired:'内测邀请已失效，可以继续查看本地结果。',
+  exhausted:'本轮内测的 AI 次数已用完，本地报告已保存。',
+  offline:'暂时连不上内测服务，本地结果已保留，请稍后再试。',
+  input:'请重新完成六项评估后再试。',
 }
 type PortraitProps={
   session:Session; auto:boolean; save:(result:AiReport)=>void
   pending:boolean; setPending:(busy:boolean)=>void
 }
 export function Portrait({session,auto,save,pending,setPending}:PortraitProps){
+  const access=useContext(ReportAccess)
+  const invited=access.kind==='class'
+  const connected=invited||access.kind==='local'
   const {axes:local,hits,total,accuracy,keyMs,readingMs,losses,style,brief,context}=profile(session)
   const input=reportInput(session)
   const summary=input&&summarize(input)
@@ -65,15 +72,12 @@ export function Portrait({session,auto,save,pending,setPending}:PortraitProps){
     fail('')
     const timer=window.setTimeout(()=>request.abort('timeout'),50000)
     try{
-      const res=await fetch('/api/focus-report',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify(input),signal:request.signal,redirect:'error'})
-      const data=await res.json()
-      if(!res.ok)throw Error(data.error||'provider')
+      const data=await requestReport(access,input,request.signal)
       if(!validReport(data,summary.anchors))throw Error('format')
       if(!request.signal.aborted)onSave.current(data)
     }catch(e){
       const code=request.signal.aborted?'timeout':e instanceof Error?e.message:''
-      if(request.signal.reason!=='leave')fail(Object.hasOwn(errors,code)?errors[code]:'AI 分析未完成，已保留本地结果。')
+      if(request.signal.reason!=='leave')fail(Object.hasOwn(errors,code)?errors[code]:invited?errors.offline:'AI 分析未完成，已保留本地结果。')
     }finally{
       clearTimeout(timer)
       controller.current=null
@@ -81,7 +85,7 @@ export function Portrait({session,auto,save,pending,setPending}:PortraitProps){
     }
   }
   useEffect(()=>{
-    if(auto)void analyze()
+    if(auto&&access.kind==='local')void analyze()
     return ()=>{
       controller.current?.abort('leave')
       setPending(false)
@@ -133,16 +137,18 @@ export function Portrait({session,auto,save,pending,setPending}:PortraitProps){
     <div className="style-symbol"><Sparkles aria-hidden/></div>
     <div className="ai-copy">
       <div className="titleline"><h2>AI 分析报告</h2>
-        <span className="ai-state">{ai?'OpenAI · GPT':pending?'正在分析':!connected?'本地预览 · 未连接 GPT':'本地预览'}</span></div>
+        <span className="ai-state">{ai?'OpenAI · GPT':pending?'正在分析':access.kind==='expired'?'邀请已失效 · 本地预览':
+          invited&&eligible?'内测 · 可生成 GPT 报告':!connected?'本地预览 · 未连接 GPT':'本地预览'}</span></div>
       <div aria-live="polite">
         {pending?<><p>正在分析本轮 {total} 道计分题…</p><div className="progress-bar"><div className="progress-bar-fill"/></div></>:
         <p className="trait"><b>{ai?.style??style.name}</b><span>{ai?.brief??brief}</span></p>}
         {error&&<p role="alert">{error}</p>}
       </div>
-      {connected&&!ai&&!pending&&eligible&&<div className="analyze-action">
-        <button className="secondary" onClick={analyze}>{error?<RotateCcw/>:<Sparkles/>}{error?'重试分析':'生成 AI 分析'}</button>
-        <span>将本次逐题作答、用时与失焦次数发送至 OpenAI。</span>
+      {connected&&!ai&&!pending&&eligible&&error!==errors.exhausted&&error!==errors.expired&&<div className="analyze-action">
+        <button className={invited?'primary':'secondary'} onClick={analyze}>{error?<RotateCcw/>:<Sparkles/>}{error?'重试分析':'生成 AI 分析'}</button>
+        <span>{invited?'点击后，本轮逐题作答、用时和失焦次数将经 Cloudflare 和邀请者的电脑转发给 OpenAI，不含姓名。':'将本次逐题作答、用时与失焦次数发送至 OpenAI。'}</span>
       </div>}
+      {invited&&input&&!eligible&&!ai&&<p className="small">这轮有效作答不足，已保留可计算的本地结果。</p>}
       {!input&&<p className="small">这份旧记录没有完整题序，仅展示可复算的本地结果。</p>}
     </div>
     <details className="axis-explainer">

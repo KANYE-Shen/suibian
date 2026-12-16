@@ -1,0 +1,92 @@
+import {chromium} from 'playwright-core'
+import {generateKeyPairSync} from 'node:crypto'
+import {readFile,mkdir} from 'node:fs/promises'
+import assert from 'node:assert/strict'
+import {storageKey} from '../src/study.ts'
+import {demoUrl,reportPath} from '../src/invitation.ts'
+import {reportInput} from '../src/ai.ts'
+import {issueInvitation} from '../server/invitations.mjs'
+import {sample} from './profile-fixture.ts'
+import pub from '../src/invite-public.json' with {type:'json'}
+
+// Exercise the bundled client on the Pages origin with an ephemeral test signing key.
+const {privateKey,publicKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'})
+const key=publicKey.export({format:'jwk'})
+const html=(await readFile('index.html','utf8')).replace(pub.x,key.x).replace(pub.y,key.y)
+const target='https://sample-test-only.trycloudflare.com'
+const invitation=issueInvitation(privateKey,target,Date.now()+600000)
+const record=sample()
+delete record.ticket
+record.week.push('不应发送的自评')
+const fresh={series:[record],logs:[]}
+const report={style:'稳步巡航型',brief:'冲突答对8/14，换方向时先盯住中间的箭头。',scores:[90,85,81,68,70,77],
+  evidence:['漏按两次','常规条件反应稳定','该停时仍有误按','冲突下容易出错','匹配时有遗漏','切换规则略慢']}
+const browser=await chromium.launch({channel:process.env.BROWSER||'chrome'})
+const context=await browser.newContext({viewport:{width:1280,height:920}})
+const page=await context.newPage()
+await mkdir('test-results',{recursive:true})
+const btn=name=>page.getByRole('button',{name,exact:true})
+page.setDefaultTimeout(7000)
+let calls=0
+const errors=[]
+page.on('pageerror',e=>errors.push(e.message))
+await page.route('**/*',async route=>{
+  const req=route.request()
+  if(req.url()===demoUrl)return route.fulfill({contentType:'text/html',body:html})
+  if(req.url()!==target+reportPath){
+    errors.push('unexpected URL')
+    return route.abort()
+  }
+  const headers={'Access-Control-Allow-Origin':new URL(demoUrl).origin,'Access-Control-Allow-Methods':'POST',
+    'Access-Control-Allow-Headers':'Content-Type, X-Focus-Invite'}
+  if(req.method()==='OPTIONS')return route.fulfill({status:204,headers})
+  calls++
+  assert.equal(req.headers()['x-focus-invite'],invitation.proof)
+  assert.equal(req.headers()['referer'],undefined)
+  assert.deepEqual(req.postDataJSON(),reportInput(record))
+  if(calls===1)return route.fulfill({status:502,headers,json:{error:'offline'}})
+  if(calls===2)return route.fulfill({status:200,headers,json:report})
+  return route.fulfill({status:429,headers,json:{error:'exhausted'}})
+})
+try{
+  await page.goto(invitation.url)
+  await page.getByText('AI 内测 · 生成前由你确认').waitFor({state:'attached'})
+  assert.equal(page.url(),demoUrl)
+  await btn('稍后再说').click()
+  const setData=()=>page.evaluate(({key,fresh})=>localStorage.setItem(key,JSON.stringify(fresh)),{key:storageKey,fresh})
+  await setData()
+  await page.reload()
+  await btn('个人报告').click()
+  await btn('生成 AI 分析').waitFor()
+  assert.equal(calls,0)
+  assert.match(await page.locator('.analyze-action').innerText(),/邀请者的电脑/)
+  await page.screenshot({path:'test-results/invited.png',animations:'disabled'})
+  await page.setViewportSize({width:375,height:812})
+  const ai=page.locator('.style-card')
+  await ai.screenshot({path:'test-results/invited-mobile.png'})
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+  await btn('生成 AI 分析').click()
+  await btn('重试分析').waitFor()
+  assert.match(await ai.innerText(),/暂时连不上/)
+  await btn('重试分析').click()
+  await page.locator('[data-source=openai]').waitFor()
+  assert.deepEqual(await page.locator('.radar .rate').allTextContents(),report.scores.map(String))
+  await page.reload()
+  await btn('个人报告').click()
+  await page.locator('[data-source=openai]').waitFor()
+  assert.equal(calls,2)
+  const saved=await page.evaluate(()=>JSON.stringify({...localStorage,...sessionStorage}))
+  assert.ok(!saved.includes(invitation.proof))
+  await setData()
+  await page.reload()
+  await btn('个人报告').click()
+  await btn('生成 AI 分析').click()
+  await page.getByText(/本轮内测的 AI 次数已用完/).waitFor()
+  assert.equal(await btn('重试分析').count(),0)
+  await page.goto(invitation.url.replace('sample-test-only','someone-else'))
+  await page.getByText('邀请已失效 · 可继续本地评估').waitFor({state:'attached'})
+  assert.equal(await btn('生成 AI 分析').count(),0)
+  assert.equal(calls,3)
+  assert.deepEqual(errors,[])
+  console.log('Class invitation: signature, consent, privacy, layout, recovery, cache and quota passed.')
+}finally{await browser.close()}

@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, Check, CircleHelp, ClipboardList, Clock3, Coffee
 import { estimatedTime, goals, ids, lengthLabels, meta, no, preview, tasks, trials, totalMs, details, type Task } from './bank.ts'
 import { latest, ongoing, startSession, type Session, type Study } from './study.ts'
 import {participant} from './account.ts'
+import {ReportAccess} from './reportAccess.ts'
 import a from './art/goal0.webp'
 import b from './art/goal1.webp'
 import c from './art/goal2.webp'
@@ -123,10 +124,12 @@ export function TopBar({tab,go,admin,clearAdmin,wallet}:{tab:Tab;go:Navigate;adm
   </div></header>
 }
 export function Footer({admin,toggle}:{admin:boolean;toggle:()=>void}) {
+  const access=React.useContext(ReportAccess)
   const [open,show]=useState(false)
   const [error,fail]=useState(false)
   return <footer className="wrap between">
-    <span><LockKeyhole/>{admin?'管理员测试记录单独保存在本机':'记录仅保存在本机浏览器'}</span>
+    <span><LockKeyhole/>{access.kind==='class'?'AI 内测 · 生成前由你确认':access.kind==='expired'?'邀请已失效 · 可继续本地评估':
+      admin?'管理员测试记录单独保存在本机':'记录保存在本机浏览器'}</span>
     <span>中文成人试用版 2.0</span>
     {admin?<button className="access exit-admin" onClick={toggle}><LogOut/>退出管理模式</button>:
       <button className="access" aria-label="管理员入口" title="管理员入口" onClick={()=>{fail(false);show(true)}}><Shield/></button>}
