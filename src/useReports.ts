@@ -25,7 +25,7 @@ export function useReports(access:Access,study:Study|null,save:(s:Study)=>void){
   const simulating=!!study?.simulation&&busy(study.simulation)
   function simulate(){
     if(!study||simulating)return
-    save({...study,simulation:{...simulateSession(),reportConsent:consentFor(access)}})
+    save({...study,simulation:{...simulateSession(Date.now(),study.simulation?.simulationId),reportConsent:consentFor(access)}})
   }
   async function analyze(run:Session,retry=false){
     if(!canAnalyze(run,access)||active.current.has(run.start)||(!retry&&run.reportAttempt))return

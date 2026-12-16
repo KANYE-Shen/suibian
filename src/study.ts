@@ -11,6 +11,7 @@ export const stutter = '设备有卡顿'
 export const misunderstood = '规则没理解'
 export type Issue = { id: Task; reason: string; at: number; attempt?: Attempt }
 export interface Session {
+  simulationId?: string
   aiReport?: AiReport
   // Consent belongs to one run, and only to its local service or the original invitation.
   reportConsent?: 'local'|number

@@ -1,6 +1,6 @@
 import {useContext,useEffect,useState} from 'react'
 import {Crosshair, Keyboard, BookOpen, PanelsTopLeft, Sparkles, RotateCcw, Coffee, BookOpenText, BriefcaseBusiness, Play, ChevronDown, ListChecks, Target} from 'lucide-react'
-import {conditions,reportInput,summarize,validReport,type Row} from './ai.ts'
+import {conditions,personById,reportInput,summarize,validReport,type Row} from './ai.ts'
 import {goals,ids,tasks,type Task} from './bank.ts'
 import {profile} from './profile.ts'
 import {contextualAdvice,localAdvice,ruleReport} from './reportRules.ts'
@@ -69,12 +69,13 @@ export function Portrait({session,busy,analyze,train,children}:PortraitProps){
   const summary=analysis?.summary??(input&&summarize(input))
   const ai=summary&&validReport(session.aiReport,summary.anchors)?session.aiReport:undefined
   const coach=coachingText(ai)
-  const advice=coach?coachingScenes(coach):contextualAdvice(ai)
-  const legacy=ai&&!advice?ai:null
+  const person=input?.schema==='focus-trials/2'&&personById(input.extra?.simulationId)
+  const advice=ai?.portrait?coachingScenes(ai.portrait):coach?coachingScenes(coach):contextualAdvice(ai)
+  const legacy=ai?.evidence&&!advice?ai:null
   const finding=analysis?.finding
   const plan=analysis&&coaching(analysis)
   const scenes=advice??(finding&&localAdvice(finding.topic,analysis?.summary,input?.focus.formal))
-  const card=plan&&trainingCard(plan,session.goal,coach)
+  const card=plan&&trainingCard(plan,session.goal,coach,ai?.portrait,analysis?.example)
   const allowed=canAnalyze(session,access)&&eligible
   const issue=!busy&&!ai&&session.reportAttempt
   const error=issue&&(Object.hasOwn(errors,issue)?errors[issue]:
@@ -82,7 +83,7 @@ export function Portrait({session,busy,analyze,train,children}:PortraitProps){
   useEffect(()=>{
     if(allowed&&!session.reportAttempt)analyze(session)
   },[session,allowed,analyze])
-  const axes=legacy?local.map((a,i)=>({...a,score:legacy.scores[i],detail:legacy.evidence[i]})):analysis?.axes??local
+  const axes=legacy?local.map((a,i)=>({...a,score:legacy.scores[i],detail:legacy.evidence![i]})):analysis?.axes??local
   const complete=axes.every(a=>a.score!==null)
   const radius=94
   const polygon=(size?:number)=>axes.map((axis,i)=>point(i,radius*(size??(axis.score??0)/100)).join(',')).join(' ')
@@ -118,7 +119,15 @@ export function Portrait({session,busy,analyze,train,children}:PortraitProps){
         </g>
       })}
     </svg>
-
+        {person&&<div className="persona">
+          <details>
+            <summary><span>模拟人物</span>{person.label}<ChevronDown aria-hidden/></summary>
+            <p>{person.background}</p>
+            <dl>{([['生活',person.life],['学习',person.study],['工作',person.work],['目标',person.goal],
+              ['自述 MBTI',person.mbti]]).map(([k,v])=>v&&<div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+          </details>
+          <p className="concern">“{person.concern}”</p>
+        </div>}
       </section>
       <div className="ai-copy">
         <div className="titleline">
@@ -136,7 +145,7 @@ export function Portrait({session,busy,analyze,train,children}:PortraitProps){
             <span className="dose">{card.drill.size}</span>
           </div>
           <ol className="training-points" data-source={card.source}>
-            {card.points.map(({title,text})=><li key={title}>
+            {card.points.map(({title,text},i)=><li key={i}>
               <p><strong>{title}</strong>{text}</p>
             </li>)}
           </ol>

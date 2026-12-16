@@ -40,7 +40,7 @@ const seed=async(study,key=storageKey)=>{
 }
 try{
   await open(live?'https://kanye-shen.github.io/suibian-demo/':pathToFileURL('index.html').href)
-  assert.match(await page.locator('footer').innerText(),/2\.5/)
+  assert.match(await page.locator('footer').innerText(),/2\.6/)
   const art=()=>page.locator('.goal img').evaluateAll(images=>images.map(i=>i.src))
   const initial=await art()
   await click('个人报告')
@@ -58,7 +58,10 @@ try{
   assert.equal(await page.locator('.report-title h1').innerText(),'模拟报告')
   assert.deepEqual(await page.locator('.radar .rate').allTextContents(),profile(first.simulation).axes.map(a=>String(a.score)))
   assert.equal(await page.locator('.report .summary').count(),0)
-  assert.equal(await page.locator('.training-points li strong').count(),3)
+  assert.equal(await page.locator('.training-points li strong').count(),2)
+  await page.locator('.persona summary').click()
+  assert.equal(await page.locator('.persona details[open] dl').count(),1)
+  await page.locator('.persona summary').click()
   await snap('admin-simulation')
   await page.setViewportSize({width:390,height:844})
   await snap('admin-simulation-mobile')
@@ -66,6 +69,7 @@ try{
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
   await click('随机生成')
   const next=await state()
+  assert.notEqual(first.simulation.simulationId,next.simulation.simulationId)
   assert.notDeepEqual(first.simulation.results,next.simulation.results)
   assert.equal(next.series.length,0)
   assert.equal(await state(storageKey),null)
@@ -103,7 +107,7 @@ try{
   await page.setViewportSize({width:1366,height:900})
   await page.getByLabel('测试记录').selectOption('-1')
   assert.equal(await page.locator('.scene-life p').innerText(),oldScenes.life.moment+oldScenes.life.action)
-  assert.match(await page.locator('.training-points').innerText(),/选择性注意.*检票口/)
+  assert.match(await page.locator('.training-points').innerText(),/抗干扰能力/)
   assert.equal(await page.locator('.records-toggle').getAttribute('aria-expanded'),'false')
   await click('开始练习过滤无关线索')
   await click('退出练习')
@@ -135,6 +139,7 @@ try{
       if(calls===1)return new Response('{}',{status:429})
       if(calls===3)await gate.promise
       if(calls===4){
+        assert.ok(sent.extra.concern&&sent.extra.study&&sent.extra.work)
         simulatedRows=sent.rows
         await simulationGate.promise
       }
@@ -159,7 +164,8 @@ try{
     assert.equal(await page.locator('.trait').innerText(),scenes.style)
     const points=page.locator('.training-points li')
     assert.equal(await points.count(),3)
-    assert.deepEqual(await points.locator('strong').allTextContents(),['抗干扰能力','选择性注意','只核对相邻的符号'])
+    assert.deepEqual(await points.locator('strong').allTextContents(),[prior.example.heading,scenes.title,'只核对相邻的符号'])
+    assert.ok((await points.first().innerText()).includes(prior.example.fact))
     assert.ok((await points.first().innerText()).includes(scenes.why))
     assert.equal(await page.locator('.training-points').getAttribute('data-source'),'gpt')
     assert.ok((await points.nth(1).innerText()).includes(scenes.science))
@@ -179,10 +185,9 @@ try{
     await seed({series:[{...fresh,reportConsent:'local'}],logs:[],plan})
     await page.waitForSelector('[aria-busy=true]')
     assert.equal(await btn('生成 AI 分析').count(),0)
-    assert.deepEqual(await points.locator('strong').allTextContents(),['注意力切换','任务切换成本','先说标准，再做选择'])
+    assert.deepEqual(await points.locator('strong').allTextContents(),['注意力切换','先说标准，再做选择'])
     assert.match(await points.first().innerText(),/下一步都能判断准确/)
-    assert.match(await points.nth(1).innerText(),/查日期改为查金额/)
-    assert.match(await points.last().innerText(),/空心圆/)
+    assert.match(await points.last().innerText(),/形状还是填充/)
     for(const [width,height] of [[1280,720],[390,844]]){
       await page.setViewportSize({width,height})
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))

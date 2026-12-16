@@ -1,7 +1,10 @@
 import {keys,type AnalysisInput,type Group} from './analysisInput.ts'
-import {type AiReport,type ReportInput,conditions,summarize} from './ai.ts'
+import {type AiReport,type ReportInput,type Row,conditions,summarize} from './ai.ts'
+import {tasks} from './bank.ts'
 import {analyzeLocal} from './profile.ts'
 import {median} from './scoring.ts'
+import matching from './matching.json' with {type:'json'}
+const t=matching.thresholds
 
 // The API receives trials, never scores supplied by the client. Reuse the six local formulas.
 export function measurements(input:ReportInput):AnalysisInput{
@@ -27,7 +30,7 @@ export function measurements(input:ReportInput):AnalysisInput{
     if(dirs.size===1)singleDirection.push(task)
   }
   return {schema:'focus-input/1',groups,keyMs:median(pressed),readingMs:median(reading),singleDirection,
-    context:{formal:focus.formal,other:focus.other,source:focus.legacy?'legacy':'events'},rules:['focus-trials/1']}
+    context:{formal:focus.formal,other:focus.other,source:focus.legacy?'legacy':'events'},rules:[input.schema]}
 }
 
 const pairs=[
@@ -51,11 +54,11 @@ function findPattern({groups:g,readingMs}:AnalysisInput,errors:number,steady:num
     const a=g[pair.a],b=g[pair.b]
     const delta=rate(a)-rate(b)
     const base=median(a.ms),hard=median(b.ms)
-    const time=base!==null&&hard!==null&&a.ms.length>=3&&b.ms.length>=3?hard-base:null
+    const time=base!==null&&hard!==null&&a.ms.length>=t.minTimes&&b.ms.length>=t.minTimes?hard-base:null
     return {pair,a,b,delta,time,base}
   })
   // A single slip, particularly on the six-item subtests, cannot define a profile.
-  const gap=matches.filter(m=>m.delta>=.12&&wrong(m.b)>=2&&m.delta*m.b.n>=1.5)
+  const gap=matches.filter(m=>m.delta>=t.accuracyGap&&wrong(m.b)>=t.minErrors&&m.delta*m.b.n>=t.weightedGap)
     .sort((x,y)=>y.delta-x.delta)[0]
   if(gap){
     const {pair,a,b}=gap
@@ -65,35 +68,65 @@ function findPattern({groups:g,readingMs}:AnalysisInput,errors:number,steady:num
       observation:overview+pair.first+'时，你答对了 '+count(a)+'，'+pair.second+'时是 '+count(b)+'。',
       meaning:b.miss>=2&&b.miss*2>=wrong(b)?'其中有 '+b.miss+' 次没赶上作答时间。下次可以给自己多留一点反应的余地。':pair.why}
   }
-  if(g.go.miss>=3){
+  if(g.go.miss>=t.missedGo){
     const correctHold=g.stop.hit
     return {topic:'go',mode:'omission',anchor:'go',observation:'需要按键的 '+g.go.n+' 次里，有 '+g.go.miss+' 次没按下。需要停手的 '+g.stop.n+' 次里，你停住了 '+correctHold+' 次。',
       meaning:'遇到一连串相似的步骤时，值得看看自己容易在哪一步漏掉提示。',direction:'为重复事项做轻量的外部提醒，避免错过需要行动的那一步。'}
   }
-  if(wrong(g.read)>=2){
+  if(wrong(g.read)>=t.readingErrors){
     return {topic:'read',mode:'reading',anchor:'read',observation:'读完三小段材料后，'+g.read.n+' 道阅读题里你答对了 '+g.read.hit+' 道。'+(readingMs===null?'':'每道题的作答时间中位数是 '+(readingMs/1000).toFixed(1)+' 秒。'),
       meaning:'六道阅读题能给的线索有限。下次可以留意一下，读完后最先忘的是结论，还是附带的条件。',direction:'把读到的要求转换为自己的话，抓住条件和例外。'}
   }
-  const slower=matches.filter(m=>m.time!==null&&m.base!==null&&m.time>=100&&m.time>=.2*m.base
-    &&rate(m.b)>=.85&&m.delta<=.05).sort((x,y)=>y.time!-x.time!)[0]
+  const slower=matches.filter(m=>m.time!==null&&m.base!==null&&m.time>=t.extraMs&&m.time>=t.extraRatio*m.base
+    &&rate(m.b)>=t.heldAccuracy&&m.delta<=t.maxDrop).sort((x,y)=>y.time!-x.time!)[0]
   if(slower){
     const {pair,a,b,time}=slower
     return {topic:pair.b,mode:'time',anchor:pair.b,
       observation:pair.first+'时答对 '+count(a)+'，'+pair.second+'时答对 '+count(b)+'。'+(pair.b==='dense'?'只看有 T 且找对的题，':'只看答对的题，')+'后者的反应中位数多了 '+Math.round(time!)+' 毫秒。',
       meaning:'虽然多花了一点时间，你还是答得很准。碰到类似情形，给自己留出这一眼的工夫就挺好。',direction:'在更费心的环节保留核对时间。'+pair.idea}
   }
-  if(steady!==null&&steady>=.2){
+  if(steady!==null&&steady>=t.variation){
     return {topic:'pace',mode:'pace',anchor:'go',
       observation:'只看规则不变且答对的几组题，反应时间的相对波动中位数是 '+(steady*100).toFixed(1)+'%。该按的数字里，你抓住了 '+count(g.go)+' 次。',
       meaning:'即使做着相近的事，有几次你也会多想一会儿。可以看看什么样的自然停顿最容易让你接着做下去。',direction:'根据自己的节奏安排小段工作，用完成的内容决定何时停一下。'}
   }
   const strongest=[...matches].sort((x,y)=>Math.min(rate(y.a),rate(y.b))-Math.min(rate(x.a),rate(x.b)))[0]
   const {pair,a,b}=strongest
-  const bothGood=Math.min(rate(a),rate(b))>=.85
+  const bothGood=Math.min(rate(a),rate(b))>=t.heldAccuracy
   return {topic:'steady',mode:'balanced',anchor:pair.b,
     observation:pair.first+'时你答对 '+count(a)+'，'+pair.second+'时答对 '+count(b)+'。',
     meaning:bothGood?'两种情形下你都答得挺准。想把这份稳定带到别处，可以先留意自己刚才是怎么开始的。':'这轮表现有些起伏，还看不出哪种变化最容易绊住你。先选一个熟悉的小场景观察就好。',
     direction:bothGood?'保持已经奏效的做法，给注意力留出余量，无需刻意提速。':'用可观察的小步骤探索适合自己的方法，别推断固定短板。'}
+}
+
+// Choose an actual, inspectable observation only after comparing groups.
+function exampleTrial({rows}:ReportInput,finding:Finding,summary:ReturnType<typeof summarize>){
+  const {mode,anchor}=finding
+  const measured=(r:Row)=>r.correct&&r.ms!==null&&(r.task!=='search'||r.expected==='right')
+  const group=mode==='pace'?summary.groups.filter(g=>['go','same','repeat'].includes(g.key)&&g.cvPercent!==null)
+    .sort((a,b)=>b.cvPercent!-a.cvPercent!)[0]:summary.groups.find(g=>g.key===anchor)!
+  const pool=rows.filter(r=>r.condition===group.key&&r.correct!==null)
+  const distance=(r:Row)=>Math.abs(r.ms!-group.correctMedianMs!)
+  const timed=pool.filter(measured).sort((a,b)=>distance(a)-distance(b))
+  const errors=pool.filter(r=>!r.correct)
+  const mostlyLate=group.timeouts>=2&&group.timeouts*2>=errors.length
+  const example=mode==='pace'?timed.at(-1):mode==='time'?timed[0]:
+    mode==='balanced'?pool.find(r=>r.correct):errors.find(r=>(r.answer===null)===mostlyLate)??errors[0]
+  if(!example)return null
+  const {task,n,expected,answer,ms,correct}=example
+  const keys:Record<string,string>={left:'左',right:'右',hold:'停手',press:'按下'}
+  const when=ms===null?'':task==='reading'?(ms/1000).toFixed(1)+' 秒后':Math.round(ms)+' 毫秒后'
+  const label=mode==='pace'?'同类题中':({
+    go:'这题需要按键',stop:'这题需要停手',conflict:'两侧与中央方向相反',shift:'刚换规则',
+    dense:'图形较密',match:'字母与前两位相同',read:'读完短文后',
+  } as Record<string,string>)[example.condition]??conditions[example.condition]+'时'
+  const fact=answer===null?expected==='hold'?'你按要求停住了。':task==='reading'?'这题没有作答。':'你没在时限内回应。':
+    expected==='hold'?when+'你按了键。':
+    correct?when+'你答对了。':when+'你选了'+(keys[answer]??answer)+'，正确答案是'+(keys[expected!]??expected)+'。'
+  const next=rows[rows.indexOf(example)+1]
+  return {row:example,next:next?.task===task&&next.correct!==null?next:null,
+    group:{correct:group.correct,total:group.total,timeouts:group.timeouts,correctMedianMs:group.correctMedianMs},
+    heading:tasks[task].title+' · 第 '+n+' 题',fact:label+'，'+fact}
 }
 
 export function ruleReport(input:ReportInput){
@@ -117,7 +150,8 @@ export function ruleReport(input:ReportInput){
   const anchor=conditions[finding.anchor]+'答对'+count(selected)
   const phrase={accuracy:'换个做法时可以给自己留点余地',time:'多花一点时间也能守住准确率',omission:'重复的步骤可以加个小提醒',
     reading:'读完试着用自己的话再说一遍',pace:'不妨试着跟着自己的节奏做事',balanced:'可以留意哪些做法帮到了自己'}[finding.mode]
-  return {finding,axes:p.axes,style:p.style,brief:anchor+'，'+phrase+'。',summary,experiment:experimentFor(finding.topic)}
+  return {finding,axes:p.axes,style:p.style,brief:anchor+'，'+phrase+'。',summary,
+    example:exampleTrial(input,finding,summary),experiment:experimentFor(finding.topic)}
 }
 
 // Pick one observable experiment from the same pattern, including in offline reports.
@@ -143,73 +177,34 @@ export const settings=[
 
 // Short, explicitly local alternatives for offline or expired invitations.
 const examples:Record<Topic,[string,string,string]>={
-  shift:[
-    '临时换了见面地点，顺手把导航里的旧地址换掉。等到出门，就不用翻遍群聊找那条消息了。',
-    '老师换一种解法时，先问一句“从哪一步开始不一样了？”前面相同的部分就不用再抄一遍。',
-    '小组临时改了分工，先跟同伴对一下“这次我交哪一部分？”再接着做，省得两个人忙了同一件事。',
-  ],
-  conflict:[
-    '朋友们在群里同时聊时间和地点，先定下你最在意的一件事。比如，末班车前能不能赶回来？',
-    '看讲解视频之前，带着一个自己想弄明白的问题。讲到那里时停一停，试着用自己的话回答。',
-    '收到几条互相矛盾的修改意见，找对方确认“这页最希望读者记住什么？”再决定留哪一句。',
-  ],
-  dense:[
-    '超市里一整排包装长得很像，先找熟悉的颜色，再看规格。这样只需要细看几瓶。',
-    '读满是数字的表格时，拿张纸遮住暂时用不到的行。读到下一行，再把纸往下移一点。',
-    '检查一份长名单时，先把暂时用不到的列收起来。姓名和要核对的那一列挨着，眼睛就不用来回跑。',
-  ],
-  match:[
-    '朋友改了集合时间，直接改原来的日历提醒。这样手机响起来时，看到的就是最新安排。',
-    '碰到两个很像的概念，找一个只符合其中一个的例子。下次再见到它们，想想那个例子就有了区分的依据。',
-    '讨论到一半有人改了主意，顺着问一句“原来那条还保留吗？”免得散会后各自照着不同的版本做。',
-  ],
-  stop:[
-    '睡前只想拿手机设个闹钟，试试直接用语音设好。屏幕都不用点开，也就少了顺手刷一会儿的机会。',
-    '看到熟悉的结论，先别急着翻页。想一个它不成立的例子，往往就能看清最容易略过的条件。',
-    '给几个人分别发材料时，最后再填收件人。顺手按下发送之前，刚好有机会看一眼附件给谁。',
-  ],
-  go:[
-    '晾好衣服后，把空衣篮放到晚上会经过的地方。看到它，就能想起还有衣服没收。',
-    '听课时冒出一个问题，先记下一个关键词。等老师讲完这一段，你还找得回刚才想问的事。',
-    '等同伴回复才能继续的事，留在待办里，写上在等谁。下次打开就知道该接着问哪一件。',
-  ],
-  read:[
-    '看到活动通知时，先想想“如果我要去，最晚哪天得报名？”带着这句话读，日期就有了用处。',
-    '读到一段新知识，想象朋友问“这在什么时候用得上？”试着举个身边的例子，再往下读。',
-    '接到一段长说明，把最后要交的东西说给对方听。要是双方想的不同，现在就有机会改。',
-  ],
-  steady:[
-    '想养成一个小习惯，就把它接在每天顺手会做的事后面。比如等水烧开的时候，顺手浇花。',
-    '有一段读得很顺时，停下来想想刚才做了什么。是先看了小标题，还是先看了例子？下一段也试试。',
-    '把步骤相近的事放在一起做。比如趁刚看完一份材料，直接把要给同伴的回复写完。',
-  ],
-  pace:[
-    '收拾房间时，挑一个抽屉开始。整理完再看看还有没有兴致继续，这样随时停下也有个清爽的地方。',
-    '听讲卡在一句话上，可以暂停，把刚才听懂的部分说一遍。接下来只回放没听懂的那一小段。',
-    '写长文时，先一口气写完想说的那一段，措辞等回头再琢磨。看看思路能不能多走一会儿。',
-  ],
+  shift:['中途接个电话，回来先确认手头要做的下一步。','解法变了，在笔记里标出第一个不同的步骤。','临时换分工时，复述一遍自己新接手的任务。'],
+  conflict:['想专心听对方说话时，把手机屏幕扣在桌上。','听讲前先写下这节课最想弄明白的一个问题。','几条意见同时到，先确认今天必须改哪一条。'],
+  dense:['在一长串消息里找时间，直接搜索日期。','看表格时，先遮住与当前问题无关的列。','核对一行数据后做个标记，再移到下一行。'],
+  match:['安排有变，直接更新日历里原来的那条提醒。','记下新结论时，把旧结论里变动的词圈出来。','散会前和同伴确认最后确定的版本。'],
+  stop:['拿起手机前先说出这次要打开哪个应用。','想直接跳过熟悉的题干时，先找例外条件。','点发送前，停一拍核对收件人和附件。'],
+  go:['出门要带的东西放到钥匙旁边。','听完一小节，停笔说一句刚才讲了什么。','把需要跟进的回复留在待办里，标上时间。'],
+  read:['读通知时，先找出自己要做什么、何时做。','合上讲义，试着说出结论成立的条件。','收到长说明，先用自己的话确认交付要求。'],
+  steady:['记下今天最容易专心的时间，明天再试一次。','保留今天读起来最顺的那种记笔记方式。','把需要集中精力的事放在顺手的时间段。'],
+  pace:['注意力飘开时，先停一下，再接着做眼前这件事。','听讲卡住时，标下问题，先跟上下一段。','先写完一个段落，回头再集中改措辞。'],
 }
 export function localAdvice(topic:Topic,summary?:ReturnType<typeof summarize>,formal=0){
   const [life,study,work]=examples[topic]
   const read=summary?.groups.find(g=>g.key==='read')
   const stop=summary?.groups.find(g=>g.key==='stop')
-  // Secondary observations can still inform their own scene when another gap wins.
   const text={
     life:stop&&stop.total-stop.correct>=2?examples.stop[0]:life,
-    study:read&&read.correct<=read.total-2?
-      '读到“水在标准大气压下的沸点是摄氏一百度”，合上书问自己“换到高山上呢？”再找出这句话的条件。':
-      read&&read.correct===read.total&&topic!=='match'?
-        '这次阅读题全对了。试着把水循环画给同伴看，再用自己的话讲讲云里的水怎么回到地面。':study,
-    work:formal>0?'和同伴核对清单时，如果临时要回消息，先在下一行打个星号。回来就从这里接着看。':work,
+    study:read&&read.total-read.correct>=t.readingErrors?examples.read[1]:study,
+    work:formal>0?'中途要离开时，写下回来先做哪一步。':work,
   }
   return settings.map(({key,label})=>({key,label,text:text[key]}))
 }
 
 export function contextualAdvice(report?:AiReport){
-  if(!report)return null
+  if(!report?.evidence)return null
+  const {evidence}=report
   const paragraphs=settings.map(({key,label,indices})=>{
     const prefix=label+'｜'
-    const lines=indices.map(i=>report.evidence[i])
+    const lines=indices.map(i=>evidence[i])
     if(!lines.every(s=>s.startsWith(prefix)&&s.length>=prefix.length+10))return null
     return {key,label,text:lines.map(s=>s.slice(prefix.length)).join('')}
   })

@@ -2,6 +2,11 @@ import {ids,texts,type Task} from './bank.ts'
 import {condition} from './analysisInput.ts'
 import {average,correct,deviation,graded,median} from './scoring.ts'
 import {interrupted,type Session} from './study.ts'
+import format from './portrait-format.json' with {type:'json'}
+import people from './personas.json' with {type:'json'}
+
+export const personById=(id?:string)=>people.find(p=>p.id===id)
+export type PortraitText=Record<Exclude<keyof typeof format.schema.properties,'style'>,string>
 
 export const axisLabels=['持续专注','节奏稳定','反应抑制','干扰过滤','信息更新','灵活切换']
 export const conditions={
@@ -13,14 +18,14 @@ export type Row={
   expected:string|null; answer:string|null; correct:boolean|null; ms:number|null
 }
 export type AiReport={
-  style:string; brief:string; scores:number[]; evidence:string[]
+  style:string; brief:string; scores:number[]; evidence?:string[]; portrait?:PortraitText
 }
 export type ReportInput={
-  schema:'focus-trials/1'; rows:Row[]; focus:{formal:number;other:number;legacy:boolean}
-}
+  rows:Row[]; focus:{formal:number;other:number;legacy:boolean}
+}&({schema:'focus-trials/1'}|{schema:'focus-trials/2';extra:{simulationId:string}|null})
 const ms=(n?:number)=>n&&Number.isFinite(n)&&n>0?Math.round(n*100)/100:null
 
-// Only task observations leave this boundary. Identities, text responses, tickets and timestamps stay local.
+// Only an allowlisted fictional ID may accompany observations. No names, free text or timestamps.
 export function reportInput(s:Session):ReportInput|null{
   const rows:Row[]=[]
   for(const task of ids){
@@ -41,7 +46,9 @@ export function reportInput(s:Session):ReportInput|null{
     }else return null
   }
   const formal=s.focusLosses?.filter(e=>e.phase==='formal').length??s.issues.filter(i=>i.reason===interrupted).length
-  return {schema:'focus-trials/1',rows,focus:{formal,other:s.focusLosses?s.focusLosses.length-formal:0,legacy:!s.focusLosses}}
+  const person=!s.ticket&&personById(s.simulationId)
+  return {schema:'focus-trials/2',rows,focus:{formal,other:s.focusLosses?s.focusLosses.length-formal:0,legacy:!s.focusLosses},
+    extra:person?{simulationId:person.id}:null}
 }
 export function summarize({rows,focus}:ReportInput){
   const gradedRows=rows.filter(r=>r.correct!==null)
@@ -70,13 +77,26 @@ export function summarize({rows,focus}:ReportInput){
   return {total:gradedRows.length,hits,accuracy:hits/gradedRows.length,keyMs,readingMs,
     focusLosses:focus.formal+focus.other,groups,anchors}
 }
+export function validPortrait(value:unknown):value is PortraitText{
+  if(!value||typeof value!=='object'||Array.isArray(value))return false
+  const fields=Object.entries(format.schema.properties).filter(([k])=>k!=='style')
+  const lines=Object.values(value)
+  return lines.length===fields.length&&new Set(lines).size===fields.length&&fields.every(([key,{pattern}])=>{
+    const line=(value as Record<string,unknown>)[key]
+    return typeof line==='string'&&line.trim()===line&&new RegExp(pattern,'u').test(line)
+      &&line.split('“').length===line.split('”').length
+      &&!/(你总是|你肯定|这说明你|智力低下|人格|天生|焦虑症|沸点|网购|水循环)/.test(line)
+  })
+}
 export function validReport(value:unknown,anchors:string[]):value is AiReport{
   if(!value||typeof value!=='object')return false
-  const {scores,style,brief,evidence}=value as AiReport
+  const {scores,style,brief,evidence,portrait}=value as AiReport
   return Array.isArray(scores)&&scores.length===6&&scores.every(n=>Number.isInteger(n)&&n>=0&&n<=100)
     &&typeof style==='string'&&/^[\p{Script=Han}]{2,8}型$/u.test(style)
     &&typeof brief==='string'&&[...brief].length>=20&&[...brief].length<=30
     &&anchors.some(a=>brief.includes(a))&&!/[\r\n\p{Number}]/u.test(anchors.reduce((s,a)=>s.replaceAll(a,''),brief))
-    &&Array.isArray(evidence)&&evidence.length===6&&evidence.every(v=>typeof v==='string'&&v.trim().length>0&&[...v].length<=45)
-    &&!/(脑龄|前额叶|诊断|障碍|智商|疾病|ADHD|抑郁|人格缺陷)/i.test([style,brief,...evidence].join(''))
+    &&(portrait===undefined?
+      Array.isArray(evidence)&&evidence.length===6&&evidence.every(v=>typeof v==='string'&&v.trim().length>0&&[...v].length<=45):
+      evidence===undefined&&validPortrait(portrait))
+    &&!/(脑龄|前额叶|诊断|障碍|智商|疾病|ADHD|抑郁|人格缺陷)/i.test([style,brief,...(evidence??Object.values(portrait!))].join(''))
 }

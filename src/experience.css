@@ -107,6 +107,17 @@ main.wrap.report {padding:16px 0 28px}
 .style-card .trait {font-size:17px;color:var(--positive);white-space:nowrap}
 .records-notes p+p {margin-top:5px}
 .style-card .progress-bar {margin:9px 0}
+.persona {width:100%;max-width:360px;padding:10px 10px 0;border-top:1px solid var(--line)}
+.persona summary {display:flex;align-items:center;gap:7px;font-size:14px;font-weight:600;cursor:pointer;list-style:none;
+  border:0;min-height:36px;padding:4px 0}
+.persona summary::-webkit-details-marker {display:none}
+.persona summary span {color:var(--positive);font-size:13px}
+.persona summary svg {height:17px;width:17px;margin-left:auto}
+.persona details[open] svg {transform:rotate(180deg)}
+.persona details p,.persona dl {margin-top:7px;color:var(--muted);font-size:14px;line-height:1.6}
+.persona dl div {display:flex;gap:8px;margin-top:5px}
+.persona dt {flex-shrink:0;font-weight:600}
+.persona .concern {margin-top:5px;font-size:15px}
 .style-card .titleline {gap:6px 16px;justify-content:space-between}
 .ai-state {font-size:14px;color:var(--muted)}
 [data-source=openai] .ai-state {font-weight:600;color:var(--positive)}
@@ -196,6 +207,9 @@ main.wrap.report {padding:16px 0 28px}
   .report .tools button {padding:0 11px}
   .overview-grid {grid-template-columns:1fr;gap:10px}
   .ai-copy {grid-row:1}
+  .portrait:has(.persona) {display:contents}
+  .portrait .persona {grid-row:1;padding:0;border-top:0;max-width:none}
+  .portrait:has(.persona)+.ai-copy {grid-row:2}
   .radar {max-width:302px}
   .style-card h2 {font-size:19px}
   .ai-state {font-size:13px}

@@ -8,8 +8,9 @@ import {profile} from '../src/profile.ts'
 import {simulateSession} from '../src/simulation.ts'
 import {sample,scenes,switchSample} from './profile-fixture.ts'
 import {contextualAdvice,ruleReport} from '../src/reportRules.ts'
-import {coachFields,coachingText,coaching,trainingCard} from '../src/coaching.ts'
-import {generate,validInput} from '../server/report.mjs'
+import {coachingText,coaching,trainingCard} from '../src/coaching.ts'
+import {generate,validInput,buildModelRequest} from '../server/report.mjs'
+import people from '../src/personas.json' with {type:'json'}
 import {app} from '../server/server.mjs'
 
 const report={style:'稳步巡航型',brief:'冲突答对8/14，换方向时先盯住中间的箭头。',scores:[90,85,81,68,70,77],
@@ -17,6 +18,8 @@ const report={style:'稳步巡航型',brief:'冲突答对8/14，换方向时先�
 const input=reportInput(sample())!
 test('当前报告的逐题输入和统计一致，排除身份信息、自由文本和绝对时间',()=>{
   assert.ok(validInput(input))
+  assert.equal(input.schema,'focus-trials/2')
+  assert.equal(input.extra,null)
   assert.doesNotMatch(JSON.stringify(input),/guest|不应出现在分析中的备注|payment|ticket|在想与文章|一般|paragraph|focusLosses|startTime|timestamp/)
   assert.equal(input.rows.length,129)
   assert.equal(input.rows.filter(r=>r.correct===null).length,5)
@@ -101,19 +104,25 @@ test('逐题数据与规则先计算，GPT 只写建议和风格，网关兼容�
     assert.doesNotMatch(body.input,/车站大屏|晚点提示|只看它右边一格/)
     assert.equal(context.training.action,'只核对相邻的符号')
     assert.match(body.instructions,/science.*training\.concept/)
-    assert.match(body.instructions,/how 只依据 training\.practice/)
+    assert.match(body.instructions,/how.*只依据 training\.practice/)
+    assert.equal(context.extra,null)
+    assert.equal(context.contextFit,'unknown')
     assert.doesNotMatch(body.input,/不应出现在分析中的备注|guest|ticket|payment/)
-    assert.deepEqual(body.text.format.schema.required,['style','why','science','how','life','study','work'])
-    return reply({...scenes,scores:Array(6).fill(0)})
+    assert.deepEqual(body.text.format.schema.required,['style','title','why','science','how','life','study','work'])
+    return reply(scenes)
   }})
   assert.deepEqual(result.scores,local.map(a=>a.score))
   assert.ok(validReport(result,summarize(input).anchors))
   assert.ok(validReport(report,summarize(input).anchors))
   assert.equal(contextualAdvice(report),null)
-  assert.deepEqual(coachingText(result),{focus:'抗干扰能力',...Object.fromEntries(coachFields.map(k=>[k,scenes[k]]))})
+  const {style,...portrait}=scenes
+  assert.deepEqual(result.portrait,portrait)
   const plan=coaching(ruleReport(input))
-  assert.deepEqual(trainingCard(plan,1,coachingText(result)).points.map(p=>p.text),[scenes.why,scenes.science,scenes.how])
-  const older=coachingText({...result,evidence:['◇抗干扰能力',...result.evidence.slice(1)]})
+  assert.deepEqual(trainingCard(plan,1,null,portrait).points.map(p=>p.text),[scenes.why,scenes.science,scenes.how])
+  const legacy=await generate({schema:'focus-trials/1',rows:input.rows,focus:input.focus},{apiKey:'test-only',request:async()=>reply(scenes)})
+  assert.ok(validReport(legacy,summarize(input).anchors))
+  assert.equal(coachingText(legacy)?.science,scenes.science)
+  const older=coachingText({...legacy,evidence:['◇抗干扰能力',...legacy.evidence.slice(1)]})
   assert.equal(trainingCard(plan,1,older).source,'legacy')
   assert.equal(older?.how,scenes.how)
   assert.equal(older?.life,scenes.life)
@@ -123,7 +132,8 @@ test('逐题数据与规则先计算，GPT 只写建议和风格，网关兼容�
   assert.equal(switched.style,'快速回稳型')
   assert.deepEqual(switched.scores,[100,98,96,100,100,85])
   for(const invalid of [{style:'脑龄判断型'},{work:{}},{work:scenes.study},{life:'你总是记不住时间，建议赶紧改变自己。'},
-    {science:undefined},{science:'**'+scenes.science},{science:'一种现象。'},{science:'这是一段重复的文本'.repeat(5)+'。'},
+    {science:undefined},{science:'**'+scenes.science},{science:'一种现象。'},{science:'这是一段重复的文本'.repeat(10)+'。'},
+    {scores:[0,0,0,0,0,0]},{title:''},{life:'网购付款时多看一眼。'},{study:'读一读水的沸点和气压有什么关系。'},
     {study:'这道题答对了，按键只用了400毫秒。'},{work:scenes.work.slice(0,-1)},{how:''},{why:'不错。'}])
     await assert.rejects(generate(input,{apiKey:'test-only',request:async()=>reply({...scenes,...invalid})}),/format/)
   for(const bad of [{scores:[1]},{brief:'继续加油'},{style:'诊断型'},{brief:report.brief.replace('8/14','2/14')},
@@ -133,6 +143,29 @@ test('逐题数据与规则先计算，GPT 只写建议和风格，网关兼容�
     await assert.rejects(generate(input,{apiKey:'test-only',request:async()=>response(data)}),/incomplete/)
   for(const [status,code,expected] of [[401,'invalid_api_key','auth'],[429,'insufficient_quota','quota'],[429,'rate_limit_exceeded','busy'],[403,'forbidden','model']] as const)
     await assert.rejects(generate(input,{apiKey:'test-only',request:async()=>Response.json({error:{code}},{status})}),new RegExp(expected))
+})
+test('模拟人物只接受已知编号，同样的作答不会因身份或 MBTI 改分，人物和线索不合时明确标记',async()=>{
+  assert.equal(new Set(people.map(p=>p.id)).size,people.length)
+  for(const extra of [{simulationId:'nobody'},{simulationId:'cs-lecture',mbti:'INTP'},[],{},'extra',undefined]){
+    assert.equal(validInput({...input,extra}),false)
+  }
+  for(const person of people){
+    const x={...input,extra:{simulationId:person.id}}
+    const {body,analysis}=await buildModelRequest(x)
+    const sent=JSON.parse(body.input)
+    assert.equal(sent.extra.concern,person.concern)
+    assert.equal(sent.extra.mbti,person.mbti)
+    assert.equal(sent.extra.pattern,undefined)
+    assert.equal(sent.contextFit,person.pattern==='conflict'?'aligned':'different')
+    assert.deepEqual(analysis,ruleReport(input))
+    assert.deepEqual(sent.example.row,input.rows.find(r=>r.task==='flanker'&&r.n===sent.example.row.n))
+    assert.equal(sent.example.row.correct,false)
+    assert.equal(sent.example.row.ms,600)
+    assert.doesNotMatch(body.input,/不应出现在分析中的备注|guest|ticket|payment/)
+    const next=simulateSession(Date.now(),person.id)
+    assert.notEqual(next.simulationId,person.id)
+    assert.ok(validInput(reportInput(next)))
+  }
 })
 test('握手失败后仅在可用的加密连接上发送一次；传输中断、证书错误和取消不重发',async()=>{
   const reset=Object.assign(new Error('reset'),{code:'ECONNRESET'})

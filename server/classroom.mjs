@@ -72,14 +72,16 @@ export function classroom({limit=100,send=localReport,onUse=()=>{}}={}){
         return reply(error==='busy'?429:502,{error})
       }
       if(!validReport(body,summarize(input).anchors))return reply(502,{error:'format'})
-      const {scores,style,brief,evidence}=body
-      return reply(200,{scores,style,brief,evidence})
+      const {scores,style,brief,evidence,portrait}=body
+      return reply(200,{scores,style,brief,evidence,portrait})
     }catch{return reply(502,{error:signal.aborted?'timeout':'offline'})}
     finally{pending--}
   })
-  function activate({proof,expires}){
+  function activate({proof,expires},alreadyUsed=0){
     if(invite||!proof||!Number.isSafeInteger(expires)||expires>Date.now()+86400000)
       throw Error('请检查邀请有效期。')
+    if(!Number.isInteger(alreadyUsed)||alreadyUsed<0||alreadyUsed>limit)throw Error('内测次数异常。')
+    used=alreadyUsed
     invite={proof:Buffer.from(proof),expires}
   }
   return {server,activate}

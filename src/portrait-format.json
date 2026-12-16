@@ -1,0 +1,53 @@
+{
+  "type": "json_schema",
+  "name": "focus_portrait",
+  "strict": true,
+  "schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "style",
+      "title",
+      "why",
+      "science",
+      "how",
+      "life",
+      "study",
+      "work"
+    ],
+    "properties": {
+      "style": {
+        "type": "string",
+        "pattern": "^[一-龥]{3,6}型$"
+      },
+      "title": {
+        "type": "string",
+        "pattern": "^[一-龥A-Za-z]{4,12}$"
+      },
+      "why": {
+        "type": "string",
+        "pattern": "^[^\\r\\n0-9｜*<>]{14,49}[。？”]$"
+      },
+      "science": {
+        "type": "string",
+        "pattern": "^[^\\r\\n0-9｜*<>]{27,89}[。？”]$"
+      },
+      "how": {
+        "type": "string",
+        "pattern": "^[^\\r\\n0-9｜*<>]{19,67}[。？”]$"
+      },
+      "life": {
+        "type": "string",
+        "pattern": "^[^\\r\\n0-9｜*<>]{7,33}[。？”]$"
+      },
+      "study": {
+        "type": "string",
+        "pattern": "^[^\\r\\n0-9｜*<>]{7,33}[。？”]$"
+      },
+      "work": {
+        "type": "string",
+        "pattern": "^[^\\r\\n0-9｜*<>]{7,33}[。？”]$"
+      }
+    }
+  }
+}

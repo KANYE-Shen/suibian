@@ -3,7 +3,7 @@ import {sealRoute} from '../src/classRoute.ts'
 import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
 import {readFile,writeFile} from 'node:fs/promises'
-import {watchFile,unwatchFile} from 'node:fs'
+import {watchFile,unwatchFile,readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {userFolder} from './invitations.mjs'
 import {demoUrl,reportPath,verifyInvitation} from '../src/invitation.ts'
@@ -30,9 +30,18 @@ const tunnel=spawn('cloudflared',['tunnel','--no-autoupdate',...protocol,'--url'
 })
 let registered=false,host,closed=false
 const shutdown=()=>{closed=true;if(tunnel.pid&&tunnel.exitCode===null)tunnel.kill()}
-watchFile(stop,{interval:1000},s=>{if(s.mtimeMs>=started)shutdown()})
+// A staged connection can survive a single in-place gateway handoff.
+const staged=process.argv.includes('--stage')
+const handoff=()=>staged&&readFileSync(stop,'utf8').trim()==='upgrade '+current.expires
+watchFile(stop,{interval:1000},s=>{
+  if(s.mtimeMs<started)return
+  try{if(handoff())return}catch{}
+  shutdown()
+})
 const expiry=setTimeout(shutdown,current.expires-Date.now())
-const monitor=setInterval(async()=>{if(!await check())shutdown()},30000)
+const monitor=setInterval(async()=>{
+  if(!await check()&&(!staged||!await delay(5000).then(()=>check())))shutdown()
+},30000)
 const startLimit=setTimeout(()=>{console.error('备用通道未能通过连接检查');shutdown()},600000)
 process.on('SIGINT',shutdown)
 process.on('SIGTERM',shutdown)

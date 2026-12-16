@@ -1,0 +1,80 @@
+{
+  "thresholds": {
+    "accuracyGap": 0.12,
+    "minErrors": 2,
+    "weightedGap": 1.5,
+    "missedGo": 3,
+    "readingErrors": 2,
+    "minTimes": 3,
+    "extraMs": 100,
+    "extraRatio": 0.2,
+    "heldAccuracy": 0.85,
+    "maxDrop": 0.05,
+    "variation": 0.2
+  },
+  "topics": {
+    "go": {
+      "target": 0,
+      "focus": "持续专注",
+      "concept": "持续性注意",
+      "action": "把注意力带回呼气",
+      "question": "连续重复时，什么时候会漏掉一个需要回应的提示？"
+    },
+    "pace": {
+      "target": 0,
+      "focus": "专注节奏",
+      "concept": "反应时变异",
+      "action": "找到自己的节奏",
+      "question": "同样的任务里，哪些时刻需要停一停才能接上？"
+    },
+    "stop": {
+      "target": 1,
+      "focus": "反应抑制",
+      "concept": "优势反应",
+      "action": "先看清，再决定",
+      "question": "哪个熟悉的动作抢在确认例外之前发生了？"
+    },
+    "conflict": {
+      "target": 1,
+      "focus": "抗干扰能力",
+      "concept": "选择性注意",
+      "action": "只核对相邻的符号",
+      "question": "两条线索同时出现时，哪条抢走了注意，哪条决定下一步？"
+    },
+    "dense": {
+      "target": 2,
+      "focus": "视觉搜索",
+      "concept": "引导式搜索",
+      "action": "给目光定条路线",
+      "question": "同屏信息一多，在哪一行或哪一列容易找错位置？"
+    },
+    "match": {
+      "target": 3,
+      "focus": "工作记忆更新",
+      "concept": "工作记忆",
+      "action": "只留最近的一对",
+      "question": "信息接连变化时，哪一项要留下，哪一项已被替换？"
+    },
+    "shift": {
+      "target": 4,
+      "focus": "注意力切换",
+      "concept": "任务切换成本",
+      "action": "先说标准，再做选择",
+      "question": "要求换了之后，第一步还在沿用哪条旧规则？"
+    },
+    "read": {
+      "target": 5,
+      "focus": "阅读专注",
+      "concept": "提取练习",
+      "action": "先回想，再对照",
+      "question": "合上材料后，能否说清这句话成立的条件？"
+    },
+    "steady": {
+      "target": null,
+      "focus": "巩固原目标",
+      "concept": "速度与准确性",
+      "action": "沿用顺手的做法",
+      "question": "哪些方法值得保留，下次怎样看出仍然有效？"
+    }
+  }
+}

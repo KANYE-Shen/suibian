@@ -4,6 +4,7 @@ import {generateKeyPairSync} from 'node:crypto'
 import {once} from 'node:events'
 import {issueInvitation} from '../server/invitations.mjs'
 import {classroom} from '../server/classroom.mjs'
+import {readUsage} from '../server/upgrade.mjs'
 import {reportInput} from '../src/ai.ts'
 import {verifyInvitation,demoUrl,reportPath} from '../src/invitation.ts'
 import {sealRoute,openRoute} from '../src/classRoute.ts'
@@ -42,9 +43,9 @@ test('内测备用连接仅限原邀请，不能更换来源、期限、域名�
   await assert.rejects(sealRoute(active,'https://unrelated.example'),/Invalid/)
 })
 
-async function setup(limit:number,send:Function,expires=invite.expires){
+async function setup(limit:number,send:Function,expires=invite.expires,alreadyUsed=0){
   const {server,activate}=classroom({limit,send})
-  activate({...invite,expires})
+  activate({...invite,expires},alreadyUsed)
   server.listen(0,'127.0.0.1')
   await once(server,'listening')
   const url='http://127.0.0.1:'+server.address().port+reportPath
@@ -76,6 +77,24 @@ test('限报告接口，身份、来源、格式、超大请求均先检查，�
     assert.equal(count,0)
     assert.deepEqual(await (await post()).json(),answer)
     assert.equal(count,1)
+  }finally{server.close()}
+})
+
+test('网关交接只认原期限与最终次数，拒绝陌生模拟资料，余额延续',async()=>{
+  const when=new Date(invite.expires).toLocaleString('zh-CN',{timeZone:'Asia/Hong_Kong',hour12:false})
+  const status='已手动停止内测。 · 已提交 99 / 100 次 · 北京时间 '+when+' 结束'
+  const used=readUsage(status,invite.expires,'已手动停止内测。')
+  assert.equal(used,99)
+  assert.throws(()=>readUsage(status,invite.expires+60000,'已手动停止内测。'))
+  assert.throws(()=>readUsage(status,invite.expires,'内测中'))
+  assert.throws(()=>classroom().activate(invite,101))
+  let calls=0
+  const {post,server}=await setup(100,async()=>{calls++;return Response.json(answer)},invite.expires,used)
+  try{
+    assert.equal((await post({...input,extra:{simulationId:'other'}})).status,400)
+    assert.equal((await post({...input,extra:{simulationId:'cs-lecture'}})).status,200)
+    assert.equal((await post()).status,429)
+    assert.equal(calls,1)
   }finally{server.close()}
 })
 

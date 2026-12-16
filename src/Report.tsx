@@ -113,7 +113,7 @@ export function Report({study,reports,go,train,initialIndex,admin,guest,switchGu
   const connected=reports.access==='class'||reports.access==='local'
   const connect=admin&&!connected&&onDemoSite()&&<ConnectAI/>
   const simulate=admin&&<button className="secondary simulate" aria-label="随机生成"
-    disabled={reports.simulating} title={'模拟六项作答，只替换上次模拟。'+(connected?'自动生成 AI 报告，使用一次模型额度。':'用内测邀请打开网页可启用 AI。')}
+    disabled={reports.simulating} title={'随机换一位虚构人物，模拟六项作答，只替换上次模拟。'+(connected?'将虚构背景和作答交给 GPT 分析，使用一次模型额度。':'用内测邀请打开网页可启用 AI。')}
     onClick={()=>{
       reports.simulate()
       select(-1)
@@ -128,7 +128,7 @@ export function Report({study,reports,go,train,initialIndex,admin,guest,switchGu
   if(!last)return <main className="wrap centered empty">
     <ChartNoAxesCombined size={52}/><h1>个人报告</h1>
     {tabs}
-    <p>{admin?(connected?'随机模拟六项作答，GPT 会根据这轮表现生成分析和训练建议。':'可在本地模拟六项作答。有内测邀请时，还能连接 GPT。'):'完成六项评估后，这里会显示你的专注画像和推荐训练。'}</p>
+    <p>{admin?(connected?'随机抽取一位虚构人物，GPT 会结合这位人物的日常困扰和六项作答给出建议。':'可模拟不同人物的六项作答。用内测邀请连接 GPT，就能看结合人物背景的分析。'):'完成六项评估后，这里会显示你的专注画像和推荐训练。'}</p>
     {admin&&<div className="tools">{simulate}{connect}</div>}
     <Next onClick={()=>go('home')}>{study.series.length?'继续评估':'开始初测'}</Next>
   </main>
