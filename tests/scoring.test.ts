@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { ids, meta, trials, forms, texts, durationMs, tasks, hasThree } from '../src/bank.ts'
 import { scoreTimed, measure, singleKey, tally, type Response } from '../src/scoring.ts'
 
-test('各题均等到超时时的作答与反馈时长，不含准备提示', () => {
+test('任务卡按原节奏估算参考时长，不作为作答截止时间', () => {
   assert.deepEqual(ids,meta.order)
   for (const practice of [false,true]) {
     const durations = ids.flatMap(t => t === 'reading' ? [] : [durationMs(t,practice)])

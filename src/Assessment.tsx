@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Coffee, LogOut, RotateCcw } from 'lucide-react'
-import { meta, tasks, texts, trials, totalMs, type Form, type Passage, type Task, type Timed, type Trial } from './bank.ts'
+import { meta, tasks, texts, trials, type Form, type Passage, type Task, type Timed, type Trial } from './bank.ts'
 import { measure, type Observations, type Reading, type Response } from './scoring.ts'
 import { abandoned, breakDue, continueAfterSummary, interrupted, invalidate, misunderstood, nextTask, record, remaining, stutter, type Session } from './study.ts'
 import { beginMs, inputGuard, prepareMs, runClock, type Frame } from './timing.ts'
-import { Brand, Budget, Completed, Next, TaskGrid, useBudget } from './ui.tsx'
+import { Brand, Completed, Next, TaskGrid } from './ui.tsx'
 import { Instructions, Review, Stimulus } from './stimuli.tsx'
 import { SweepTimer } from './SweepTimer.tsx'
 import {Cue,LiveFeedback,Result,useAnswer} from './Feedback.tsx'
@@ -99,13 +99,10 @@ function TimedTask({id,form,done,lag,onFinal}:{id:Timed;form:Form|'practice';don
   useLayoutEffect(()=>runClock(id,list,f=>flushSync(()=>setFrame(f)),
     data=>hooks.current.done(data,list),()=>hooks.current.lag(),()=>hooks.current.onFinal()),[id,list])
   const active=frame.phase==='题目'||frame.phase==='遮罩'
-  const visible=id==='sart'?tasks.sart.digit_ms:id==='two_back'?tasks.two_back.letter_ms:undefined
   return <div className="arena" data-phase={frame.phase}>
     <Cue verdict={frame.verdict}/>
     <div className={'stimulus question-ink '+(active||frame.verdict?id:'')}>
       <Stimulus frame={frame} t={list[frame.index]}/>
-      {active && <SweepTimer key={frame.index} duration={tasks[id].window_ms} visible={visible}/>}
-      {frame.phase==='重新开始记' && <SweepTimer duration={tasks.two_back.between_blocks_ms}/>}
     </div>
     <LiveFeedback id={id} seq={list} frame={frame}/>
   </div>
@@ -119,13 +116,10 @@ export function Assessment({session,save,exit,preview,practiced}:{session:Sessio
   const id=preview??nextTask(session)
   const options=remaining(session)
   function choose(selected:Task){save({...session,selected})}
-  const seconds=useBudget(!preview && id?session.deadline:undefined)
-  // The last response, not the end of its animation, determines whether the deadline was met.
+  // Keep the final answer timestamp independent of the feedback animation.
   const finalAt=useRef(0)
-  const expired=seconds===0&&!finalAt.current
   function onFinal(){
-    const now=Date.now()
-    if(!session.deadline||now<=session.deadline)finalAt.current=now
+    finalAt.current=Date.now()
   }
   const live=screen==='formal'||screen==='practice'
   const guard=useRef(false)
@@ -149,7 +143,6 @@ export function Assessment({session,save,exit,preview,practiced}:{session:Sessio
     if(guard.current||!id) return
     const at=finalAt.current||Date.now()
     finalAt.current=0
-    if(!preview && session.deadline && at>session.deadline)return
     guard.current=true
     if(screen==='practice'){practiced(id);setDemo(data);change('review');return}
     const attempt=measure(session.form,id,data,sequence)
@@ -161,13 +154,7 @@ export function Assessment({session,save,exit,preview,practiced}:{session:Sessio
     exit()
   }
   useEffect(()=>{
-    if(!expired)return
-    if(session.active)save(invalidate(session,session.active,'达到 7 分钟时限'))
-    guard.current=true
-    change('intro')
-  },[expired])
-  useEffect(()=>{
-    if(!id||expired)return
+    if(!id)return
     function blur(){
       if(away.current||!id)return
       away.current=true
@@ -197,13 +184,6 @@ export function Assessment({session,save,exit,preview,practiced}:{session:Sessio
     }
   })
   function content(){
-    if(expired)return <section className="instructions">
-      <div className="eyebrow">本轮已结束 · 7 分钟</div><h1>已完成 {Object.keys(session.results).length} / 6 项</h1>
-      <p>已完成的项目会保留。未完成的项目不计错，可以另行补测。</p>
-      <TaskGrid session={session}/>
-      <div className="actions"><button className="subtle" onClick={exit}>回到首页</button>
-        <Next onClick={()=>save({...session,summary:undefined,restUntil:undefined,deadline:Date.now()+totalMs})}>另开一轮补测</Next></div>
-    </section>
     if(session.summary){
       const completed=session.summary
       const takeBreak=breakDue(session)
@@ -244,7 +224,6 @@ export function Assessment({session,save,exit,preview,practiced}:{session:Sessio
   return <div className={live?'testing live':'testing'}>
     <header className="test-bar">
       {live && id ? <span>{tasks[id].title} · {screen==='formal'?'正式':'练习'}</span>:<div><Brand/></div>}
-      <Budget seconds={seconds}/>
       <button className="subtle" onClick={leave}><LogOut/>{preview?'退出试练':'退出评估'}</button>
     </header>
     <main key={session.summary??id}>{content()}</main>

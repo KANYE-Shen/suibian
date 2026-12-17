@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Check, CircleHelp, ClipboardList, Clock3, Coffee, Download, FileChartColumn, Keyboard, LockKeyhole, LogOut, Play, RotateCcw, Shield, Smile, Sprout, Target, Trash2, Undo2, X } from 'lucide-react'
-import { estimatedTime, goals, ids, lengthLabels, meta, no, preview, tasks, trials, totalMs, details, type Task } from './bank.ts'
+import { goals, ids, lengthLabels, meta, no, preview, tasks, trials, details, type Task } from './bank.ts'
 import { latest, ongoing, startSession, type Session, type Study } from './study.ts'
 import {participant} from './account.ts'
 import {consentFor,ReportAccess} from './reportAccess.ts'
@@ -30,21 +30,6 @@ export function Artwork({id,training=false}:{id:number;training?:boolean}){
 const sections = { home: '基线评估', train: '日常训练', report: '个人报告' }
 export type Tab = keyof typeof sections
 export type Navigate = (tab: Tab) => void
-export function useBudget(deadline?:number) {
-  const [now,tick]=useState(Date.now)
-  useEffect(()=>{
-    if(!deadline)return
-    const update=()=>tick(Date.now())
-    update()
-    const clock=setInterval(update,500)
-    const end=setTimeout(update,Math.max(0,deadline-Date.now()))
-    return ()=>{clearInterval(clock);clearTimeout(end)}
-  },[deadline])
-  return deadline?Math.max(0,Math.ceil((deadline-Math.max(now,Date.now()))/1000)):null
-}
-export function Budget({seconds}:{seconds:number|null}){
-  return seconds===null?null:<span className="budget"><Clock3 size={17}/>本轮剩余 {Math.floor(seconds/60)}:{String(seconds%60).padStart(2,'0')}</span>
-}
 export function Brand() {
   return <span className="brand"><span aria-hidden className="mark"><i/><i/><i/><i/><b/></span>
     <svg className="handwriting" viewBox="0 0 160 40" role="img" aria-label="一刻专注">
@@ -114,12 +99,12 @@ export function TopBar({tab,go,admin,clearAdmin,wallet}:{tab:Tab;go:Navigate;adm
       <button className="icon" aria-label="使用说明" title="使用说明" onClick={()=>setHelp(true)}><CircleHelp/></button></div>
     {help && <Modal title="评估说明" close={()=>setHelp(false)}>
       <p>六项任务可自选顺序。请在安静的地方使用电脑，关闭消息提醒。按平常节奏作答，速度和准确同样重要。</p>
-      <p>选定目标后点「开始评估」，本轮限时 7 分钟，包含自评、练习、休息与答题。时间到后已完成项目保留，余下的可以另行补测。</p>
+      <p>整轮评估不限时。数字题和每组开头只看的两个字母会自动切换，其余题目等你作答后再继续。</p>
       <p>六项完成后直接查看个人报告，当天就能开始日常训练。</p>
       <p>尽量在相近时段使用同一台电脑、键盘和浏览器。练习可选，正式作答中请勿切出页面。</p>
       {admin?<p>模拟钱包可测试充值、消费和查看流水。也可直接开始评估，无需消费。</p>:
         <p>本人首次评估免费，访客报告单独保存。每天可在首页签到领 80 积分。</p>}
-      <p className="small">中文成人试用版 2.6.1。结果仅供个人参考，不用于医学诊断。</p>
+      <p className="small">中文成人试用版 2.6.2。结果仅供个人参考，不用于医学诊断。</p>
     </Modal>}
   </div></header>
 }
@@ -130,7 +115,7 @@ export function Footer({admin,toggle}:{admin:boolean;toggle:()=>void}) {
   return <footer className="wrap between">
     <span><LockKeyhole/>{access.kind==='class'?'AI 内测 · 评估前可选择本地报告':access.kind==='expired'?'邀请已失效 · 可继续本地评估':
       admin?'管理员测试记录单独保存在本机':'记录保存在本机浏览器'}</span>
-    <span>中文成人试用版 2.6.1</span>
+    <span>中文成人试用版 2.6.2</span>
     {admin?<button className="access exit-admin" onClick={toggle}><LogOut/>退出管理模式</button>:
       <button className="access" aria-label="管理员入口" title="管理员入口" onClick={()=>{fail(false);show(true)}}><Shield/></button>}
     {open && <Modal title="管理员模式" close={()=>show(false)}>
@@ -287,16 +272,13 @@ export function Home({study,go,begin,resume,tryTask,admin,tried,draft,setDraft,n
   const ticket=study.account?.ticket
   const goal=draft?.goal??(ticket?-1:last?.goal??-1)
   const [survey,setSurvey]=useState(0)
-  const left=useBudget(survey?survey+totalMs:undefined)
   const [week,weekSet]=useState(['','',''])
   const [energy,setEnergy]=useState('')
   const [error,fail]=useState('')
   const canBegin=admin||!!ticket||!last?.completed
   const goSurvey=(v:boolean)=>{fail('');setSurvey(v?Date.now():0);window.scrollTo(0,0)}
-  if(survey && !left)return <main className="wrap centered"><h1>本轮时间已到</h1>
-    <p>还未开始正式作答，没有生成评估记录。</p><Next onClick={()=>goSurvey(false)}>返回首页</Next></main>
   if (survey) return <main className="wrap measure">
-    <div className="titleline"><h1>开始前的状态</h1><Budget seconds={left}/></div>
+    <div className="titleline"><h1>开始前的状态</h1></div>
     <p className="lede">回想过去一周，遇到下列情境时，描述的情况有多常见？</p>
     <div className="questions" onChange={()=>fail('')}>
       {meta.self_report.items.map((q,i)=><fieldset key={q}>
@@ -320,7 +302,7 @@ export function Home({study,go,begin,resume,tryTask,admin,tried,draft,setDraft,n
   return <main className="wrap overview">
     <div className="intro">
       <div className="titleline"><Heading>专注力基线评估</Heading></div>
-      {notice??<div className="facts"><span><Clock3/>{estimatedTime}</span><span><Keyboard/>电脑键盘作答</span>
+      {notice??<div className="facts"><span><Clock3/>整轮不限时</span><span><Keyboard/>电脑键盘作答</span>
         {ticket?<strong className="ticket-label">{participant(ticket)} · 已解锁</strong>:!current&&unlock}</div>}
     </div>
     {rewards}

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import {pathToFileURL} from 'node:url'
 import {mkdir, readFile} from 'node:fs/promises'
 import {storageKey} from '../src/study.ts'
-import {texts} from '../src/bank.ts'
+import {texts,ids,tasks,trials,feedbackMs} from '../src/bank.ts'
 const live=process.argv.includes('--live')
 const url=live?'https://kanye-shen.github.io/suibian-demo/':pathToFileURL('index.html').href
 const folder=live?'test-results/public':'test-results'
@@ -44,7 +44,22 @@ async function endRound(guest){
     }
     await click('开始正式作答')
     if(i<5){
-      await run(61000)
+      if(i===0)await run(61000)
+      else{
+        const id=ids[i]
+        await run(1850)
+        for(const [j,t] of trials('A',id).entries()){
+          if(j&&t.position===1)await run(tasks.two_back.between_blocks_ms+30)
+          if(!t.answer){await run(tasks.two_back.window_ms+20);continue}
+          await run(450)
+          await page.evaluate(()=>{
+            const e=new KeyboardEvent('keydown',{code:'ArrowLeft',bubbles:true})
+            Object.defineProperty(e,'timeStamp',{value:performance.now()})
+            document.dispatchEvent(e)
+          })
+          await run(feedbackMs+30)
+        }
+      }
       await page.locator('.task-summary').waitFor()
       await click(i===2?'开始休息':'进入下一项')
       if(i===2)await click('跳过休息')

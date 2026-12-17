@@ -1,6 +1,7 @@
 import { texts, type Timed, type Task, type Trial, type Form } from './bank.ts'
 
-export type Press = 'press' | 'left' | 'right'
+// Version 2.7 saved explicit hold choices. New go/no-go trials record a non-press as null.
+export type Press = 'press' | 'left' | 'right' | 'hold'
 export type Response = { key: Press; ms: number } | null
 export interface Reading {
   answers: string[]
@@ -33,7 +34,7 @@ export function deviation(values: number[]) {
   return Math.sqrt(values.reduce((a, b) => a + (b - mean) ** 2, 0) / (values.length - 1))
 }
 export function correct(t: Trial, r: Response) {
-  return t.answer === 'hold' || t.answer === null ? !r : t.answer === r?.key
+  return r ? t.answer===r.key : t.answer==='hold'||t.answer===null
 }
 export function graded(t:Trial) {
   return t.answer!==null && !('transition' in t && t.transition==='start')

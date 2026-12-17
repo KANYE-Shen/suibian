@@ -14,7 +14,6 @@ export const tasks = {
   search: {...bank.tasks.search,window_ms:2400},
 }
 export const meta = {...bank.meta,break_seconds:10}
-export const totalMs=7*60*1000
 export const goals = meta.self_report.priority
 const passages:Record<Form,string[]>={
   A:[
@@ -99,23 +98,22 @@ export function trials(form: Source,id: Timed): Trial[] {
   }
 }
 export const counts:Record<Timed,number>={sart:36,flanker:28,search:16,two_back:20,switch:23}
-export const estimatedTime='总计 7 分钟内'
 export const feedbackMs=320
-export const lengthLabels=ids.map(id=>id==='reading'?'约 1–2 分':'约 '+Math.ceil(durationMs(id)/1000)+' 秒内')
+export const lengthLabels=ids.map(id=>id==='reading'?'约 1–2 分':'约 '+Math.ceil(durationMs(id)/1000)+' 秒')
 export const preview = [
   '36 个数字，每次顺序不同', '忽略两侧，判断中央箭头', '在一组 L 里判断有无 T',
   '与前面第二个字母比较', '轮流判断大小或单双', '读一篇短文并回答六题',
 ]
 export const details: Record<Task, string> = {
   sart: '数字和随后的带叉圆圈是同一题。数字消失后仍能按，按过就等下一题。',
-  flanker: '正式共 28 题。每行箭头最多显示 1.2 秒。',
-  search: '正式共 16 题，每题有 8 或 16 个字形，最多显示 2.4 秒。',
-  two_back: '共两组，每组 10 个字母。每组前两位只看不按，之后每次判断一次。换组后重新记。',
+  flanker: '正式共 28 题。看清后再按方向键。',
+  search: '正式共 16 题，每题有 8 或 16 个字形。看清后再作答。',
+  two_back: '共两组，每组 10 个字母。每组前两位只看不按，自动切换。从第三位起按键后再换。换组后重新记。',
   switch: '共 23 题。第一题也要答，作为规则参照，不计入正误。',
   reading: '共三小段、六道选择题。第二、三段后各问一次阅读状态，建议预留 1–2 分钟。',
 }
 export function no(i: number) { return String(i + 1).padStart(2, '0') }
-// Upper bound on scheduled time when every response window runs to its end.
+// Estimate for the task cards, using the original pace as a reference only.
 export function durationMs(id: Timed, practice = false) {
   const list=practice?trials('practice',id):undefined
   const n=list?.length??counts[id]

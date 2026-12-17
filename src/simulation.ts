@@ -62,7 +62,7 @@ function draw(end:number,person:typeof people[number]):Session{
   }
   const start=end-elapsed
   for(const item of [...Object.values(s.results),...s.focusLosses!,...s.issues])item.at+=start
-  return {...s,simulationId:person.id,start,completed:end,deadline:undefined,breakTaken:true}
+  return {...s,simulationId:person.id,start,completed:end,breakTaken:true}
 }
 export function simulateSession(end=Date.now(),previous?:string){
   // Keep the same person on redraw. The tendency affects responses, never the score.

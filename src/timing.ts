@@ -28,6 +28,11 @@ export function inputGuard(){
   }
 }
 
+// Only go/no-go and the two letters shown for memorisation can end without a key.
+export function automatic(id:Timed,item:Trial){
+  return id==='sart'||(id==='two_back'&&item.answer===null)
+}
+
 export function runClock(id: Timed, list: Trial[], paint: (frame: Frame) => void,
     finish: (data: Response[]) => void, lag: () => void, onFinal: () => void) {
   const data:Response[]=[]
@@ -38,7 +43,7 @@ export function runClock(id: Timed, list: Trial[], paint: (frame: Frame) => void
   let index=-1,onset=0,until=0,handle=0,stopped=false
   let last:number|undefined
 
-  function show(next:Frame['phase'],ms:number){
+  function show(next:Frame['phase'],ms=0){
     phase=next
     paint({phase,index})
     const now=performance.now()
@@ -51,7 +56,7 @@ export function runClock(id: Timed, list: Trial[], paint: (frame: Frame) => void
     const item=list[index]
     if(index>0 && 'position' in item && item.position===1){
       show('重新开始记',tasks.two_back.between_blocks_ms)
-    }else show('题目',visible??windowMs)
+    }else show('题目',automatic(id,item)?visible:undefined)
   }
   function settle(response:Response){
     data.push(response)
@@ -69,7 +74,14 @@ export function runClock(id: Timed, list: Trial[], paint: (frame: Frame) => void
     if(stopped||e.repeat||!accepts(e.timeStamp,onset))return
     if(phase!=='题目'&&phase!=='遮罩'||list[index].answer===null)return
     const ms=e.timeStamp-onset
-    if(ms<windowMs)settle({key,ms})
+    if(automatic(id,list[index])){
+      if(ms<windowMs)settle({key,ms})
+      return
+    }
+    // Ordinary items sleep until a valid response. Start rendering again for feedback.
+    settle({key,ms})
+    last=performance.now()
+    handle=requestAnimationFrame(tick)
   }
   function dispose(){
     stopped=true
@@ -86,14 +98,14 @@ export function runClock(id: Timed, list: Trial[], paint: (frame: Frame) => void
       switch(phase){
         case '准备':show('开始',beginMs);break
         case '开始':case '反馈':advance();break
-        case '重新开始记':show('题目',visible??windowMs);break
+        case '重新开始记':show('题目',visible);break
         case '题目':
-          if(visible!==undefined){show('遮罩',windowMs-visible);break}
-          settle(null);break
+          show('遮罩',windowMs);break
         case '遮罩':settle(null);break
       }
     }
-    if(!stopped)handle=requestAnimationFrame(tick)
+    if(stopped||(phase==='题目'&&!automatic(id,list[index])))return
+    handle=requestAnimationFrame(tick)
   }
   handle=requestAnimationFrame(tick)
   document.addEventListener('keydown',onKey)

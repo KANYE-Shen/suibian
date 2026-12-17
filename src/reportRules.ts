@@ -19,7 +19,7 @@ export function measurements(input:ReportInput):AnalysisInput{
     const group=groups[condition]
     group.n++
     if(correct)group.hit++
-    else if(answer===null)group.miss++
+    else if(answer===null||condition==='go')group.miss++
     if(ms===null)continue
     if(row.task==='reading'){reading.push(ms);continue}
     pressed.push(ms)

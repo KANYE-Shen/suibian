@@ -4,7 +4,6 @@ import { goals } from './bank.ts'
 import { complete, dateText, sameDay, type Study } from './study.ts'
 import { activities, practiceTips } from './report.ts'
 import { AsideLine, Back, GoalArt, Goals, Heading, Modal, Next } from './ui.tsx'
-import { SweepTimer } from './SweepTimer.tsx'
 import { Breath } from './Breath.tsx'
 import { Cue, useAnswer } from './Feedback.tsx'
 import { canTrain } from './account.ts'
@@ -80,7 +79,7 @@ function Filter({end,pace}:{end:End;pace:number}){
   return <section className="centered exercise">
     <Cue verdict={verdict}/>
     <h2>找到相邻的 ★ ●</h2>
-    <div className="symbols question-ink">{rows[i].text}{!verdict&&<SweepTimer key={i} duration={pace}/>}</div>
+    <div className="symbols question-ink">{rows[i].text}</div>
     <button className="secondary" onClick={()=>answer(true)}>空格 找到了</button>
   </section>
 }
@@ -130,7 +129,7 @@ function Update({end}:{end:End}){
     <span>第 {i+1} 组 / 6</span>
     <h2 className="question-ink">{j!==5?'记住最后两个数字':'倒数第二个数字是？'}</h2>
     {j===5?<div className="number-grid recall">{[1,2,3,4,5,6,7,8,9].map(n=>
-      <button key={n} className={n===selected?'chosen':''} onClick={()=>choose(n)}>{n}</button>)}</div>:<b className="digit">{seq[i][j]}<SweepTimer key={j} duration={digitMs}/></b>}
+      <button key={n} className={n===selected?'chosen':''} onClick={()=>choose(n)}>{n}</button>)}</div>:<b className="digit">{seq[i][j]}</b>}
   </section>
 }
 function Sort({end}:{end:End}) {

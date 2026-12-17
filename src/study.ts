@@ -1,4 +1,4 @@
-import { ids, meta, totalMs, type Form, type Task } from './bank.ts'
+import { ids, meta, type Form, type Task } from './bank.ts'
 import type { Attempt } from './scoring.ts'
 import type { Account, Ticket } from './account.ts'
 import type { AiReport } from './ai.ts'
@@ -24,7 +24,6 @@ export interface Session {
   energy: string
   changed: boolean
   start: number
-  deadline?: number
   completed?: number
   results: Partial<Record<Task, Attempt>>
   selected?: Task
@@ -56,7 +55,7 @@ export function ongoing(study: Study) {
 }
 export function complete(study: Study) { return study.series.filter(s => s.completed) }
 export function startSession(form: Form, goal: number, week: string[], energy: string, changed: boolean, start=Date.now()): Session {
-  return {form, goal, week, energy, changed, start, deadline:start+totalMs, results: {}, issues: [], post: [], focusLosses:[]}
+  return {form, goal, week, energy, changed, start, results: {}, issues: [], post: [], focusLosses:[]}
 }
 export function remaining(s:Session) { return ids.filter(id=>!s.results[id]) }
 export function nextTask(s: Session) {

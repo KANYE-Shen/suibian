@@ -255,8 +255,6 @@ kbd {font-family:inherit;font-size:15px;font-weight:500;box-shadow:var(--near);b
 .reading-feedback,.review {margin:14px 0 26px}
 .review {max-height:300px;overflow:auto}
 .review td:last-child {color:var(--accent)}
-.budget {display:inline-flex;align-items:center;gap:7px;font-size:14px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
-.measure .budget {margin-left:auto}
 .live .test-bar {position:absolute;top:0;left:0;right:0;color:var(--muted);font-size:14px;border:none;z-index:1;background:transparent}
 .live main {min-height:100svh;display:grid;place-items:center}
 .arena {height:100svh;width:100%;padding-bottom:72px;display:flex;align-items:center;justify-content:center;position:relative;color:var(--ink);user-select:none}
@@ -277,14 +275,9 @@ kbd {font-family:inherit;font-size:15px;font-weight:500;box-shadow:var(--near);b
 }
 .sweep-timer::after {content:"";position:absolute;inset:calc(50% - 2px);background:currentColor;border-radius:50%}
 .sweep-timer i {width:3px;left:calc(50% - 1.5px);background:linear-gradient(currentColor 28%,transparent 28%)}
-.sart .sweep-timer {left:100%;top:0}
-.search .sweep-timer,.flanker .sweep-timer,.exercise .symbols .sweep-timer {left:auto;right:0;top:auto;bottom:calc(100% + 8px)}
-.switch .sweep-timer {left:calc(50% + 82px);top:-58px}
 .exercise .symbols {min-height:0;margin:22px 0 14px}
-.exercise .symbols .sweep-timer {bottom:100%}
 @media(max-width:760px),(max-height:550px) {
   .sweep-timer {--diameter:28px}
-  .switch .sweep-timer {left:calc(50% + 65px);top:-48px}
 }
 .live-feedback {position:absolute;bottom:5svh;width:min(730px,90%);color:var(--ink)}
 .reaction,.keys,.scoreline,.scoreline span,.keys kbd,.verdict {display:flex;align-items:center;gap:8px}
@@ -512,14 +505,11 @@ summary {padding:14px 0;min-height:48px;border-bottom:1px solid var(--line)}
   .live-feedback {bottom:3svh}
   .keys {font-size:14px}
   .test-bar {flex-wrap:wrap;gap:6px}
-  .test-bar .budget {font-size:13px}
   .test-bar .brand {font-size:16px}
   .live .test-bar>span:first-child {font-size:13px}
-  .live .test-bar .budget svg {display:none}
   .result-totals {gap:4px}
   .result-totals b {font-size:25px}
   .result-totals span {font-size:14px}
-  .measure .budget {margin-left:0}
   .wrap {width:calc(100% - 40px)}
   .top-inner {grid-template-columns:auto auto;padding:8px 0;row-gap:12px}
   .identity>button {height:58px}
@@ -649,7 +639,6 @@ summary {padding:14px 0;min-height:48px;border-bottom:1px solid var(--line)}
 @media(max-height:500px) {
   .stimulus.sart {height:98px}
   .sart .digit {transform:scale(.8)}
-  .switch .sweep-timer {top:-35px}
 
   .keys,.verdict {font-size:13px}
   .rule strong {bottom:100%}
