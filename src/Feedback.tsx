@@ -1,6 +1,6 @@
 import {useLayoutEffect, useRef, useState} from 'react'
-import {inputGuard, type Frame, type Verdict} from './timing.ts'
-import {ArrowLeft,ArrowRight,Check,Clock3,Space,X} from 'lucide-react'
+import {inputGuard, type ActiveClock, type Choice, type Verdict} from './timing.ts'
+import {ArrowLeft,ArrowRight,Check,CornerDownLeft,Space,X} from 'lucide-react'
 import {feedbackMs,texts,no, type Trial, type Timed, type Task, type Form} from './bank.ts'
 import {correct,graded,tally,type Attempt,type Response} from './scoring.ts'
 
@@ -14,7 +14,7 @@ export function Progress({totals,total}:{totals:Totals;total:number}){
 }
 
 function pressedName(key?:string|null) {
-  if(key==='hold')return '不按'
+  if(key==='hold')return '停手'
   if(key==='press')return '空格'
   if(key==='left')return '左键'
   if(key==='right')return '右键'
@@ -22,30 +22,33 @@ function pressedName(key?:string|null) {
 }
 function LastAnswer({item,response}:{item:Trial;response:Response}){
   const ok=correct(item,response)
-  const missed=!response&&!ok
   const title='size_level' in item ? '数字 '+item.digit+' · ' : ''
   const expected=pressedName(item.answer)
   const actual=pressedName(response?.key)
   const detail = ok ? (item.answer==='hold'?'停手正确':actual+'正确') :
-    missed?(item.answer==='press'?'漏按空格':'超时，应按'+expected):
+    response?.key==='hold'?'选择了停手，应按空格':
     item.answer==='hold'?'误按空格，应停手':actual+'错误，应按'+expected
   return <span className={'verdict '+(ok?'positive':'negative')} role="status">
-    {ok?<Check/>:missed?<Clock3/>:<X/>}
+    {ok?<Check/>:<X/>}
     {title}{detail}{!graded(item)?'（参照）':''}
   </span>
 }
-// Discrete answers (reading and daily practice) share the keyboard tasks' lockout.
-export function useAnswer(step:string|number){
+// The only automatic transition is feedback after a deliberate choice.
+export function useAnswer(step:string|number,clock?:ActiveClock){
   const [verdict,show]=useState<Verdict>()
   const [accepts]=useState(inputGuard)
   const onset=useRef(0)
+  const now=()=>clock?clock.now():performance.now()
   const timer=useRef<number|undefined>(undefined)
   useLayoutEffect(()=>{
-    onset.current=performance.now()
+    onset.current=now()
     return ()=>{window.clearTimeout(timer.current);timer.current=undefined}
   },[step])
-  function respond(ok:boolean,advance:()=>void,automatic=false){
-    if((!automatic&&!accepts(performance.now(),onset.current))||timer.current!==undefined)return
+  function accept(){
+    return !clock?.paused()&&accepts(now(),onset.current)&&timer.current===undefined
+  }
+  function respond(ok:boolean,advance:()=>void){
+    if(!accept())return false
     show(ok?'correct':'wrong')
     timer.current=window.setTimeout(()=>{
       timer.current=undefined
@@ -54,27 +57,30 @@ export function useAnswer(step:string|number){
     },feedbackMs)
     return true
   }
-  return {verdict,respond}
+  return {verdict,respond,accept,elapsed:()=>now()-onset.current}
 }
 export function Cue({verdict}:{verdict?:Verdict}){
   return <span className="answer-cue" role="status" data-feedback={verdict}>{verdict==='correct'?'答对':verdict?'答错':''}</span>
 }
 
-function KeyHints({id,item,press}:{id:Timed;item?:Trial;press?:Frame['press']}){
-  if(!item) return null
-  if(id==='sart')return <div className="keys"><kbd data-pressed={!!press}><Space/>空格</kbd></div>
-  if(!item.answer)return null
-  const words=id==='search'?['没有 T','有 T']:id==='two_back'?['不同','相同']:id==='switch'?['','']:['向左','向右']
-  return <div className="keys"><kbd data-pressed={press==='left'}><ArrowLeft/>{words[0]}</kbd>
-    {'transition' in item && item.transition==='start' && <span>首题作参照</span>}
-    <kbd data-pressed={press==='right'}>{words[1]}<ArrowRight/></kbd></div>
-}
-export function LiveFeedback({id,seq,frame}:{id:Timed;seq:Trial[];frame:Frame}){
+export function LiveFeedback({id,item,press,choose,total,index,verdict}:{
+  id:Timed;item:Trial;press?:Choice;choose:(choice:Choice)=>void;total:number;index:number;verdict?:Verdict
+}){
+  const words=id==='search'?['没有 T','有 T']:id==='two_back'?['不同','相同']:id==='switch'?['左键','右键']:['向左','向右']
+  const option=(key:Choice,label:string,icon:React.ReactNode)=>
+    <button type="button" className="secondary" data-pressed={press===key} onClick={()=>choose(key)}>{icon}{label}</button>
   return <div className="live-feedback">
-    <div className="reaction">
-      {frame.phase!=='重新开始记'&&<KeyHints id={id} item={seq[frame.index]} press={frame.press}/>}
-    </div>
-    <progress aria-label="作答进度" value={Math.max(0,frame.index+Number(frame.phase==='反馈'))} max={seq.length}/>
+    <div className="reaction"><div className="keys">
+      {id==='sart'?<>
+        {option('press','空格',<Space/>)}
+        {option('hold','停手 · 回车',<CornerDownLeft/>)}
+      </>:!item.answer?option('next','记住了 · 回车',<CornerDownLeft/>):<>
+        {option('left',words[0],<ArrowLeft/>)}
+        {'transition' in item && item.transition==='start' && <span>首题作参照</span>}
+        {option('right',words[1],<ArrowRight/>)}
+      </>}
+    </div></div>
+    <progress aria-label="作答进度" value={index+Number(!!verdict)} max={total}/>
   </div>
 }
 
@@ -128,10 +134,10 @@ export function Result({id,attempt,form}:{id:Task;attempt:Attempt;form:Form}){
           {finalQuestion.explanation}
         </span>}
     </div>
-    {id==='sart'?<p>漏按 {m.omission} 次，{attempt.version==='1.3'?'数字含 3':'数字是 3'} 时误按 {m.commission} 次。</p>:id==='reading'?
+    {id==='sart'?<p>{attempt.selfPaced?'应按空格时选了停手':'漏按'} {m.omission} 次，{attempt.version==='1.3'?'含 3':'数字是 3'} 时误按空格 {m.commission} 次。</p>:id==='reading'?
       <p>阅读用时 {Math.round(m.readMs!/1000)} 秒。两次阅读状态不计分。</p>:
-      <p>{unscored>0?(id==='two_back'?'每组前两个字母只看，':'首题只作参照，')+'共 '+(done-unscored)+' 题计分。':''}
-        答错 {wrong} 题，其中超时 {missed} 题。</p>}
+      (unscored>0||missed>0)&&<p>{unscored>0?(id==='two_back'?'每组前两个字母只看，':'首题只作参照，')+'共 '+(done-unscored)+' 题计分。':''}
+        {missed>0&&'其中超时 '+missed+' 题。'}</p>}
     <MistakeList attempt={attempt} form={form}/>
   </>
 }

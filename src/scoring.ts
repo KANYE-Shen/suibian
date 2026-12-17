@@ -1,6 +1,6 @@
 import { texts, type Timed, type Task, type Trial, type Form } from './bank.ts'
 
-export type Press = 'press' | 'left' | 'right'
+export type Press = 'press' | 'hold' | 'left' | 'right'
 export type Response = { key: Press; ms: number } | null
 export interface Reading {
   answers: string[]
@@ -17,6 +17,7 @@ export interface Attempt {
   single?: boolean
   sequence?: Trial[]
   version?: '1.2' | '1.3'
+  selfPaced?: boolean
 }
 export function average(values: number[]) {
   return values.length ? values.reduce((a, b) => a + b, 0) / values.length : null
@@ -33,7 +34,7 @@ export function deviation(values: number[]) {
   return Math.sqrt(values.reduce((a, b) => a + (b - mean) ** 2, 0) / (values.length - 1))
 }
 export function correct(t: Trial, r: Response) {
-  return t.answer === 'hold' || t.answer === null ? !r : t.answer === r?.key
+  return r ? t.answer===r.key : t.answer==='hold'||t.answer===null
 }
 export function graded(t:Trial) {
   return t.answer!==null && !('transition' in t && t.transition==='start')
@@ -77,7 +78,7 @@ export function scoreTimed(id: Timed, seq: Trial[], data: Response[]): Stats {
       const go = where(t => t.answer === 'press')
       const stop = where(t => t.answer === 'hold')
       const mean = average(go.times), sd = deviation(go.times)
-      return { omission: go.timeout, commission: stop.wrong, mean, sd,
+      return { omission: go.n-go.count, commission: stop.wrong, mean, sd,
         cv: mean && sd !== null ? sd / mean * 100 : null }
     }
     case 'flanker':

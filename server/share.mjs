@@ -5,7 +5,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {createInterface} from 'node:readline'
 import {watchFile,unwatchFile} from 'node:fs'
 import {writeFile} from 'node:fs/promises'
-import {ownerKey,userFolder,issueInvitation} from './invitations.mjs'
+import {ownerKey,userFolder,issueInvitation,invitationLifetime} from './invitations.mjs'
 import {classroom,localReady} from './classroom.mjs'
 import {demoUrl,reportPath} from '../src/invitation.ts'
 
@@ -14,23 +14,26 @@ const stop=join(userFolder,'stop')
 const log=join(userFolder,'class-status.txt')
 const time=ms=>new Date(ms).toLocaleString('zh-CN',{timeZone:'Asia/Hong_Kong',hour12:false})
 const limit=100
-const lifetime=24*60*60*1000
 
 async function open(){
   const key=await ownerKey()
-  if(!await localReady().catch(()=>false))throw Error('请先启动本机 AI，完成密钥输入，保持 8787 服务运行。')
+  if(!await localReady().catch(()=>false)){
+    if(!process.argv.includes('--preconnect'))throw Error('请先启动本机 AI，完成密钥输入，保持 8787 服务运行。')
+    console.log('先开通邀请。本机 AI 就绪前暂停报告提交，不占用额度。')
+  }
   let end=0,used=0
   function status(state){
     const description=state+' · 已提交 '+used+' / '+limit+' 次'+(end?' · 北京时间 '+time(end)+' 结束':'')
     console.log(description)
     return writeFile(log,description+'\n','utf8')
   }
-  const {server,activate}=classroom({limit,onUse:n=>{used=n;void status('内测中').catch(()=>{})}})
+  const {server,activate}=classroom({limit,ready:localReady,onUse:n=>{used=n;void status('内测中').catch(()=>{})}})
   // Bind before starting the tunnel. A second launch must not replace an active invitation.
   server.listen(8788,'127.0.0.1')
   await once(server,'listening')
   let expiry,stopping=false,origin,checking=false
-  const tunnel=spawn('cloudflared',['tunnel','--no-autoupdate','--url','http://127.0.0.1:8788'],{
+  const protocol=process.argv.includes('--http2')?['--protocol','http2']:[]
+  const tunnel=spawn('cloudflared',['tunnel','--no-autoupdate',...protocol,'--url','http://127.0.0.1:8788'],{
     windowsHide:true,stdio:['ignore','pipe','pipe'],
     env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,USERPROFILE:process.env.USERPROFILE,
       HOME:process.env.HOME,TEMP:process.env.TEMP,TMP:process.env.TMP}
@@ -78,16 +81,16 @@ async function open(){
     if(addr&&!origin)origin=addr[0]
     if(!origin||checking||stopping||!line.includes('Registered tunnel connection'))return
     checking=true
-    console.log('正在确认公网地址',origin,line.match(/protocol=\w+/)?.[0]||'',line.match(/location=\w+/)?.[0]||'')
+    console.log('正在确认公网地址',line.match(/protocol=\w+/)?.[0]||'',line.match(/location=\w+/)?.[0]||'')
     void activateReady()
   }
   function publish(){
     if(stopping)return
     clearTimeout(startup)
-    end=Date.now()+lifetime
+    end=Date.now()+invitationLifetime
     const invitation=issueInvitation(key,origin,end)
     activate(invitation)
-    expiry=setTimeout(()=>shutdown('24 小时内测已结束。'),lifetime)
+    expiry=setTimeout(()=>shutdown('内测已到期。'),end-Date.now())
     writeFile(link,invitation.url+'\n',{mode:0o600}).then(()=>{
       if(stopping)return
       console.log('把这个文件里的完整邀请链接发给同学',link)

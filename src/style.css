@@ -164,8 +164,7 @@ dialog::backdrop {background:#282c4866}
 .focus-task,.focus-task>label,.focus-summary {display:flex;align-items:center;gap:10px}
 .focus-task {justify-content:space-between;width:calc(100% - 40px);border-top:1px solid var(--line);padding:3px 0 5px;font-size:15px;color:var(--muted)}
 .focus-task>label {flex:1;align-self:stretch}
-.focus-task time {font-size:14px;color:var(--light);display:inline-flex;align-items:center;gap:4px}
-.focus-task time svg {width:14px;height:14px}
+.focus-task .task-size {font-size:14px;color:var(--light);display:inline-flex;align-items:center;gap:4px}
 .focus-task button {position:relative;color:var(--accent);font-weight:600;gap:5px;padding:0 6px;border-radius:12px}
 .focus-task button:hover {box-shadow:var(--near)}
 .focus-task button:active {box-shadow:var(--pressed)}
@@ -236,16 +235,11 @@ main.measure {max-width:870px}
 .sart-rules b {font-size:20px}
 .sart-rules strong {display:flex;align-items:center;gap:10px;font-size:20px}
 .sart-rules span {color:var(--ink)}
-.sart-mask {display:flex;align-items:center;gap:20px;margin:16px 0;border-bottom:1px solid var(--line);padding:4px 8px 15px}
-.sart-mask b {color:var(--ink)}
-.sart-mask .crossed {width:38px;height:38px;border-width:2px;flex-shrink:0}
-.sart-mask .crossed::after,.sart-mask .crossed::before {width:33px;height:2px}
 @media(max-width:660px) {
   .sart-rules>div {padding:14px;gap:3px 12px;grid-template-columns:80px 1fr}
   .sart-rules b {grid-row:span 2;font-size:17px}
   .sart-rules strong {font-size:17px;gap:6px}
   .sart-rules span {font-size:14px}
-  .sart-mask {padding:0 0 10px;gap:14px}
 }
 .instructions .actions,.passage .actions {padding-top:22px;border-top:1px solid var(--line);color:var(--muted)}
 .example-line,.reading-example {display:flex;align-items:center;justify-content:space-evenly;gap:12px;padding:28px 18px;margin:24px 0;box-shadow:var(--pressed);border-radius:24px}
@@ -255,42 +249,21 @@ kbd {font-family:inherit;font-size:15px;font-weight:500;box-shadow:var(--near);b
 .reading-feedback,.review {margin:14px 0 26px}
 .review {max-height:300px;overflow:auto}
 .review td:last-child {color:var(--accent)}
-.budget {display:inline-flex;align-items:center;gap:7px;font-size:14px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
-.measure .budget {margin-left:auto}
 .live .test-bar {position:absolute;top:0;left:0;right:0;color:var(--muted);font-size:14px;border:none;z-index:1;background:transparent}
 .live main {min-height:100svh;display:grid;place-items:center}
 .arena {height:100svh;width:100%;padding-bottom:72px;display:flex;align-items:center;justify-content:center;position:relative;color:var(--ink);user-select:none}
 .arena .search-grid {width:min(378px,80vw,calc(100svh - 255px))}
-.stimulus,.rest-clock,.exercise .symbols,.exercise .digit,.breath {position:relative}
+.stimulus,.breath {position:relative}
 .stimulus {display:grid;place-items:center}
 .stimulus.sart {width:148px;height:130px}
 .stimulus.two_back {width:90px;height:90px}
-.sweep-timer {
-  --sweep:0turn;--diameter:36px;position:absolute;pointer-events:none;
-  width:var(--diameter);height:var(--diameter);left:calc(100% + 8px);top:-6px;
-  color:var(--accent);border-radius:50%;border:2px solid color-mix(in srgb,currentColor 60%,transparent);
-  background:conic-gradient(color-mix(in srgb,currentColor 25%,transparent) var(--sweep),transparent 0);
-}
-.sweep-timer::before,.sweep-timer i {
-  content:"";position:absolute;bottom:50%;left:calc(50% - 1px);width:2px;height:50%;
-  background:currentColor;transform-origin:50% 100%;transform:rotate(var(--sweep));border-radius:2px;
-}
-.sweep-timer::after {content:"";position:absolute;inset:calc(50% - 2px);background:currentColor;border-radius:50%}
-.sweep-timer i {width:3px;left:calc(50% - 1.5px);background:linear-gradient(currentColor 28%,transparent 28%)}
-.sart .sweep-timer {left:100%;top:0}
-.search .sweep-timer,.flanker .sweep-timer,.exercise .symbols .sweep-timer {left:auto;right:0;top:auto;bottom:calc(100% + 8px)}
-.switch .sweep-timer {left:calc(50% + 82px);top:-58px}
 .exercise .symbols {min-height:0;margin:22px 0 14px}
-.exercise .symbols .sweep-timer {bottom:100%}
-@media(max-width:760px),(max-height:550px) {
-  .sweep-timer {--diameter:28px}
-  .switch .sweep-timer {left:calc(50% + 65px);top:-48px}
-}
+.exercise>progress {width:min(420px,90%)}
 .live-feedback {position:absolute;bottom:5svh;width:min(730px,90%);color:var(--ink)}
-.reaction,.keys,.scoreline,.scoreline span,.keys kbd,.verdict {display:flex;align-items:center;gap:8px}
+.reaction,.keys,.scoreline,.scoreline span,.keys button,.verdict {display:flex;align-items:center;gap:8px}
 .reaction {justify-content:center;min-height:48px;margin-bottom:16px}
 .keys {gap:12px;font-size:15px;color:var(--muted)}
-.keys kbd {min-width:58px;min-height:40px;justify-content:center;color:var(--ink)}
+.keys button {min-width:108px;min-height:46px;justify-content:center;color:var(--ink);padding:9px 18px;white-space:nowrap}
 .keys svg,.verdict svg {width:19px;height:19px}
 .keys [data-pressed=true] {box-shadow:var(--pressed)}
 .verdict {font-weight:600}
@@ -314,13 +287,8 @@ progress::-moz-progress-bar {background:var(--accent)}
 .instructions .progress-panel {margin:20px 0}
 .live .quiz {margin:76px auto 32px}
 .live .quiz>p {margin:16px 0}
-.prepare {font-size:36px;font-weight:600}
 .digit {font:500 78px/1 Arial,sans-serif}
-.crossed {position:relative;display:grid;place-items:center;width:82px;height:82px;border:4px solid;border-radius:50%}
-.crossed::after,.crossed::before {content:'';position:absolute;width:72px;height:4px;transform:rotate(45deg);background:currentColor}
-.crossed::after {transform:rotate(-45deg)}
-.point {background:currentColor;width:9px;height:9px;border-radius:50%}
-.watch {position:absolute;top:calc(50% + 65px);font-size:22px}
+.watch {position:absolute;top:calc(50% + 62px);font-size:18px;white-space:nowrap;color:var(--muted)}
 .arrows {display:flex;justify-content:center;align-items:center}
 .arrows svg {width:70px;height:70px;stroke-width:2.4}
 .example-line .arrows svg {width:38px;height:38px}
@@ -332,7 +300,6 @@ progress::-moz-progress-bar {background:var(--accent)}
 .rule {display:grid;grid-template-columns:1fr 1fr 1fr;width:min(740px,95vw);white-space:nowrap;text-align:center;align-items:center;font-size:26px}
 .rule div {position:relative;display:grid;place-items:center}
 .rule strong {font-size:30px;position:absolute;bottom:calc(100% + 20px)}
-.rest-clock {font:600 50px/1.3 "Segoe UI",sans-serif}
 .passage {margin:110px auto 60px}
 .passage>p {font-size:22px;line-height:2.1;color:var(--ink);text-align:justify}
 .quiz legend {padding:18px 0 22px;font-size:24px}
@@ -438,8 +405,6 @@ summary {padding:14px 0;min-height:48px;border-bottom:1px solid var(--line)}
 .breath {width:min(420px,86vw,max(200px,100svh - 390px));aspect-ratio:1;display:grid;place-items:center}
 .breath canvas {position:absolute;width:100%;height:100%;inset:0}
 .breath strong {position:relative;color:#124c52;font-size:24px}
-.breath-clock {display:flex;align-items:center;gap:10px;font-variant-numeric:tabular-nums;color:var(--muted)}
-.breath-clock .sweep-timer {--diameter:24px;position:relative;inset:auto}
 .symbols {font-size:34px}
 .number-grid {display:grid;grid-template-columns:repeat(4,minmax(50px,72px));gap:14px}
 .number-grid button {font-size:22px;height:66px;border-radius:16px;box-shadow:var(--near)}
@@ -510,16 +475,16 @@ summary {padding:14px 0;min-height:48px;border-bottom:1px solid var(--line)}
   .clear-admin span {display:inline}
   .reset-notice {margin-block:-10px}
   .live-feedback {bottom:3svh}
-  .keys {font-size:14px}
+  .keys {font-size:14px;gap:8px}
+  .keys button {font-size:14px;min-width:90px;padding:9px 12px}
+  .test-bar .test-controls {gap:4px}
+  .test-controls .subtle {padding-inline:6px}
   .test-bar {flex-wrap:wrap;gap:6px}
-  .test-bar .budget {font-size:13px}
   .test-bar .brand {font-size:16px}
   .live .test-bar>span:first-child {font-size:13px}
-  .live .test-bar .budget svg {display:none}
   .result-totals {gap:4px}
   .result-totals b {font-size:25px}
   .result-totals span {font-size:14px}
-  .measure .budget {margin-left:0}
   .wrap {width:calc(100% - 40px)}
   .top-inner {grid-template-columns:auto auto;padding:8px 0;row-gap:12px}
   .identity>button {height:58px}
@@ -597,8 +562,7 @@ summary {padding:14px 0;min-height:48px;border-bottom:1px solid var(--line)}
 @media(max-width:560px) {
   .focus-task {flex-direction:column;gap:0;padding:0 0 2px;border:0}
   .focus-task>label {gap:6px;font-size:14px;justify-content:center}
-  .focus-task time {font-size:13px}
-  .focus-task time svg {display:none}
+  .focus-task .task-size {font-size:13px}
   .focus-task button {width:100%;min-height:40px}
   .choose .goal>label {padding:9px 4px 5px}
   .choose .goal:nth-child(n) img {height:66px}
@@ -649,9 +613,9 @@ summary {padding:14px 0;min-height:48px;border-bottom:1px solid var(--line)}
 @media(max-height:500px) {
   .stimulus.sart {height:98px}
   .sart .digit {transform:scale(.8)}
-  .switch .sweep-timer {top:-35px}
 
   .keys,.verdict {font-size:13px}
+  .watch {top:calc(50% + 42px);font-size:14px}
   .rule strong {bottom:100%}
   .rule .digit {font-size:55px}
   .arena .search-grid {width:min(70vw,calc(100svh - 185px))}

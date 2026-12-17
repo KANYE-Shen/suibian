@@ -47,14 +47,14 @@ export function validInput(input){
         if(((i-1)%10<2)!==(condition==='watch'))return false
         if((condition==='match')!==(expected==='right'))return false
       }
-      if(answer!==null&&!answers.includes(answer))return false
-      if(ms!==null&&(!Number.isFinite(ms)||ms<=0||ms>420000))return false
+      if(answer!==null&&!answers.includes(answer)&&!(task==='sart'&&answer==='hold'))return false
+      if(ms!==null&&(!Number.isFinite(ms)||ms<=0||ms>Number.MAX_SAFE_INTEGER))return false
       if((answer===null&&ms!==null)||(task!=='reading'&&answer!==null&&ms===null))return false
       if(condition==='watch'){
         if(expected!==null||correct!==null||answer!==null)return false
       }else{
         if(condition==='stop'?expected!=='hold':!answers.includes(expected))return false
-        const verdict=expected==='hold'?answer===null:answer===expected
+        const verdict=answer===expected||(expected==='hold'&&answer===null)
         if(correct!==(condition==='start'?null:verdict))return false
       }
     }

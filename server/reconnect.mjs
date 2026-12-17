@@ -5,13 +5,13 @@ import {createInterface} from 'node:readline'
 import {readFile,writeFile} from 'node:fs/promises'
 import {watchFile,unwatchFile,readFileSync} from 'node:fs'
 import {join} from 'node:path'
-import {userFolder} from './invitations.mjs'
+import {userFolder,invitationLifetime} from './invitations.mjs'
 import {demoUrl,reportPath,verifyInvitation} from '../src/invitation.ts'
 import key from '../src/invite-public.json' with {type:'json'}
 
 const link=(await readFile(join(userFolder,'invite.txt'),'utf8')).trim()
 const current=link.startsWith(demoUrl+'#invite=')&&await verifyInvitation(new URL(link).hash.slice(8),key)
-if(!current||current.expires-Date.now()>86400000)throw Error('No active invitation')
+if(!current||current.expires-Date.now()>invitationLifetime)throw Error('No active invitation')
 const site=new URL(demoUrl).origin
 const gateway='http://127.0.0.1:8788'
 const stop=join(userFolder,'stop')

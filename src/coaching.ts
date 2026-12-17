@@ -7,13 +7,13 @@ type Analysis=ReturnType<typeof ruleReport>
 // A goal selects a drill only when the measurements have no clear priority.
 // The service never receives the user's initial goal.
 const goalTopics=['go','conflict','dense','match','shift','read'] as const
-const sizes=['3 轮 · 首轮 20 秒','24 行符号','顺序找出 16 个数字','6 组 · 每组 5 个数字','16 次分类','2 段短文']
+const sizes=['3 轮 · 时长自选','24 行符号','顺序找出 16 个数字','6 组 · 每组 5 个数字','16 次分类','2 段短文']
 export const drills=goalTopics.map((topic,id)=>({id,topic,name:activities[id],size:sizes[id]}))
 
 // Give the model the actual exercise and its observable feedback, never the
 // canned preview paragraphs. The user's original goal stays in the browser.
 const practice=[
-  '自然呼吸三轮。每轮后自评是否跟得上呼吸、走神后能否回来，时长随自评调整。',
+  '自然呼吸三轮。每轮时长由用户决定，结束后自评是否跟得上呼吸、走神后能否回来。',
   '在每行符号中找星形右边紧挨实心圆的组合。练完可核对漏看和误按。',
   '在打乱的方格中按顺序找数字，练完可核对错点次数。',
   '每组依次显示五个互不重复的数字，最后选倒数第二个。练的是随时更新最近两个数字的先后顺序。没有比较相同或不同的环节。练完可核对回忆是否准确。',
@@ -29,7 +29,7 @@ export function trainingContext(plan:ReturnType<typeof coaching>){
 
 // The local preview deliberately stays short. Scenario writing belongs to the model.
 const local:Record<keyof typeof matching.topics,[string,string]>={
-  go:['连续作答时，有几次需要按键却没赶上。','留意思绪飘开的时刻，再跟上一次自然呼气。'],
+  go:['连续作答时，有几次在该按空格的地方停了下来。','留意思绪飘开的时刻，再跟上一次自然呼气。'],
   pace:['同类题的反应用时有些起伏。','走神后，把注意力放回下一次自然呼吸。'],
   stop:['动作重复几次后，你更容易错过需要停手的例外。','看清星星右边一格再决定，练完对照误按和漏看。'],
   conflict:['两侧提示和目标冲突时，判断更容易受影响。','找到星星后只看右边一格，练完对照漏看和误按。'],

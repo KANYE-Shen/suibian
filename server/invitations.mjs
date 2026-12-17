@@ -7,6 +7,7 @@ import {demoUrl} from '../src/invitation.ts'
 
 // This key signs the class invitation only. No OpenAI credential is used by the sharing process.
 export const userFolder=join(process.env.LOCALAPPDATA||homedir(),'.suibian')
+export const invitationLifetime=48*60*60*1000
 const ownerFile=join(userFolder,'invite-signing.pem')
 const publicFile=new URL('../src/invite-public.json',import.meta.url)
 export async function ownerKey(){

@@ -1,76 +1,48 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { flushSync } from 'react-dom'
-import { Coffee, LogOut, RotateCcw } from 'lucide-react'
-import { meta, tasks, texts, trials, totalMs, type Form, type Passage, type Task, type Timed, type Trial } from './bank.ts'
-import { measure, type Observations, type Reading, type Response } from './scoring.ts'
-import { abandoned, breakDue, continueAfterSummary, interrupted, invalidate, misunderstood, nextTask, record, remaining, stutter, type Session } from './study.ts'
-import { beginMs, inputGuard, prepareMs, runClock, type Frame } from './timing.ts'
-import { Brand, Budget, Completed, Next, TaskGrid, useBudget } from './ui.tsx'
-import { Instructions, Review, Stimulus } from './stimuli.tsx'
-import { SweepTimer } from './SweepTimer.tsx'
-import {Cue,LiveFeedback,Result,useAnswer} from './Feedback.tsx'
+import {useEffect, useLayoutEffect, useRef, useState} from 'react'
+import {Coffee, LogOut, Pause, Play, RotateCcw} from 'lucide-react'
+import {tasks, texts, type Passage, type Task} from './bank.ts'
+import {correct, measure, type Observations, type Reading, type Response} from './scoring.ts'
+import {breakDue, continueAfterSummary, interrupted, invalidate, misunderstood, newDraft, nextTask, record, remaining, type Draft, type Session} from './study.ts'
+import {activeClock, keyFor, type ActiveClock, type Choice} from './timing.ts'
+import {Brand, Completed, Modal, Next, TaskGrid} from './ui.tsx'
+import {Instructions, Review, Stimulus} from './stimuli.tsx'
+import {Cue, LiveFeedback, Result, useAnswer} from './Feedback.tsx'
 
-function Rest({until,done}:{until:number;done:()=>void}){
-  const remaining=()=>Math.max(0,Math.ceil((until-Date.now())/1000))
-  const [seconds,tick]=useState(remaining)
-  useEffect(()=>{ const timer=setInterval(()=>tick(remaining()),200);return ()=>clearInterval(timer) },[until])
+function Rest({done}:{done:()=>void}){
   return <section className="centered">
     <Coffee size={52}/><h1>中场休息</h1>
-    <p>三项打勾。眼睛看远点，手指放个小假。</p>
-    <strong className="rest-clock">{Math.floor(seconds/60)}:{String(seconds%60).padStart(2,'0')}
-      {seconds>0 && <SweepTimer duration={meta.break_seconds*1000} until={until}/>}
-    </strong>
-    <Next onClick={done}>{seconds>0?'跳过休息':'进入后半程'}</Next>
+    <p>三项打勾。眼睛看远点，准备好了再继续。</p>
+    <Next onClick={done}>进入后半程</Next>
   </section>
 }
 
-function ReadingTask({passage,done,onFinal}:{passage:Passage;done:(d:Reading)=>void;onFinal:()=>void}) {
-  const [phase,show]=useState<'准备'|'开始'|'text'|'probe'|'quiz'>('准备')
-  const [index,move]=useState(0)
+type Advance=(draft:Draft,finished:boolean)=>void
+
+function ReadingTask({passage,data,advance,clock,practice}:{
+  passage:Passage;data:Reading;advance:Advance;clock:ActiveClock;practice:boolean
+}){
+  const read=data.paragraphMs.length
+  const isProbe=!practice&&tasks.reading.probe_after_paragraphs.filter(n=>read>=n).length>data.probes.length
+  const phase=isProbe?'probe':read<passage.paragraphs.length?'text':'quiz'
+  const index=phase==='quiz'?data.answers.length:read
   const [choice,set]=useState('')
-  const [ready]=useState(inputGuard)
-  const {verdict,respond}=useAnswer(phase+index)
-  const entered=useRef(0)
-  const record=useRef<Reading>({answers:[],answerMs:[],paragraphMs:[],probes:[]})
-  useEffect(()=>{
-    const first=setTimeout(()=>show('开始'),prepareMs)
-    const second=setTimeout(()=>show('text'),prepareMs+beginMs)
-    return ()=>{clearTimeout(first);clearTimeout(second)}
-  },[])
-  useLayoutEffect(()=>{
-    entered.current=performance.now()
-    window.scrollTo(0,0)
-  },[index,phase])
-  function advance() {
-    if(index<passage.paragraphs.length-1) {move(index+1);show('text')}
-    else {move(0);show('quiz')}
-  }
+  const {verdict,respond,accept,elapsed}=useAnswer(phase+index,clock)
+  useLayoutEffect(()=>{window.scrollTo(0,0)},[index,phase])
   function flip(){
-    if(!ready(performance.now(),entered.current))return
-    record.current.paragraphMs.push(performance.now()-entered.current)
-    if(passage !== texts('practice') && tasks.reading.probe_after_paragraphs.includes(index+1)) show('probe')
-    else advance()
+    if(accept())advance({id:'reading',data:{...data,paragraphMs:[...data.paragraphMs,elapsed()]}},false)
   }
-  const q=passage.questions[index]
-  const isProbe=phase==='probe'
+  const q=passage.questions[data.answers.length]
   function choose(value:string){
     if(isProbe){
-      if(!ready(performance.now(),entered.current))return
-      record.current.probes.push(value)
-      advance()
+      if(accept())advance({id:'reading',data:{...data,probes:[...data.probes,value]}},false)
       return
     }
+    const next={...data,answers:[...data.answers,value],answerMs:[...data.answerMs!,elapsed()]}
     if(respond(value===q.answer,()=>{
-      record.current.answers.push(value)
-      if(index===passage.questions.length-1){done(record.current);return}
-      set('');move(index+1)
-    })){
-      record.current.answerMs!.push(performance.now()-entered.current)
-      if(index===passage.questions.length-1)onFinal()
-      set(value)
-    }
+      set('')
+      advance({id:'reading',data:next},next.answers.length===passage.questions.length)
+    }))set(value)
   }
-  if(phase==='准备'||phase==='开始') return <div className="arena"><span className="prepare">{phase}</span></div>
   if(phase==='text')return <article className="passage">
     <h1>{passage.title}</h1><p>{passage.paragraphs[index]}</p>
     <progress aria-label="阅读进度" value={index} max={passage.paragraphs.length}/>
@@ -91,119 +63,122 @@ function ReadingTask({passage,done,onFinal}:{passage:Passage;done:(d:Reading)=>v
       <progress aria-label="作答进度" value={index+Number(!!verdict)} max={passage.questions.length}/>}
   </section>
 }
-function TimedTask({id,form,done,lag,onFinal}:{id:Timed;form:Form|'practice';done:(data:Response[],sequence:Trial[])=>void;lag:()=>void;onFinal:()=>void}){
-  const [frame,setFrame]=useState<Frame>({phase:'准备',index:-1})
-  const [list]=useState(()=>trials(form,id))
-  const hooks = useRef({done,lag,onFinal})
-  hooks.current = {done,lag,onFinal}
-  useLayoutEffect(()=>runClock(id,list,f=>flushSync(()=>setFrame(f)),
-    data=>hooks.current.done(data,list),()=>hooks.current.lag(),()=>hooks.current.onFinal()),[id,list])
-  const active=frame.phase==='题目'||frame.phase==='遮罩'
-  const visible=id==='sart'?tasks.sart.digit_ms:id==='two_back'?tasks.two_back.letter_ms:undefined
-  return <div className="arena" data-phase={frame.phase}>
-    <Cue verdict={frame.verdict}/>
-    <div className={'stimulus question-ink '+(active||frame.verdict?id:'')}>
-      <Stimulus frame={frame} t={list[frame.index]}/>
-      {active && <SweepTimer key={frame.index} duration={tasks[id].window_ms} visible={visible}/>}
-      {frame.phase==='重新开始记' && <SweepTimer duration={tasks.two_back.between_blocks_ms}/>}
-    </div>
-    <LiveFeedback id={id} seq={list} frame={frame}/>
+
+function ChoiceTask({draft,advance,clock}:{draft:Exclude<Draft,{id:'reading'}>;advance:Advance;clock:ActiveClock}){
+  const {id,sequence,data}=draft
+  const index=data.length
+  const item=sequence[index]
+  const [press,select]=useState<Choice>()
+  const {verdict,respond,accept,elapsed}=useAnswer(index,clock)
+  function commit(response:Response){
+    select(undefined)
+    advance({...draft,data:[...data,response]},index+1===sequence.length)
+  }
+  function choose(key:Choice){
+    if(!item.answer){
+      if(key==='next'&&accept())commit(null)
+      return
+    }
+    if(key==='next')return
+    const response={key,ms:elapsed()}
+    if(respond(correct(item,response),()=>commit(response)))select(key)
+  }
+  useEffect(()=>{
+    function keydown(e:KeyboardEvent){
+      if(clock.paused()||e.altKey||e.ctrlKey||e.metaKey||e.isComposing||e.shiftKey)return
+      const key=keyFor(id,e.code,!item.answer)
+      if(!key)return
+      if(e.target instanceof HTMLButtonElement&&!e.target.closest('.keys'))return
+      e.preventDefault()
+      if(!e.repeat)choose(key)
+    }
+    document.addEventListener('keydown',keydown)
+    return ()=>document.removeEventListener('keydown',keydown)
+  })
+  return <div className="arena" data-phase={verdict?'反馈':'题目'}>
+    <Cue verdict={verdict}/>
+    <div className={'stimulus question-ink '+id}><Stimulus t={item}/></div>
+    <LiveFeedback id={id} item={item} index={index} total={sequence.length} press={press} choose={choose} verdict={verdict}/>
   </div>
 }
 
-type Screen='intro'|'practice'|'review'|'formal'|'stopped'
+type Screen='intro'|'practice'|'review'|'formal'
 export function Assessment({session,save,exit,preview,practiced}:{session:Session;save:(s:Session)=>void;exit:()=>void;preview?:Task;practiced:(id:Task)=>void}){
-  const [screen,show]=useState<Screen>(preview?'practice':'intro')
+  const [screen,show]=useState<Screen>(preview?'practice':session.draft?'formal':'intro')
+  const [practice,setPractice]=useState(()=>preview?newDraft(preview,'practice'):undefined)
   const [demo,setDemo]=useState<Observations>()
-  const [stopped,setStopped]=useState('')
   const id=preview??nextTask(session)
   const options=remaining(session)
   function choose(selected:Task){save({...session,selected})}
-  const seconds=useBudget(!preview && id?session.deadline:undefined)
-  // The last response, not the end of its animation, determines whether the deadline was met.
-  const finalAt=useRef(0)
-  const expired=seconds===0&&!finalAt.current
-  function onFinal(){
-    const now=Date.now()
-    if(!session.deadline||now<=session.deadline)finalAt.current=now
-  }
+  const [clock]=useState(activeClock)
+  const [paused,setPaused]=useState(false)
   const live=screen==='formal'||screen==='practice'
-  const guard=useRef(false)
   const away=useRef(false)
-  function change(s:Screen) {show(s);window.scrollTo(0,0)}
+  // A blur during feedback may already have saved a new focus event.
+  const latest=useRef(session)
+  latest.current=session
+  function change(s:Screen){show(s);window.scrollTo(0,0)}
   function start(formal:boolean){
     if(!id)return
-    away.current=false
-    guard.current=false
-    if(formal) save({...session, active:id})
+    if(formal)save({...session,active:id,draft:newDraft(id,session.form)})
+    else setPractice(newDraft(id,'practice'))
     change(formal?'formal':'practice')
   }
-  function stop(reason:string,source=session){
-    if(guard.current||!id||!live) return
-    finalAt.current=0
-    guard.current=true
-    if(screen==='formal') save(invalidate(source,id,reason))
-    setStopped(reason);change('stopped')
+  function pause(){
+    if(!live)return
+    clock.pause()
+    setPaused(true)
   }
-  function done(data:Observations,sequence?:Trial[]){
-    if(guard.current||!id) return
-    const at=finalAt.current||Date.now()
-    finalAt.current=0
-    if(!preview && session.deadline && at>session.deadline)return
-    guard.current=true
-    if(screen==='practice'){practiced(id);setDemo(data);change('review');return}
-    const attempt=measure(session.form,id,data,sequence)
-    save(record(session,id,{...attempt,at}))
+  function resume(){
+    clock.resume()
+    setPaused(false)
+  }
+  function advance(draft:Draft,finished:boolean){
+    if(!finished){
+      if(screen==='practice')setPractice(draft)
+      else save({...latest.current,draft})
+      return
+    }
+    resume()
+    if(screen==='practice'){
+      practiced(draft.id)
+      setDemo(draft.data)
+      change('review')
+      return
+    }
+    const attempt=measure(session.form,draft.id,draft.data,draft.id==='reading'?undefined:draft.sequence)
+    save(record(latest.current,draft.id,{...attempt,selfPaced:true}))
     change('intro')
   }
-  function leave(){
-    if(live)stop(abandoned)
-    exit()
-  }
   useEffect(()=>{
-    if(!expired)return
-    if(session.active)save(invalidate(session,session.active,'达到 7 分钟时限'))
-    guard.current=true
-    change('intro')
-  },[expired])
-  useEffect(()=>{
-    if(!id||expired)return
+    if(!id)return
     function blur(){
       if(away.current||!id)return
       away.current=true
-      if(preview||screen==='practice'){stop(interrupted);return}
-      const phase=session.summary?'summary':session.restUntil?'break':screen
+      pause()
+      if(preview||screen==='practice')return
+      const phase=session.summary?'summary':session.resting?'break':screen
       const old=session.focusLosses??session.issues.filter(x=>x.reason===interrupted)
         .map(x=>({at:x.at,id:x.id,phase:'formal'}))
       const next={...session,focusLosses:[...old,{at:Date.now(),id:session.summary??id,phase}]}
-      if(live)stop(interrupted,next)
-      else save(next)
+      latest.current=next
+      save(next)
     }
     const focus=()=>{if(!document.hidden)away.current=false}
     const hidden=()=>{if(document.hidden)blur();else if(document.hasFocus())focus()}
-    const esc=(e:KeyboardEvent)=>{if(e.key==='Escape') stop(abandoned)}
-    const unload=()=>stop(abandoned)
+    const esc=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!clock.paused())pause()}
     window.addEventListener('blur',blur)
     window.addEventListener('focus',focus)
     document.addEventListener('visibilitychange',hidden)
-    document.addEventListener('keydown',esc)
-    window.addEventListener('pagehide',unload)
+    window.addEventListener('keydown',esc)
     return ()=>{
       window.removeEventListener('blur',blur)
       window.removeEventListener('focus',focus)
       document.removeEventListener('visibilitychange',hidden)
-      document.removeEventListener('keydown',esc)
-      window.removeEventListener('pagehide',unload)
+      window.removeEventListener('keydown',esc)
     }
   })
   function content(){
-    if(expired)return <section className="instructions">
-      <div className="eyebrow">本轮已结束 · 7 分钟</div><h1>已完成 {Object.keys(session.results).length} / 6 项</h1>
-      <p>已完成的项目会保留。未完成的项目不计错，可以另行补测。</p>
-      <TaskGrid session={session}/>
-      <div className="actions"><button className="subtle" onClick={exit}>回到首页</button>
-        <Next onClick={()=>save({...session,summary:undefined,restUntil:undefined,deadline:Date.now()+totalMs})}>另开一轮补测</Next></div>
-    </section>
     if(session.summary){
       const completed=session.summary
       const takeBreak=breakDue(session)
@@ -230,23 +205,30 @@ export function Assessment({session,save,exit,preview,practiced}:{session:Sessio
         <Next onClick={()=>save(continueAfterSummary(record(session,id,attempt)))}>已理解，保留记录</Next></div>
       </section>
     }
-    if(screen==='stopped')return <section className="centered">
-      <h1>本项已中断</h1><p>{stopped}。其他已完成的项目会保留。</p>
-      <Next onClick={()=>change('intro')}>重新开始本项</Next>
-    </section>
-    if(session.restUntil) return <Rest until={session.restUntil} done={()=>save({...session,restUntil:undefined})}/>
+    if(session.resting)return <Rest done={()=>save({...session,resting:undefined})}/>
     if(screen==='intro')return <Instructions id={id} options={options} choose={choose} start={()=>start(false)} proceed={()=>start(!preview)} reason={session.issues.filter(v=>v.id===id).at(-1)?.reason}/>
     if(screen==='review'&&demo)return <Review id={id} data={demo} repeat={()=>start(false)} preview={!!preview} proceed={preview?exit:()=>start(true)}/>
-    const form=screen==='formal'?session.form:'practice'
-    return id==='reading'?<ReadingTask passage={texts(form)} done={done} onFinal={onFinal}/>:
-      <TimedTask id={id} form={form} done={done} onFinal={onFinal} lag={()=>stop(stutter)}/>
+    const draft=screen==='practice'?practice:session.draft
+    if(!draft)return null
+    return draft.id==='reading'?<ReadingTask data={draft.data} advance={advance} clock={clock}
+      passage={texts(screen==='formal'?session.form:'practice')} practice={screen==='practice'}/>:
+      <ChoiceTask draft={draft} advance={advance} clock={clock}/>
   }
   return <div className={live?'testing live':'testing'}>
     <header className="test-bar">
       {live && id ? <span>{tasks[id].title} · {screen==='formal'?'正式':'练习'}</span>:<div><Brand/></div>}
-      <Budget seconds={seconds}/>
-      <button className="subtle" onClick={leave}><LogOut/>{preview?'退出试练':'退出评估'}</button>
+      <div className="test-controls">
+        {live&&<button className="subtle" onClick={pause}><Pause/>暂停</button>}
+        <button className="subtle" onClick={exit}><LogOut/>{preview?'退出试练':'退出评估'}</button>
+      </div>
     </header>
     <main key={session.summary??id}>{content()}</main>
+    {paused&&<Modal title="已暂停" close={resume}>
+      <p>回来后从这道题继续，休息时间不计入作答用时。</p>
+      <div className="actions">
+        <button className="subtle" onClick={exit}><LogOut/>{screen==='formal'?'保存并退出':'退出练习'}</button>
+        <button className="primary" onClick={resume}><Play/>继续作答</button>
+      </div>
+    </Modal>}
   </div>
 }

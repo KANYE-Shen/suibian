@@ -40,7 +40,7 @@ const seed=async(study,key=storageKey)=>{
 }
 try{
   await open(live?'https://kanye-shen.github.io/suibian-demo/':pathToFileURL('index.html').href)
-  assert.match(await page.locator('footer').innerText(),/2\.6/)
+  assert.match(await page.locator('footer').innerText(),/2\.7/)
   const art=()=>page.locator('.goal img').evaluateAll(images=>images.map(i=>i.src))
   const initial=await art()
   await click('个人报告')

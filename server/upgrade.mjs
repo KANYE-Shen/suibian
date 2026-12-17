@@ -5,7 +5,7 @@ import {once} from 'node:events'
 import {setTimeout as delay} from 'node:timers/promises'
 import {readFile,stat,writeFile} from 'node:fs/promises'
 import {watchFile,unwatchFile,writeFileSync} from 'node:fs'
-import {userFolder} from './invitations.mjs'
+import {userFolder,invitationLifetime} from './invitations.mjs'
 import {classroom,localReady} from './classroom.mjs'
 import {demoUrl,reportPath,verifyInvitation} from '../src/invitation.ts'
 import {openRoute} from '../src/classRoute.ts'
@@ -26,7 +26,7 @@ export function readUsage(text,expires,state){
 async function main(){
   const link=(await readFile(join(userFolder,'invite.txt'),'utf8')).trim()
   const invite=link.startsWith(demoUrl+'#invite=')&&await verifyInvitation(new URL(link).hash.slice(8),key)
-  if(!invite||invite.expires-Date.now()>86400000)throw Error('邀请未生效或已到期。')
+  if(!invite||invite.expires-Date.now()>invitationLifetime)throw Error('邀请未生效或已到期。')
   const {expires,proof}=invite
   const gateway='http://127.0.0.1:8788'
   const marker='upgrade '+expires
@@ -39,7 +39,7 @@ async function main(){
   }
   let used=0,closing=false
   const status=state=>writeFileSync(log,line(state,used,expires)+'\n','utf8')
-  const {server,activate}=classroom({onUse:n=>{used=n;status('内测中')}})
+  const {server,activate}=classroom({ready:localReady,onUse:n=>{used=n;status('内测中')}})
   if(!process.argv.includes('--resume')){
     const replacement=await openRoute(invite,route)
     if(!replacement)throw Error('先准备已验签的备用通道。')
@@ -78,7 +78,7 @@ async function main(){
     watchFile(stop,{interval:1000},()=>shutdown(stopped))
     process.on('SIGINT',()=>shutdown(stopped))
     process.on('SIGTERM',()=>shutdown(stopped))
-    expiry=setTimeout(()=>shutdown('24 小时内测已结束。'),expires-Date.now())
+    expiry=setTimeout(()=>shutdown('内测已到期。'),expires-Date.now())
     console.log(line('已接管',used,expires))
   }catch(e){shutdown(stopped);throw e}
 }

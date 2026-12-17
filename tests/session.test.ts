@@ -1,8 +1,25 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ids } from '../src/bank.ts'
-import { inputGuard } from '../src/timing.ts'
+import { activeClock, inputGuard, keyFor } from '../src/timing.ts'
 import { complete, emptyStudy, nextTask, ongoing, readStudy, record, startSession, updateSession } from '../src/study.ts'
+
+test('没有整轮时限，只有主动作答的时间计入反应时',()=>{
+  assert.equal('deadline' in startSession('A',0,[],'',false),false)
+  let t=1500
+  const clock=activeClock(()=>t)
+  clock.pause()
+  t+=900000
+  clock.pause()
+  assert.equal(clock.now(),1500)
+  clock.resume()
+  t+=500000
+  assert.equal(clock.now(),501500)
+  assert.equal(keyFor('sart','Enter'),'hold')
+  assert.equal(keyFor('sart','Space'),'press')
+  assert.equal(keyFor('two_back','Enter',true),'next')
+  assert.equal(keyFor('two_back','ArrowLeft',true),undefined)
+})
 
 test('刚换题和连击不计作答，停下后可正常作答',()=>{
   const accept=inputGuard()

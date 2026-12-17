@@ -55,6 +55,24 @@ test('当前报告的逐题输入和统计一致，排除身份信息、自由�
   assert.ok(validInput(older))
   assert.deepEqual(summarize(older).groups.slice(0,2).map(g=>g.total),[30,6])
 })
+test('自由作答保留超过七分钟的单题用时，主动停手不属于超时',async()=>{
+  const x=reportInput(simulateSession())!
+  const hold=x.rows.find(r=>r.condition==='stop')!
+  const go=x.rows.find(r=>r.condition==='go')!
+  Object.assign(hold,{answer:'hold',correct:true,ms:520001})
+  Object.assign(go,{answer:'hold',correct:false,ms:650100})
+  assert.ok(validInput(x))
+  assert.equal(summarize(x).groups.find(g=>g.key==='go')!.timeouts,0)
+  const model=await buildModelRequest(x)
+  assert.deepEqual(JSON.parse(model.body.input).rows,x.rows)
+  for(const ms of [0,-1,Infinity,NaN,Number.MAX_SAFE_INTEGER+1]){
+    hold.ms=ms
+    assert.ok(!validInput(x))
+  }
+  hold.ms=500
+  x.rows.find(r=>r.task==='flanker')!.answer='hold'
+  assert.ok(!validInput(x))
+})
 test('随机生成按真实计分流程，汇总与逐题相符，风格和分数随样本变化',()=>{
   const variants=new Set()
   for(let i=0;i<40;i++){

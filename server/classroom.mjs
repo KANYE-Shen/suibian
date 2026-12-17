@@ -3,6 +3,7 @@ import {timingSafeEqual} from 'node:crypto'
 import {demoUrl,reportPath} from '../src/invitation.ts'
 import {summarize,validReport} from '../src/ai.ts'
 import {validInput} from './report.mjs'
+import {invitationLifetime} from './invitations.mjs'
 
 const site=new URL(demoUrl).origin
 const local='http://127.0.0.1:8787'
@@ -17,7 +18,7 @@ async function localReport(input,signal){
     headers:{Origin:local,'Content-Type':'application/json'},body:JSON.stringify(input)})
 }
 
-export function classroom({limit=100,send=localReport,onUse=()=>{}}={}){
+export function classroom({limit=100,send=localReport,onUse=()=>{},ready}={}){
   let used=0,pending=0,invite
   if(!Number.isInteger(limit)||limit<1||limit>100)throw Error('内测次数须在 1 到 100 之间。')
   const server=createServer({requestTimeout:15000,headersTimeout:10000},async(req,res)=>{
@@ -42,6 +43,8 @@ export function classroom({limit=100,send=localReport,onUse=()=>{}}={}){
       return reply(403,{error:'expired'})
     if(Date.now()>=invite.expires)return reply(410,{error:'expired'})
     if(req.headers['content-type']!=='application/json')return reply(415,{error:'input'})
+    // Fail the browser's empty probe before it sends a user's answers.
+    if(ready&&!await ready().catch(()=>false))return reply(503,{error:'offline'})
     let input
     try{
       const chunks=[]
@@ -78,7 +81,7 @@ export function classroom({limit=100,send=localReport,onUse=()=>{}}={}){
     finally{pending--}
   })
   function activate({proof,expires},alreadyUsed=0){
-    if(invite||!proof||!Number.isSafeInteger(expires)||expires>Date.now()+86400000)
+    if(invite||!proof||!Number.isSafeInteger(expires)||expires>Date.now()+invitationLifetime)
       throw Error('请检查邀请有效期。')
     if(!Number.isInteger(alreadyUsed)||alreadyUsed<0||alreadyUsed>limit)throw Error('内测次数异常。')
     used=alreadyUsed

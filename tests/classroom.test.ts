@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {generateKeyPairSync} from 'node:crypto'
 import {once} from 'node:events'
-import {issueInvitation} from '../server/invitations.mjs'
+import {issueInvitation,invitationLifetime} from '../server/invitations.mjs'
 import {classroom} from '../server/classroom.mjs'
 import {readUsage} from '../server/upgrade.mjs'
 import {reportInput} from '../src/ai.ts'
@@ -30,6 +30,18 @@ test('只有签过名的有效邀请才能指定接收作答的地址',async()=>
   assert.throws(()=>issueInvitation(pair.privateKey,'https://unrelated.example',invite.expires))
 })
 
+test('新邀请在 48 小时内有效，网关和网页使用同一到期时间',async()=>{
+  const now=Date.now()
+  assert.equal(invitationLifetime,48*3600000)
+  const next=issueInvitation(pair.privateKey,domain,now+invitationLifetime)
+  const token=next.url.split('#invite=')[1]
+  const key=pair.publicKey.export({format:'jwk'})
+  assert.equal((await verifyInvitation(token,key,next.expires-1))?.expires,next.expires)
+  assert.equal(await verifyInvitation(token,key,next.expires),null)
+  assert.doesNotThrow(()=>classroom().activate(next))
+  assert.throws(()=>classroom().activate({...next,expires:Date.now()+invitationLifetime+60000}))
+})
+
 test('内测备用连接仅限原邀请，不能更换来源、期限、域名或篡改密文',async()=>{
   const active={origin:domain,proof:invite.proof,expires:invite.expires}
   const recovery='https://backup-only.trycloudflare.com'
@@ -43,8 +55,8 @@ test('内测备用连接仅限原邀请，不能更换来源、期限、域名�
   await assert.rejects(sealRoute(active,'https://unrelated.example'),/Invalid/)
 })
 
-async function setup(limit:number,send:Function,expires=invite.expires,alreadyUsed=0){
-  const {server,activate}=classroom({limit,send})
+async function setup(limit:number,send:Function,expires=invite.expires,alreadyUsed=0,ready?:()=>Promise<boolean>){
+  const {server,activate}=classroom({limit,send,ready})
   activate({...invite,expires},alreadyUsed)
   server.listen(0,'127.0.0.1')
   await once(server,'listening')
@@ -95,6 +107,21 @@ test('网关交接只认原期限与最终次数，拒绝陌生模拟资料，�
     assert.equal((await post({...input,extra:{simulationId:'cs-lecture'}})).status,200)
     assert.equal((await post()).status,429)
     assert.equal(calls,1)
+  }finally{server.close()}
+})
+
+test('重启后同一链接等本机密钥就绪，等待时拒收作答并保留额度',async()=>{
+  let available=false,requests=0
+  const {server,post}=await setup(1,async()=>{requests++;return Response.json(answer)},invite.expires,0,async()=>available)
+  try{
+    assert.equal((await post({})).status,503)
+    assert.equal((await post()).status,503)
+    assert.equal(requests,0)
+    available=true
+    assert.equal((await post({})).status,400)
+    assert.equal((await post()).status,200)
+    assert.equal(requests,1)
+    assert.equal((await post()).status,429)
   }finally{server.close()}
 })
 
