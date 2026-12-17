@@ -19,7 +19,7 @@ export function measurements(input:ReportInput):AnalysisInput{
     const group=groups[condition]
     group.n++
     if(correct)group.hit++
-    else if(answer===null||condition==='go')group.miss++
+    else if(answer===null)group.miss++
     if(ms===null)continue
     if(row.task==='reading'){reading.push(ms);continue}
     pressed.push(ms)
@@ -121,8 +121,7 @@ function exampleTrial({rows}:ReportInput,finding:Finding,summary:ReturnType<type
     dense:'图形较密',match:'字母与前两位相同',read:'读完短文后',
   } as Record<string,string>)[example.condition]??conditions[example.condition]+'时'
   const fact=answer===null?expected==='hold'?'你按要求停住了。':task==='reading'?'这题没有作答。':'你没在时限内回应。':
-    answer==='hold'?when+(correct?'你选择了停手。':'你选择了停手，正确操作是按空格。'):
-    expected==='hold'?when+'你按了空格。':
+    expected==='hold'?when+'你按了键。':
     correct?when+'你答对了。':when+'你选了'+(keys[answer]??answer)+'，正确答案是'+(keys[expected!]??expected)+'。'
   const next=rows[rows.indexOf(example)+1]
   return {row:example,next:next?.task===task&&next.correct!==null?next:null,

@@ -9,7 +9,7 @@ import {useReports} from './useReports.ts'
 import {Training} from './Training.tsx'
 import {accountOf,beginAssessment,dateKey} from './account.ts'
 import {CheckIn,Checkout,UnlockButton,WalletButton} from './AccountUI.tsx'
-import {ids,type Task} from './bank.ts'
+import {ids,totalMs,type Task} from './bank.ts'
 import {adminStorageKey, emptyStudy, ongoing, readStudy, startSession, storageKey, updateSession, type Study} from './study.ts'
 
 function load(key:string){
@@ -166,8 +166,10 @@ function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Ta
     {tab==='home'?<Home key={homeKey} study={study} go={go} admin={admin} tried={tried} draft={draft}
       rewards={!admin&&<CheckIn inline study={study} save={save} close={()=>open('rewards')}/>}
       unlock={unlock} notice={backup?<ResetNotice undo={undoClear} close={()=>setBackup(undefined)}/>:undefined}
-      setDraft={next=>{setBackup(undefined);setDraft(next)}} resume={()=>test(true)}
-      tryTask={id=>{setBackup(undefined);tryTask(id);window.scrollTo(0,0)}}
+      setDraft={next=>{setBackup(undefined);setDraft(next)}} resume={()=>{
+      if(current&&!current.deadline)save(updateSession(study,{...current,deadline:Date.now()+totalMs,restUntil:undefined}))
+      test(true)
+    }} tryTask={id=>{setBackup(undefined);tryTask(id);window.scrollTo(0,0)}}
       begin={s=>{setDraft(undefined);save(beginAssessment(study,s));test(true);window.scrollTo(0,0)}}/>:
       tab==='report'?<Report key={guests?'guests':'owner'} study={study} reports={reports} go={go} admin={admin}
         initialIndex={returnIndex} train={(goal,index)=>{go('train');setPractice({goal,index,guest:guests})}}

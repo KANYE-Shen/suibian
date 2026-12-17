@@ -87,7 +87,7 @@ export function analyzeLocal(input:AnalysisInput){
   ].map(v=>keyMs===null||v===null||!Number.isFinite(v)?null:Math.round(100*v))
   const labels=axisLabels
   const explanations=[
-    '该按空格时答对 '+fraction(go)+'，方向键任务作答 '+(n-misses)+'/'+n+'，阅读答对 '+fraction(read)+'。三项分别占 50%、30%、20%。',
+    '数字漏按 '+go.miss+' 次，方向键任务超时 '+misses+' 次，阅读答对 '+fraction(read)+'。三项分别占 50%、30%、20%。',
     stable.length<2?'至少需要两组各有四次正确反应。':'在 '+stable.length+' 组可比条件中，反应时间的相对波动中位数为 '+(cv!*100).toFixed(1)+'%。波动越小、答得越准，指数越高。',
     '该停时停住 '+fraction(stop)+'，该按时按下 '+fraction(go)+'。两项都做好，指数才会高。',
     '冲突箭头答对 '+fraction(conflict)+'，比一致条件'+cost(same,conflict)+'。密集搜索答对 '+fraction(dense)+'。两项还比较了不同难度的正确反应用时。',

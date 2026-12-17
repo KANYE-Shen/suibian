@@ -4,6 +4,7 @@ import { goals } from './bank.ts'
 import { complete, dateText, sameDay, type Study } from './study.ts'
 import { activities, practiceTips } from './report.ts'
 import { AsideLine, Back, GoalArt, Goals, Heading, Modal, Next } from './ui.tsx'
+import { SweepTimer } from './SweepTimer.tsx'
 import { Breath } from './Breath.tsx'
 import { Cue, useAnswer } from './Feedback.tsx'
 import { canTrain } from './account.ts'
@@ -19,29 +20,33 @@ function shuffle<T>(input:T[]) {
 }
 type End = (result:string,note?:string)=>void
 function Breathe({end}:{end:End}) {
-  const [round,set]=useState(1)
+  const [round,set]=useState(1), [length,duration]=useState(20)
   const [running,play]=useState(true)
-  const [reflections,reflect]=useState<string[]>([])
-  function rate(note:string){
-    const notes=[...reflections,note]
-    if(round===3)return end('自然呼吸 3 轮',notes.join(' / '))
-    reflect(notes)
-    set(round+1)
-    play(true)
+  const total=useRef(0)
+  useEffect(()=>{
+    if(!running)return
+    const timer=setTimeout(()=>play(false),length*1000)
+    return ()=>clearTimeout(timer)
+  },[running,length])
+  function rate(step:number){
+    total.current+=length
+    if(round===3) return end('自然呼吸 3 轮，共 '+total.current+' 秒')
+    const next=Math.max(10,length+step)
+    set(round+1);duration(next);play(true)
   }
   return <section className="centered exercise breathing">
     <span className="eyebrow">第 {round} 轮 / 3</span>
-    {running?<><h2>自然呼吸</h2><Breath/>
-      <p>按舒服的节奏呼吸，留意鼻尖或胸腹的感觉。</p>
-      <Next onClick={()=>play(false)}>完成本轮</Next></>
+    {running?<><h2>自然呼吸</h2><Breath seconds={length}/>
+      <p>按舒服的节奏呼吸，留意鼻尖或胸腹的感觉。</p></>
     :<><h2>这段时间感觉如何？</h2>
       <div className="tools">
-        {['能跟上呼吸','走神后回来了','有点难跟上'].map(v=>
-          <button className="secondary" key={v} onClick={()=>rate(v)}>{v}</button>)}
+        <button className="secondary" onClick={()=>rate(5)}>能跟上呼吸</button>
+        <button className="secondary" onClick={()=>rate(0)}>走神后回来了</button>
+        <button className="secondary" onClick={()=>rate(-5)}>有点难跟上</button>
       </div></>}
   </section>
 }
-function Filter({end}:{end:End}){
+function Filter({end,pace}:{end:End;pace:number}){
   const [rows]=useState(()=>shuffle([...Array(8).fill(true),...Array(16).fill(false)]).map(target=>{
     const symbols=['◆','■','▲','●']
     const field=Array.from({length:9},()=>symbols[pick(4)])
@@ -57,29 +62,26 @@ function Filter({end}:{end:End}){
     respond(pressed===rows[i].target,()=>{
       if(rows[i].target&&!pressed)misses.current++
       if(!rows[i].target&&pressed)extra.current++
-      if(i===rows.length-1)end('漏掉 '+misses.current+' / 8，误按 '+extra.current+' / 16')
+      if(i===rows.length-1)end('每组限时 '+pace+' 毫秒，漏掉 '+misses.current+' / 8，误按 '+extra.current+' / 16')
       else set(i+1)
-    })
+    },!pressed)
   }
   useEffect(()=>{
+    if(verdict)return
     const key=(e:KeyboardEvent)=>{
-      if(!['Space','Enter','NumpadEnter'].includes(e.code)||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||e.isComposing)return
-      if(e.target instanceof HTMLButtonElement&&!e.target.closest('.keys'))return
+      if(e.code!=='Space'||e.altKey||e.ctrlKey||e.metaKey||e.isComposing)return
       e.preventDefault()
-      if(!e.repeat)answer(e.code==='Space')
+      if(!e.repeat)answer(true)
     }
     window.addEventListener('keydown',key)
-    return ()=>window.removeEventListener('keydown',key)
-  })
+    const timer=setTimeout(()=>answer(false),pace)
+    return ()=>{clearTimeout(timer);window.removeEventListener('keydown',key)}
+  },[i,pace,verdict])
   return <section className="centered exercise">
     <Cue verdict={verdict}/>
     <h2>找到相邻的 ★ ●</h2>
-    <div className="symbols question-ink">{rows[i].text}</div>
-    <div className="keys">
-      <button className="secondary" onClick={()=>answer(true)}>找到了 · 空格</button>
-      <button className="secondary" onClick={()=>answer(false)}>没有 · 回车</button>
-    </div>
-    <progress aria-label="作答进度" value={i+Number(!!verdict)} max={rows.length}/>
+    <div className="symbols question-ink">{rows[i].text}{!verdict&&<SweepTimer key={i} duration={pace}/>}</div>
+    <button className="secondary" onClick={()=>answer(true)}>空格 找到了</button>
   </section>
 }
 function Find({end}:{end:End}){
@@ -103,12 +105,18 @@ function Find({end}:{end:End}){
     <p>从左上角开始，按区域依次扫视。</p>
   </section>
 }
+const digitMs=950
 function Update({end}:{end:End}){
   const [seq]=useState(()=>Array.from({length:6},()=>shuffle([1,2,3,4,5,6,7,8,9]).slice(0,5)))
   const [i,row]=useState(0), [j,pos]=useState(0)
   const [hits,count]=useState(0)
-  const {verdict,respond,accept}=useAnswer(i+'-'+j)
+  const {verdict,respond}=useAnswer(i+'-'+j)
   const [selected,select]=useState<number>()
+  useEffect(()=>{
+    if(j===5)return
+    const timer=setTimeout(()=>pos(j+1),digitMs)
+    return ()=>clearTimeout(timer)
+  },[j])
   function choose(n:number){
     const ok=n===seq[i][3]
     if(respond(ok,()=>{
@@ -122,10 +130,7 @@ function Update({end}:{end:End}){
     <span>第 {i+1} 组 / 6</span>
     <h2 className="question-ink">{j!==5?'记住最后两个数字':'倒数第二个数字是？'}</h2>
     {j===5?<div className="number-grid recall">{[1,2,3,4,5,6,7,8,9].map(n=>
-      <button key={n} className={n===selected?'chosen':''} onClick={()=>choose(n)}>{n}</button>)}</div>:<>
-      <b className="digit">{seq[i][j]}</b>
-      <Next onClick={()=>{if(accept())pos(j+1)}}>{j===4?'开始回忆':'下一个数字'}</Next>
-    </>}
+      <button key={n} className={n===selected?'chosen':''} onClick={()=>choose(n)}>{n}</button>)}</div>:<b className="digit">{seq[i][j]}<SweepTimer key={j} duration={digitMs}/></b>}
   </section>
 }
 function Sort({end}:{end:End}) {
@@ -179,17 +184,17 @@ const asides=[
 ]
 const descriptions=[
   '圆变大时吸气，变小时呼气。',
-  '判断星星右边是否紧挨圆点。',
+  '星星右边紧挨圆点时按空格。',
   '按顺序点出 1 到 16。',
   '记住数字，选出倒数第二个。',
   '按提示判断形状或填充。',
   '每读完一段，用一句话复述。',
 ]
 const directions=[
-  '共 3 轮，每轮练多久由你决定。感觉合适时点「完成本轮」。',
-  '共 24 行。星星右边紧挨实心圆（★ ●）时按空格，否则按回车。',
+  '从 20 秒开始，做 3 轮。每轮结束时根据感受调整下一轮长度。',
+  '每行都有一颗星。仅当星星右边紧挨着实心圆（★ ●）时，按一次空格。共 24 行。',
   '从 1 到 16 依次点击数字。试着每次都从同一区域开始查找。',
-  '看清后点「下一个数字」，每组看完 5 个数字后选出倒数第二个。共 6 组。',
+  '每组依次出现 5 个数字，结束后选出倒数第二个数字。共 6 组。',
   '每次先读提示，再按形状或填充方式选择。共 16 题。',
   '阅读两段短文，每段结束后用一句话复述。',
 ]
@@ -222,9 +227,11 @@ export function Training({study,save,home,admin,practice}:{study:Study;save:(s:S
     play(false)
     setResult(result)
   }
+  const recent=logs.filter(log=>log.goal===goal).slice(-2)
+  const pace=recent.length===2 && recent.every(x=>x.result.includes('漏掉 0 / 8，误按 0 / 16'))?1400:1800
   if(live) return <main className="wrap training" onKeyDown={e=>{if(e.repeat&&e.target instanceof HTMLButtonElement)e.preventDefault()}}>
     <Back action={()=>play(false)}>退出练习</Back>
-    {[<Breathe end={end}/>,<Filter end={end}/>,<Find end={end}/>,<Update end={end}/>,<Sort end={end}/>,<Retell end={end} n={logs.filter(log=>log.goal===goal).length}/>][goal]}
+    {[<Breathe end={end}/>,<Filter end={end} pace={pace}/>,<Find end={end}/>,<Update end={end}/>,<Sort end={end}/>,<Retell end={end} n={logs.filter(log=>log.goal===goal).length}/>][goal]}
   </main>
   if(practice)return <main className="wrap centered training">
     <Heading>{activities[goal]}</Heading>

@@ -1,5 +1,5 @@
-import { ids, trials, type Form, type Source, type Task, type Timed, type Trial } from './bank.ts'
-import type { Attempt, Reading, Response } from './scoring.ts'
+import { ids, meta, totalMs, type Form, type Task } from './bank.ts'
+import type { Attempt } from './scoring.ts'
 import type { Account, Ticket } from './account.ts'
 import type { AiReport } from './ai.ts'
 
@@ -7,12 +7,8 @@ export const storageKey = 'suibian.focus-zh-1.0'
 export const adminStorageKey = storageKey+'.admin'
 export const interrupted = '切出页面'
 export const abandoned = '中途退出'
+export const stutter = '设备有卡顿'
 export const misunderstood = '规则没理解'
-export type Draft = {id:'reading';data:Reading} | {id:Timed;sequence:Trial[];data:Response[]}
-export function newDraft(id:Task,form:Source):Draft {
-  return id==='reading'?{id,data:{answers:[],answerMs:[],paragraphMs:[],probes:[]}}:
-    {id,sequence:trials(form,id),data:[]}
-}
 export type Issue = { id: Task; reason: string; at: number; attempt?: Attempt }
 export interface Session {
   simulationId?: string
@@ -28,14 +24,14 @@ export interface Session {
   energy: string
   changed: boolean
   start: number
+  deadline?: number
   completed?: number
   results: Partial<Record<Task, Attempt>>
   selected?: Task
   active?: Task
-  draft?: Draft
   pending?: {id: Task; attempt: Attempt}
   summary?: Task
-  resting?: boolean
+  restUntil?: number
   breakTaken?: boolean
   issues: Issue[]
   post: string[]
@@ -60,7 +56,7 @@ export function ongoing(study: Study) {
 }
 export function complete(study: Study) { return study.series.filter(s => s.completed) }
 export function startSession(form: Form, goal: number, week: string[], energy: string, changed: boolean, start=Date.now()): Session {
-  return {form, goal, week, energy, changed, start, results: {}, issues: [], post: [], focusLosses:[]}
+  return {form, goal, week, energy, changed, start, deadline:start+totalMs, results: {}, issues: [], post: [], focusLosses:[]}
 }
 export function remaining(s:Session) { return ids.filter(id=>!s.results[id]) }
 export function nextTask(s: Session) {
@@ -77,20 +73,20 @@ export function updateSession(study: Study, session: Session): Study {
 export function record(s: Session, id: Task, attempt: Attempt): Session {
   const results={...s.results,[id]:attempt}
   const completed=ids.every(t=>results[t])?attempt.at:undefined
-  return {...s,selected:undefined,active:undefined,draft:undefined,pending:undefined,results,completed,summary:completed?undefined:id}
+  return {...s,selected:undefined,active:undefined,pending:undefined,results,completed,summary:completed?undefined:id}
 }
 export function breakDue(s:Session) {
   return !s.breakTaken && Object.keys(s.results).length===3
 }
 export function continueAfterSummary(s:Session):Session {
-  if(breakDue(s))return {...s,summary:undefined,breakTaken:true,resting:true}
+  if(breakDue(s))return {...s,summary:undefined,breakTaken:true,restUntil:Date.now()+meta.break_seconds*1000}
   return {...s,summary:undefined}
 }
 export function invalidate(s: Session, id: Task, reason: string) {
   const results = {...s.results}
   const attempt = results[id] ?? (s.pending?.id === id ? s.pending.attempt : undefined)
   delete results[id]
-  return {...s, selected:id, active: undefined, draft:undefined, pending: undefined, summary:undefined, results, issues: [...s.issues, {id, reason, at: Date.now(), attempt}]}
+  return {...s, selected:id, active: undefined, pending: undefined, summary:undefined, results, issues: [...s.issues, {id, reason, at: Date.now(), attempt}]}
 }
 export function readStudy(key=storageKey): Study {
   const raw = localStorage.getItem(key)
@@ -107,8 +103,7 @@ export function readStudy(key=storageKey): Study {
     localStorage.setItem(key,JSON.stringify(updated))
     return updated
   }
-  // Older, timed attempts did not store a per-question checkpoint.
-  if (current?.active && current.draft?.id!==current.active) {
+  if (current?.active) {
     const updated = updateSession(study, invalidate(current, current.active, abandoned))
     localStorage.setItem(key, JSON.stringify(updated))
     return updated

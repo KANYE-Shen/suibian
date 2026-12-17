@@ -40,7 +40,7 @@ export const dimensions: Dimension[] = [
       ['aAbsentMs','稀疏无 T · 中位数','ms'],['bAbsentMs','密集无 T · 中位数','ms'],
       ['aTimeout','稀疏有 T · 超时',16],['bTimeout','密集有 T · 超时',16],
       ['aAbsentTimeout','稀疏无 T · 超时',16],['bAbsentTimeout','密集无 T · 超时',16]],
-    explain:'稀疏为 8 个字形，密集为 16 个。漏找和误报只计按错。只用有 T 且答对的题算时间差。'},
+    explain:'稀疏为 8 个字形，密集为 16 个。漏找和误报只计按错，超时另列。只用有 T 且答对的题算时间差。'},
   {name:'工作记忆更新',id:'two_back',main:'match',higher:['match','different'],lower:[],
     fields:[['match','相同 · 答对',16],['different','不同 · 答对',32],['balanced','两类正确率均值','%'],['matchTimeout','相同 · 超时',16],['diffTimeout','不同 · 超时',32]],
     explain:'两类正确率各占一半。只按“不同”最多得到 50%。每组前两位不计分。'},
@@ -77,7 +77,7 @@ export function sartCounts(s:Session) {
 export function consistent(id:Task,sessions:Session[]) {
   return new Set(sessions.map(s=>{
     const attempt=s.results[id]!
-    return (attempt.selfPaced?'自由作答':'原规则')+(attempt.version??(id==='sart'?sartCounts(s).omission:'original'))
+    return attempt.version??(id==='sart'?sartCounts(s).omission:'original')
   })).size===1
 }
 function memoryCounts(s:Session){

@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { mkdir, readFile } from 'node:fs/promises'
 import { ids, forms, tasks, texts, trials, goals, feedbackMs } from '../src/bank.ts'
 import { storageKey, adminStorageKey } from '../src/study.ts'
+import { prepareMs, beginMs } from '../src/timing.ts'
 
 const browser = await chromium.launch({channel:process.env.BROWSER || 'chrome',headless:true})
 const page = await browser.newPage({viewport:{width:1366,height:820}})
@@ -29,17 +30,14 @@ async function alternateTraining(admin=false){
   for(const index of [1,2,3,4,5]){
     await page.locator('.goal').nth(index).click()
     await click(admin?'开始练习':'选定并开始')
-    assert.equal(await page.locator('.sweep-timer,.budget').count(),0)
+    assert.equal(await page.locator('.sweep-timer').count(),[1,3].includes(index)?1:0)
     if(index===1){
       for(let row=0;row<24;row++){
         const field=await page.locator('.symbols').innerText()
-        if(row===0){
-          await page.clock.fastForward(600000)
-          assert.equal(await page.locator('.symbols').innerText(),field)
-          await snap('self-paced-filter')
-        }
-        await run(180)
-        await page.keyboard.press(field.includes('★ ●')?'Space':'Enter')
+        if(field.includes('★ ●')){
+          await run(180)
+          await page.keyboard.press('Space')
+        }else await run(1800)
         await run(feedbackMs)
       }
     }else if(index===2){
@@ -50,13 +48,9 @@ async function alternateTraining(admin=false){
       }
     }else if(index===3){
       for(let i=0;i<6;i++){
-        const first=await page.locator('.digit').innerText()
-        await page.clock.fastForward(600000)
-        assert.equal(await page.locator('.digit').innerText(),first)
-        for(let k=0;k<3;k++){await run(200);await click('下一个数字')}
+        for(let k=0;k<3;k++)await run(950)
         const answer=await page.locator('.digit').innerText()
-        await run(200);await click('下一个数字')
-        await run(200);await click('开始回忆')
+        for(let k=0;k<2;k++)await run(950)
         await run(180)
         await click(answer)
         await run(feedbackMs)
@@ -97,8 +91,7 @@ async function enter(first='sart',focus=1) {
   await page.getByText(goals[focus],{exact:true}).first().click()
   assert.match(await page.locator('.focus-summary').innerText(),new RegExp(tasks[ids[focus]].title))
   await click('开始评估')
-  await page.clock.fastForward(600000)
-  assert.equal(await page.locator('.budget').count(),0)
+  await run(16000)
   assert.equal(await page.locator('.segments').count(),4)
   for(const i of [0,1,2,3])await page.locator('.segments').nth(i).locator('label').nth(1).click()
   await page.locator('.measure select').selectOption(first)
@@ -140,17 +133,43 @@ async function checkEffect(verdict,name) {
   await page.screenshot({path:folder+'/'+name+'.png'})
 }
 
-async function choices(id,form,mode='normal') {
+async function timed(id,form,mode='normal') {
   const list=trials(form,id)
+  const cfg=tasks[id]
   const practice=form==='practice'
   const arena=page.locator('.arena')
   await arena.waitFor()
+  // Synthetic timestamps use the same clock as the app. No changes to production code.
+  await page.evaluate(()=>{
+    const root=document.querySelector('.arena')
+    const observer=new MutationObserver(()=>{
+      if(root.dataset.phase==='题目')window.onset=performance.now()
+    })
+    observer.observe(root,{attributes:true,attributeFilter:['data-phase']})
+    window.sendKey=(code,flags={})=>{
+      const event=new KeyboardEvent('keydown',{code,key:code,bubbles:true,cancelable:true,...flags})
+      Object.defineProperty(event,'timeStamp',{value:performance.now()})
+      document.dispatchEvent(event)
+    }
+  })
+  const send=code=>page.evaluate(code=>window.sendKey(code),code)
+  const waitUntil=async ms=>{
+    const age=await page.evaluate(()=>performance.now()-window.onset)
+    assert.ok(Number.isFinite(age)&&age<=ms,id+' onset '+age+' ms, expected by '+ms)
+    await run(Math.round(ms-age))
+  }
+  await run(prepareMs+beginMs+60)
   let mistakes=0
   for(const [i,t] of list.entries()){
+    if(i>0 && t.position===1){
+      assert.equal(await arena.getAttribute('data-phase'),'重新开始记')
+      await run(tasks.two_back.between_blocks_ms)
+    }
     const number=await arena.evaluate((root,{id,t,i})=>{
       const check=(cond,msg)=>{if(!cond)throw Error(id+' '+i+' '+msg)}
       check(root.dataset.phase==='题目','未显示题目：'+root.dataset.phase)
-      check(!document.querySelector('.sweep-timer,.budget,.rest-clock'),'无倒计时')
+      const dial=root.querySelector('.sweep-timer')
+      check(dial&&parseFloat(dial.style.getPropertyValue('--sweep'))<.1,'新题倒计时')
       check(!root.querySelector('.scoreline,.verdict,[data-feedback]'),'不显示旧反馈')
       check(!/已完成|剩余|答对|答错|第.*题|\//.test(root.querySelector('.live-feedback').innerText),'只保留按键和进度')
       check(root.querySelector('progress').value===i,'题目进度')
@@ -158,73 +177,76 @@ async function choices(id,form,mode='normal') {
       if(id==='sart'){
         const number=Number(root.querySelector('.digit').textContent)
         check(number>0,'数字')
-        check(!/按一次|不按，等下一个/.test(root.innerText),'不得提示操作')
+        check(!root.querySelector('.sart-guide')&&!/按一次|不按，等下一个/.test(root.innerText),'不得提示操作')
         check(parseFloat(getComputedStyle(root.querySelector('.digit')).fontSize)>=76,'数字字号')
         return number
       }
       if(id==='flanker')check(root.querySelector('.arrows').getAttribute('aria-label')===t.arrows,'箭头')
       if(id==='search')check(root.querySelectorAll('.search-grid svg').length===t.size,'字形个数')
-      if(id==='two_back'){
-        check(root.querySelector('.digit').textContent===t.letter,'字母')
-        if(i===10)check(root.innerText.includes('重新记'),'新组提醒')
-      }
+      if(id==='two_back')check(root.querySelector('.digit').textContent===t.letter,'字母')
       if(id==='switch'){
         check(root.innerText.includes(t.rule==='magnitude'?'比大小':'看单双'),'规则')
         check([...root.querySelectorAll('.rule>span')].every(el=>el.offsetHeight<parseFloat(getComputedStyle(el).fontSize)*2),'左右提示不换行')
       }
     },{id,t,i})
     if(id==='sart')t.answer=String(number).includes('3')?'hold':'press'
-    const key=!t.answer||t.answer==='hold'?'Enter':t.answer==='press'?'Space':t.answer==='left'?'ArrowLeft':'ArrowRight'
+    const key=id==='sart'?'Space':t.answer==='left'?'ArrowLeft':'ArrowRight'
     const other=key==='ArrowLeft'?'ArrowRight':'ArrowLeft'
     const bad=mode==='wrong' && i===(id==='two_back'?2:id==='switch'?1:0)
+    const timeout=bad&&id==='search'
     let actual=mode==='same'?'ArrowLeft':key
-    if(bad||(id==='flanker'&&!practice&&t.condition==='opposite'&&mistakes<6)){
+    if((bad&&!timeout)||(id==='flanker'&&!practice&&t.condition==='opposite'&&mistakes<6)){
       actual=other
       mistakes++
     }
-    if(practice&&i===0){
-      await page.keyboard.press(key)
-      await run(125)
-      await page.keyboard.press(key)
-      await run(160)
-      await page.evaluate(code=>{
-        for(const flags of [{repeat:true},{ctrlKey:true}])document.dispatchEvent(new KeyboardEvent('keydown',{code,...flags}))
-      },key)
-      const before=await arena.innerText()
-      await page.clock.fastForward(600000)
-      assert.equal(await arena.innerText(),before)
-      assert.equal(await arena.getAttribute('data-phase'),'题目')
-      await snap('live-'+id)
-    }else await run(400+(t.condition==='opposite'?90:0)+(t.size===16?155:0)+(t.transition==='switch'?50:0))
-    if(!t.answer){
-      await page.keyboard.press('ArrowLeft')
-      assert.equal(await arena.locator('progress').getAttribute('value'),String(i))
-      await page.keyboard.press('Enter')
-      continue
+    // Too early, repeated, modified and too closely spaced keystrokes are all ignored.
+    await send(key)
+    await waitUntil(125)
+    await send(key)
+    await waitUntil(315)
+    await page.evaluate(key=>{
+      window.sendKey(key,{repeat:true})
+      window.sendKey(key,{ctrlKey:true})
+    },key)
+    assert.equal(await arena.getAttribute('data-phase'),'题目')
+    if(practice && !i)await snap('live-'+id)
+    if(!t.answer || t.answer==='hold' || timeout){
+      if(!t.answer)await send(key)
+      await waitUntil(Math.floor(cfg.window_ms*.75))
+      const tick=await arena.locator('.sweep-timer').evaluate(el=>parseFloat(el.style.getPropertyValue('--sweep')))
+      assert.ok(Math.abs(tick-.75)<.03)
+      await waitUntil(cfg.window_ms+36)
+      if(!t.answer)continue
+    }else{
+      const delay=id==='sart'?(practice&&i===0?380:615):id==='two_back'?810:
+        400+(t.condition==='opposite'?90:0)+(t.size===16?155:0)+(t.transition==='switch'?50:0)
+      await waitUntil(delay)
+      if(delay>=(cfg.digit_ms??cfg.letter_ms??Infinity))assert.equal(await arena.getAttribute('data-phase'),'遮罩')
+      await send(actual)
+      await send(id==='sart'?key:other)
     }
-    if(practice&&i===1)await arena.locator('.keys button').nth(['Enter','ArrowRight'].includes(actual)?1:0).click()
-    else await page.keyboard.press(actual)
-    await page.keyboard.press(key)
-    const verdict=actual!==key?'wrong':'correct'
+    const verdict=timeout||actual!==key?'wrong':'correct'
     assert.equal(await arena.getAttribute('data-phase'),'反馈')
     assert.equal(await arena.locator('.answer-cue').getAttribute('data-feedback'),verdict)
+    assert.equal(await arena.locator('.sweep-timer').count(),0)
     assert.equal(await arena.locator('progress').getAttribute('value'),String(i+1))
     if(id==='sart'||id==='two_back')assert.equal(await arena.locator('.digit').innerText(),String(number??t.letter))
     if(practice && (verdict==='wrong'||(id==='sart'&&i===0)))await checkEffect(verdict,id+'-'+verdict)
     if(i===0){
       await run(250)
-      await page.keyboard.press(key)
+      await send(key)
       assert.equal(await arena.getAttribute('data-phase'),'反馈')
-      await run(feedbackMs-250)
-    }else await run(feedbackMs)
+      await run(feedbackMs-250+(timeout||t.answer==='hold'?0:36))
+    }else await run(feedbackMs+(timeout||t.answer==='hold'?0:36))
   }
   await page.locator('.instructions,.report').first().waitFor()
   if(errors.length)throw Error(errors[0])
 }
 
-async function read(form,longRead=false){
+async function read(form,nearDeadline=false){
   const practice=form==='practice'
   const passage=texts(form)
+  await run(1750)
   for(const [i,p] of passage.paragraphs.entries()){
     await see(p)
     await run(8000)
@@ -238,10 +260,10 @@ async function read(form,longRead=false){
   }
   for(const [i,q] of passage.questions.entries()){
     await see(q.question)
-    const final=longRead && i===passage.questions.length-1
+    const final=nearDeadline && i===passage.questions.length-1
     if(final){
-      await page.clock.fastForward(610000)
-      await see(q.question)
+      const deadline=(await session()).deadline
+      await page.clock.fastForward(deadline-(await page.evaluate(()=>Date.now()))-120)
     }else await run(5200)
     assert.ok(!(await readout()).includes(passage.paragraphs[0]))
     const buttons=page.locator('.quiz fieldset button')
@@ -258,35 +280,36 @@ async function read(form,longRead=false){
   }
   await page.locator('.instructions,.report').first().waitFor()
 }
-const arenaText=()=>page.locator('.arena').innerText()
 async function task(id,form,check=false,nextId){
   await page.getByRole('heading',{name:tasks[id].title,exact:true}).waitFor()
   await run(form==='A'?1200:6500)
   await click('开始正式作答')
   if(check && id==='flanker'){
-    await run(300)
-    const before=await arenaText()
-    await page.evaluate(()=>{window.dispatchEvent(new Event('blur'));window.dispatchEvent(new Event('blur'))})
-    await see('已暂停')
-    await page.clock.fastForward(650000)
-    await page.evaluate(()=>window.dispatchEvent(new Event('focus')))
-    await click('继续作答')
-    assert.equal(await arenaText(),before)
-    assert.equal((await session()).focusLosses.length,1)
-    assert.equal((await session()).issues.length,0)
+    await run(2500)
+    await page.evaluate(()=>window.dispatchEvent(new Event('blur')))
+    await see('本项已中断')
+    await click('退出评估')
+    await page.reload()
+    const s=await session()
+    assert.equal(s.issues.at(-1).reason,'切出页面')
+    assert.deepEqual(Object.keys(s.results),['sart'])
+    assert.equal(await page.locator('.outline .completed').count(),1)
+    await see('待重测')
+    await snap('task-status')
+    await click('继续评估')
+    await click('开始正式作答')
   }
-  const longRead=id==='reading'&&adminActive&&(await state(adminStorageKey)).series.filter(s=>s.completed).length===1
-  if(id==='reading')await read(form,longRead)
-  else await choices(id,form,check&&id==='switch'?'same':'normal')
+  const nearDeadline=id==='reading'&&adminActive&&(await state(adminStorageKey)).series.filter(s=>s.completed).length===1
+  if(id==='reading')await read(form,nearDeadline)
+  else await timed(id,form,check&&id==='switch'?'same':'normal')
   const saved=await session()
   if(Object.keys(saved.results).length===6){
     await page.locator('.report').waitFor()
     assert.ok(saved.completed)
     assert.deepEqual(saved.post,[])
     assert.equal(saved.summary,undefined)
-    if(longRead){
-      assert.equal(saved.deadline,undefined)
-      assert.ok(saved.results.reading.data.answerMs.at(-1)>=610000)
+    if(nearDeadline){
+      assert.equal(saved.deadline-saved.completed,120)
       await page.locator('.records-toggle').click()
       await run(400)
       const details=page.locator('.metric').nth(6)
@@ -327,15 +350,14 @@ async function task(id,form,check=false,nextId){
   if(id==='flanker')assert.deepEqual([m.aHit,m.bHit],[14,form==='A'||form==='B'?8:11])
   if(id==='search')assert.deepEqual([m.aHit,m.bHit,m.aFalse,m.bFalse],[4,4,0,0])
   if(id==='reading'){
-    assert.equal(m.correct,longRead?5:6)
+    assert.equal(m.correct,nearDeadline?5:6)
     assert.ok(m.readMs>23900 && m.readMs<24800,'纯阅读计时 '+m.readMs)
     assert.deepEqual(result.data.probes,tasks.reading.options.slice(1))
   }
   if(Object.keys((await session()).results).length===3){
     await see('中场休息')
-    assert.equal(await page.locator('.rest-clock').count(),0)
-    await page.clock.fastForward(600000)
-    await click('进入后半程')
+    if(form==='A')await click('跳过休息')
+    else{await run(10300);await click('进入后半程')}
   }
   console.log(form,id,'ok')
 }
@@ -524,7 +546,7 @@ async function checkReset(user){
   await reset.click()
   await page.locator('.focus-task button').first().click()
   await click('试练 6 题')
-  await choices('sart','practice')
+  await timed('sart','practice')
   await click('返回首页')
   const practice=()=>page.evaluate(k=>sessionStorage.getItem(k+'.tried'),adminStorageKey)
   assert.equal(await practice(),'sart')
@@ -625,7 +647,9 @@ async function checkAdmin(){
   await click('基线评估')
   assert.deepEqual(await state(),user)
   await click('继续评估')
-  assert.equal(await page.locator('.arena progress').getAttribute('value'),'1')
+  await see('已完成 1 / 6 项')
+  await click('另开一轮补测')
+  await page.getByRole('heading',{name:tasks.flanker.title}).waitFor()
   console.log('Admin: six activities, repeat attempts, isolated storage, resume passed')
 }
 try {
@@ -680,7 +704,7 @@ try {
     assert.equal(await page.locator('dialog h2').innerText(),tasks[id].title)
     await page.locator('dialog .primary').click()
     if(id==='reading')await read('practice')
-    else await choices(id,'practice',id==='sart'?'normal':'wrong')
+    else await timed(id,'practice',id==='sart'?'normal':'wrong')
     await see('练习完成')
     if(id==='sart')await see('练习全部答对了。')
     else if(id!=='reading')await see('再看一下这 1 题')
@@ -693,29 +717,16 @@ try {
   await click('切换到浅米黄')
   await enter()
   await task('sart','A')
-  await page.clock.fastForward(700000)
+  await page.clock.fastForward((await session()).deadline-(await page.evaluate(()=>Date.now()))-4000)
   await click('开始正式作答')
-  await run(240)
-  const row=await arenaText()
-  await click('暂停')
-  await see('已暂停')
-  await page.clock.fastForward(600000)
-  await snap('paused')
-  await click('继续作答')
-  assert.equal(await arenaText(),row)
-  await run(250)
-  await page.keyboard.press('ArrowRight')
-  await run(feedbackMs)
-  const progress=(await session()).draft
-  assert.equal(progress.data.length,1)
-  assert.equal(progress.data[0].ms,490)
-  await page.clock.fastForward(700000)
-  assert.equal(await page.locator('.arena progress').getAttribute('value'),'1')
-  await click('退出评估')
+  await run(4150)
+  await see('已完成 1 / 6 项')
+  assert.deepEqual(Object.keys((await session()).results),['sart'])
   await page.reload()
   await click('继续评估')
-  assert.equal(await page.locator('.arena progress').getAttribute('value'),'1')
-  assert.deepEqual((await session()).draft,progress)
+  await see('已完成 1 / 6 项')
+  await click('另开一轮补测')
+  await page.getByRole('heading',{name:tasks.flanker.title}).waitFor()
   await click('退出评估')
   await checkAdmin()
   await click('退出评估')
@@ -740,9 +751,7 @@ try {
   assert.equal(s.results.reading.data.answerMs.length,6)
   assert.equal(await page.locator('.portrait .rate').count(),6)
   console.log('One assessment including survey, interruption and breaks (seconds)',(s.completed-s.start)/1000)
-  assert.ok(s.completed-s.start>420000)
-  assert.equal(s.draft,undefined)
-  assert.ok(s.results.flanker.data[0].ms<1000)
+  assert.ok(s.completed-s.start<420000)
   await snap('report')
   await page.locator('.records-toggle').click()
   await run(400)
@@ -764,8 +773,7 @@ try {
   await page.locator('.goal').nth(0).click()
   await click('选定并开始')
   for(let i=0;i<3;i++){
-    await page.clock.fastForward(60000)
-    await click('完成本轮')
+    await run(20100)
     await click('走神后回来了')
   }
   await click('结束本轮训练')

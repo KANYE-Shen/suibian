@@ -1,17 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ids, meta, trials, forms, texts, tasks, hasThree } from '../src/bank.ts'
+import { ids, meta, trials, forms, texts, durationMs, tasks, hasThree } from '../src/bank.ts'
 import { scoreTimed, measure, singleKey, tally, type Response } from '../src/scoring.ts'
 
-test('主动停手按选择判分，长时间思考后按空格依然有效', () => {
+test('各题均等到超时时的作答与反馈时长，不含准备提示', () => {
   assert.deepEqual(ids,meta.order)
-  const seq=trials('practice','sart')
-  const data:Response[]=seq.map(t=>({key:t.answer==='hold'?'hold':'press',ms:720000}))
-  assert.equal(tally(seq,data).right,6)
-  data[0]={key:'hold',ms:700}
-  data[1]={key:'press',ms:900}
-  assert.deepEqual(tally(seq,data),{done:6,right:4,wrong:2,missed:0,unscored:0})
-  assert.deepEqual(scoreTimed('sart',seq,data),{omission:1,commission:1,mean:720000,sd:0,cv:0})
+  for (const practice of [false,true]) {
+    const durations = ids.flatMap(t => t === 'reading' ? [] : [durationMs(t,practice)])
+    assert.deepEqual(durations,practice ? [9420,12160,21760,22560,17280] : [56520,42560,43520,49120,44160])
+    assert.equal(durations.reduce((n,x)=>n+x),practice ? 83180 : 235880)
+  }
 })
 const keys = ['BDACBD','CADBCA','DBCADB','ACBDAC']
 for (const form of forms) test(form+' 题序、条件和满额原始计数', () => {

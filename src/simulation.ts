@@ -27,9 +27,11 @@ function draw(end:number,person:typeof people[number]):Session{
     const extra=condition(id,t)===sensitive ? .32 : 0
     const p=error+extra+(hard ? .04 : 0)+(i>15 ? .02 : 0)
     const delay=id==='search'?550:id==='two_back'?170:id==='switch'?100:0
-    const ms=Math.round(Math.max(125,speed+delay+(hard?105:0)+variation()*scatter+(i>15?extra*600:0)))
-    if(t.answer==='hold')return Math.random()<p?{key:'press',ms:Math.max(130,ms-180)}:{key:'hold',ms}
-    if(t.answer==='press')return {key:Math.random()<p*.65?'hold':'press',ms}
+    const ms=Math.round(Math.max(125,Math.min(tasks[id].window_ms-10,
+      speed+delay+(hard?105:0)+variation()*scatter+(i>15?extra*600:0))))
+    if(t.answer==='hold')return Math.random()<p?{key:'press',ms:Math.max(130,ms-180)}:null
+    if(t.answer==='press')return Math.random()<p*.65?null:{key:'press',ms}
+    if(Math.random()<p*.12)return null
     const right=(t.answer==='right')!==(Math.random()<p)
     return {key:right?'right':'left',ms}
   }
@@ -50,17 +52,17 @@ function draw(end:number,person:typeof people[number]):Session{
         ?pick(Object.keys(q.options).filter(k=>k!==q.answer)):q.answer)
       const probes=[pick(tasks.reading.options),pick(tasks.reading.options)]
       elapsed+=[...paragraphMs,...answerMs].reduce((a,b)=>a+b,0)
-      s=record(s,id,{...measure(form,id,{answers,answerMs,paragraphMs,probes}),selfPaced:true,at:elapsed})
+      s=record(s,id,{...measure(form,id,{answers,answerMs,paragraphMs,probes}),at:elapsed})
     }else{
       const seq=trials(form,id)
       const data=seq.map((t,i)=>input(id,t,i))
-      elapsed+=data.reduce((n,r)=>n+(r?r.ms+feedbackMs:between(800,2000)),0)
-      s=record(s,id,{...measure(form,id,data,seq),selfPaced:true,at:elapsed})
+      elapsed+=data.reduce((n,r)=>n+(r?.ms??tasks[id].window_ms)+feedbackMs,0)
+      s=record(s,id,{...measure(form,id,data,seq),at:elapsed})
     }
   }
   const start=end-elapsed
   for(const item of [...Object.values(s.results),...s.focusLosses!,...s.issues])item.at+=start
-  return {...s,simulationId:person.id,start,completed:end,breakTaken:true}
+  return {...s,simulationId:person.id,start,completed:end,deadline:undefined,breakTaken:true}
 }
 export function simulateSession(end=Date.now(),previous?:string){
   // Keep the same person on redraw. The tendency affects responses, never the score.

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import {pathToFileURL} from 'node:url'
 import {mkdir, readFile} from 'node:fs/promises'
 import {storageKey} from '../src/study.ts'
-import {ids,trials,feedbackMs,texts} from '../src/bank.ts'
+import {texts} from '../src/bank.ts'
 const live=process.argv.includes('--live')
 const url=live?'https://kanye-shen.github.io/suibian-demo/':pathToFileURL('index.html').href
 const folder=live?'test-results/public':'test-results'
@@ -24,7 +24,7 @@ const option=title=>page.locator('.payment-choices button').filter({hasText:titl
 const load=async()=>{
   const response=await page.goto(url,{waitUntil:'domcontentloaded',timeout:30000})
   if(live)assert.equal(response.status(),200)
-  assert.match(await page.locator('footer').innerText(),/2\.7/)
+  assert.match(await page.locator('footer').innerText(),/2\.6/)
 }
 async function begin(){
   await page.locator('.goal>label').first().click()
@@ -44,16 +44,10 @@ async function endRound(guest){
     }
     await click('开始正式作答')
     if(i<5){
-      // Choose stop for all numbers and one direction throughout. As with an
-      // empty timed attempt, this should keep insufficient-data safeguards.
-      for(const t of trials('A',ids[i])){
-        await run(240)
-        await page.keyboard.press(i===0||!t.answer?'Enter':'ArrowLeft')
-        if(t.answer)await run(feedbackMs)
-      }
+      await run(61000)
       await page.locator('.task-summary').waitFor()
       await click(i===2?'开始休息':'进入下一项')
-      if(i===2)await click('进入后半程')
+      if(i===2)await click('跳过休息')
     }else{
       await run(2000)
       for(let j=0;j<3;j++){

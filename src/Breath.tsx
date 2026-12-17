@@ -1,18 +1,20 @@
 import {useLayoutEffect, useRef, useState} from 'react'
+import {SweepTimer} from './SweepTimer.tsx'
 
 const circle=Math.PI*2
 const side=420
 const rays=24
-// The visual guide loops continuously until the user ends the round.
-export function breathAt(ms:number){
-  const at=ms%10000/10000
+// Fit whole breaths to the chosen round. Ease into each change of direction.
+export function breathAt(ms:number,seconds:number){
+  const period=seconds*1000/Math.max(1,Math.round(seconds/10))
+  const at=ms%period/period
   const inhale=at<.4
   const phase=inhale?at/.4:(1-at)/.6
   return {inhale,open:(1-Math.cos(phase*Math.PI))/2}
 }
 
-function draw(ctx:CanvasRenderingContext2D,ms:number,reduced:boolean){
-  const {open,inhale}=breathAt(ms)
+function draw(ctx:CanvasRenderingContext2D,ms:number,seconds:number,reduced:boolean){
+  const {open,inhale}=breathAt(ms,seconds)
   const t=reduced?0:ms/1000
   const amount=reduced ? .5 : open
   const radius=70+60*amount+1.4*Math.sin(t*13)
@@ -75,9 +77,10 @@ function draw(ctx:CanvasRenderingContext2D,ms:number,reduced:boolean){
   }
 }
 
-export function Breath(){
+export function Breath({seconds}:{seconds:number}){
   const canvas=useRef<HTMLCanvasElement>(null)
   const [phase,show]=useState(true)
+  const [left,tick]=useState(seconds)
   useLayoutEffect(()=>{
     const el=canvas.current!
     const ratio=Math.min(2,window.devicePixelRatio)
@@ -87,20 +90,26 @@ export function Breath(){
     ctx.translate(side/2,side/2)
     const reduced=window.matchMedia('(prefers-reduced-motion: reduce)')
     const start=performance.now()
-    let handle=0,wasReduced=false,previous=true
+    let handle=0,wasReduced=false,previous=true,remaining=seconds
     function paint(){
       const ms=performance.now()-start
-      const {inhale}=breathAt(ms)
+      if(ms>=seconds*1000)return
+      const {inhale}=breathAt(ms,seconds)
+      const next=seconds-Math.floor(ms/1000)
       if(inhale!==previous){previous=inhale;show(inhale)}
-      if(!reduced.matches || !wasReduced)draw(ctx,ms,reduced.matches)
+      if(next!==remaining){remaining=next;tick(next)}
+      if(!reduced.matches || !wasReduced)draw(ctx,ms,seconds,reduced.matches)
       wasReduced=reduced.matches
       handle=requestAnimationFrame(paint)
     }
     paint()
     return ()=>cancelAnimationFrame(handle)
-  },[])
-  return <div className="breath">
-    <canvas ref={canvas} aria-hidden/>
-    <strong role="status">{phase?'吸气':'呼气'}</strong>
-  </div>
+  },[seconds])
+  return <>
+    <div className="breath">
+      <canvas ref={canvas} aria-hidden/>
+      <strong role="status">{phase?'吸气':'呼气'}</strong>
+    </div>
+    <div className="breath-clock"><SweepTimer duration={seconds*1000}/>本轮剩余 {left} 秒</div>
+  </>
 }

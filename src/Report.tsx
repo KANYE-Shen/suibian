@@ -25,7 +25,7 @@ function Breakdown({last,i}:{last:Session;i:number}){
         <div className="bar-counts">
           <span><i className="right-part"/>答对 {correct}</span>
           <span><i className="wrong-part"/>{errorLabel} {wrong}</span>
-          {timeout>0&&<span><i className="late-part"/>超时 {timeout}</span>}
+          {i>=2&&i<=5&&<span><i className="late-part"/>超时 {timeout}</span>}
         </div>
       </div>
     })}
@@ -35,7 +35,6 @@ function Metric({last,i}:{last:Session;i:number}){
   const dim=dimensions[i]
   const [expanded,toggle]=useState(false)
   const metrics=values(last,dim.id)
-  const selfPaced=last.results[dim.id]!.selfPaced
   const oldDigits=dim.id==='sart' && last.results.sart!.version!=='1.3'
   return <section className="metric">
     <h3><span className="code">{no(i)}</span>{dim.name}<small>{oldDigits?'仅单独的 3 不按':tasks[dim.id].title}</small></h3>
@@ -48,7 +47,7 @@ function Metric({last,i}:{last:Session;i:number}){
     <div id={'detail-'+i} className={expanded?'details':'details extra'}>
     <div className="tablebox">
       <table><thead><tr><th>指标</th><th>本次结果</th></tr></thead>
-        <tbody>{dim.fields.filter(([key])=>!selfPaced||!key.endsWith('Timeout')).map(field=>
+        <tbody>{dim.fields.map(field=>
           <tr key={field[0]}><th>{field[1]}</th><td>{format(metrics[field[0]],unit(last,dim.id,field))}</td></tr>)}</tbody>
       </table>
     </div>
