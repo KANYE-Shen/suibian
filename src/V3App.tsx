@@ -309,6 +309,10 @@ export function V3App() {
     new URLSearchParams(location.search).get('mode') === 'miniapp' ? true : undefined,
   )
   const miniApp = miniOverride ?? narrow
+  const sync = () => {
+    setClock(Date.now())
+    refresh()
+  }
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 60000)
     return () => window.clearInterval(timer)
@@ -434,7 +438,7 @@ export function V3App() {
   }
 
   function afterLogin() {
-    refresh()
+    sync()
     setLoginOpen(false)
     if (!walletPlan) return
     const plan = walletPlan
@@ -453,6 +457,7 @@ export function V3App() {
   async function completed(session: V3SessionRecord) {
     try {
       await api.record(session)
+      sync()
       setSessionId(session.id)
       setReportSession(session)
       setTab('report')
@@ -539,7 +544,7 @@ export function V3App() {
     const record = demoRecord()
     if (api.mode === 'demo') {
       api.setDemoAccount({ ...api.account, assessments: [record, ...api.account.assessments] })
-      refresh()
+      sync()
     }
     setSessionId(record.id)
     setReportSession(record)
@@ -565,7 +570,7 @@ export function V3App() {
     setSessionId(record.id)
     setReportSession(record)
     setTab('report')
-    refresh()
+    sync()
   }
 
   function giveDemoBeans() {
@@ -574,7 +579,7 @@ export function V3App() {
       return
     }
     api.setDemoAccount({ ...api.account, beans: api.account.beans + 500 })
-    refresh()
+    sync()
     setShopOpen(true)
   }
 
@@ -593,14 +598,14 @@ export function V3App() {
           else setAdminGate(true)
         }}><LockKeyhole /><span>管理后台</span></button>
       </nav>
-      {tab === 'training' && <V3TrainingView api={api} refresh={refresh} upgrade={upgradeTraining}
+      {tab === 'training' && <V3TrainingView api={api} sync={sync} upgrade={upgradeTraining}
         onShop={() => setShopOpen(true)} now={clock} />}
       {tab === 'assessment' && <>
       <V3Assessment key={`assessment-${sessionId}`} forceTouch={miniApp}
         beforeStart={canStart} onComplete={completed}
         onExit={() => { setReportSession(undefined); setSessionId('') }} tools={tools}
         taskSettings={api.adminConfig.tasks}
-        afterIntro={<V3HomepageSections api={api} refresh={refresh} openShop={() => setShopOpen(true)} />} />
+        afterIntro={<V3HomepageSections api={api} refresh={sync} openShop={() => setShopOpen(true)} />} />
       {api.account.assessments.length > 0 && showSaved && (
         <aside className="v3-saved"><h2>以前的测试结果</h2>
           {api.account.assessments.slice(0, 5).map(record => (
@@ -613,11 +618,11 @@ export function V3App() {
       )}
       {!showSaved && api.account.assessments.length > 0 &&
         <button className="v3-link" onClick={() => setShowSaved(true)}>打开以前的测试结果</button>}
-      {api.account.packs.length > 0 && <ArticleShelf api={api} refresh={refresh} />}
+      {api.account.packs.length > 0 && <ArticleShelf api={api} refresh={sync} />}
       </>}
-      {tab === 'training' && activePass(api.account, clock) && <OriginalSpeedGuide api={api} refresh={refresh} />}
+      {tab === 'training' && activePass(api.account, clock) && <OriginalSpeedGuide api={api} refresh={sync} />}
       {tab === 'report' && running && <V3SingleTaskTraining task={running} onComplete={async () => {
-        try { await api.train('game'); setRunning(undefined); refresh() }
+        try { await api.train('game'); setRunning(undefined); sync() }
         catch (error) { setMessage(error instanceof Error ? error.message : '练习没记上，请再试一次。') }
       }} />}
       {tab === 'report' && !running && reportSession && <V3ReportView api={api} session={reportSession} now={clock} tools={tools}
@@ -627,15 +632,14 @@ export function V3App() {
         <h1>还没有可查看的报告</h1><p>完成一次六项小测试后，报告会出现在这里。</p>
         <button className="v3-primary" onClick={() => setTab('assessment')}>开始测试<ArrowRight /></button>
       </main>}
-      {tab === 'admin' && adminUnlocked && <AdminConsole api={api} />}
+      {tab === 'admin' && adminUnlocked && <AdminConsole api={api} sync={sync} />}
       {message && <p className="v3-app-message" role="status">{message}</p>}
-      {shopOpen && <BeanShopModal api={api} close={() => { setShopOpen(false); refresh() }} />}
+      {shopOpen && <BeanShopModal api={api} sync={sync} close={() => setShopOpen(false)} />}
       {loginOpen && <LoginSheet api={api} close={dismissLogin} changed={afterLogin} />}
       {checkout && <CheckoutSheet api={api} order={checkout} close={() => setCheckout(undefined)}
         paid={() => {
           setCheckout(undefined)
-          setClock(Date.now())
-          refresh()
+          sync()
           setShareAsk(localStorage.getItem('suibian.v3.shareSkip') !== '1')
         }} />}
       {shareAsk && (

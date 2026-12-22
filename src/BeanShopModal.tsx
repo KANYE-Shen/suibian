@@ -3,7 +3,7 @@ import { ArrowRight, CalendarCheck, Gift, ShoppingBag, Sparkles, X } from 'lucid
 import { localDay, shop, streak, type Item } from './commerce.ts'
 import type { ApiClient } from './apiClient.ts'
 
-export function BeanShopModal({ api, close }: { api: ApiClient; close: () => void }) {
+export function BeanShopModal({ api, close, sync }: { api: ApiClient; close: () => void; sync: () => void }) {
   const [, update] = useState(0)
   const [error, setError] = useState('')
   const user = api.account
@@ -24,6 +24,7 @@ export function BeanShopModal({ api, close }: { api: ApiClient; close: () => voi
     try {
       await api.checkIn()
       update(n => n + 1)
+      sync()
       setError('')
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '签到没成功，请再试一次。')
@@ -33,6 +34,7 @@ export function BeanShopModal({ api, close }: { api: ApiClient; close: () => voi
     try {
       await api.buy(item)
       update(n => n + 1)
+      sync()
       setError('')
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '兑换没成功，请再试一次。')

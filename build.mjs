@@ -28,6 +28,7 @@ const html=`<!doctype html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23236f60'/%3E%3Ccircle cx='32' cy='32' r='9' fill='%23f4efde'/%3E%3C/svg%3E">
 <meta name="theme-color" content="#f4efde">
 <title>一刻专注 · 注意力小测试与日常定力练习</title>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('suibian.theme')||'cream'}catch{}if(new URLSearchParams(location.search).get('mode')==='miniapp')document.documentElement.dataset.miniapp='true'</script>

@@ -184,6 +184,7 @@ export function createV3Handler(options = {}) {
           account: active,
           config: publicConfig(db.config),
           ...(pathname === 'account' ? { weeklyPriceCents: db.config.prices.weeklyCents } : {}),
+          ...(pathname === 'session' ? { isAdmin: current.admin } : {}),
           token: authenticated ? userToken : guest.id,
         }
       })

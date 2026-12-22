@@ -56,7 +56,7 @@ function titleForPlan(plan: Exclude<PlanId, 'single'>) {
   return plan === 'weekly' ? '周卡' : plan === 'quarterly' ? '季卡' : '年卡'
 }
 
-export function AdminConsole({ api }: { api: ApiClient }) {
+export function AdminConsole({ api, sync }: { api: ApiClient; sync: () => void }) {
   const [panel, setPanel] = useState(0)
   const [config, setConfig] = useState(() => api.adminConfig)
   const [query, setQuery] = useState('')
@@ -115,13 +115,14 @@ export function AdminConsole({ api }: { api: ApiClient }) {
         .then((result: { account: ReturnType<typeof createAccount> }) => {
           if (selected.id === api.account.id) api.updateAdminAccount(result.account)
           return api.refreshAdmin()
-        }).then(setConfig)
+        }).then(saved => { setConfig(saved); sync() })
         .catch(error => setNotice(error instanceof Error ? error.message : '没能开通会员。'))
       return
     }
     if (selected.id === api.account.id) {
       const result = grantMembership(config, api.account, grantPlan)
       api.updateAdminAccount(result.user)
+      sync()
       const pass = activePass(result.user)
       const updated = { ...selected, memberUntil: pass?.expiresAt }
       commit({ ...result.config, users: [updated, ...result.config.users.filter(row => row.id !== updated.id)] })
@@ -140,13 +141,14 @@ export function AdminConsole({ api }: { api: ApiClient }) {
         .then((result: { account: ReturnType<typeof createAccount> }) => {
           if (selected.id === api.account.id) api.updateAdminAccount(result.account)
           return api.refreshAdmin()
-        }).then(setConfig)
+        }).then(saved => { setConfig(saved); sync() })
         .catch(error => setNotice(error instanceof Error ? error.message : '没能补发能量豆。'))
       return
     }
     if (selected.id === api.account.id) {
       const result = grantBeans(config, api.account, beanCount)
       api.updateAdminAccount(result.user)
+      sync()
       commit({ ...result.config, users: [{ ...selected, beans: result.user.beans }, ...result.config.users.filter(row => row.id !== selected.id)] })
       return
     }

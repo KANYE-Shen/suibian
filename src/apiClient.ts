@@ -194,10 +194,12 @@ export class ApiClient {
   async connect() {
     if (await this.hasBackend()) {
       this.mode = 'live'
-      const snapshot = await this.request<Snapshot>('account')
-      this.acceptConfig(snapshot.config)
-      this.accept(snapshot)
-      try { await this.refreshAdmin() } catch { this.adminReady = false }
+      const session = await this.request<Snapshot & { isAdmin: boolean }>('session')
+      this.acceptConfig(session.config)
+      this.accept(session)
+      if (session.isAdmin) {
+        try { await this.refreshAdmin() } catch { this.adminReady = false }
+      } else this.adminReady = false
       this.pending = read<Cashier>(this.liveKey + 'pending.' + this.account.id)
       await this.syncSessions()
     } else {
