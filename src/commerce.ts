@@ -1,4 +1,5 @@
 import type { V3SessionRecord } from './v3Scoring.ts'
+import type { StudyRow } from './v3Training.ts'
 
 export const dayMs = 86400000
 export const plans = {
@@ -51,6 +52,7 @@ export interface Account {
   assessments: V3SessionRecord[]
   orders: Order[]
   logs: Log[]
+  study?: StudyRow[]
   beans: number
   retestTickets: number
   protectionCards: number
@@ -67,7 +69,7 @@ export function newId(prefix: string) {
 
 export function createAccount(id = newId('guest'), name?: string): Account {
   return {
-    id, name, assessments: [], orders: [], logs: [], beans: 0,
+    id, name, assessments: [], orders: [], logs: [], study: [], beans: 0,
     retestTickets: 0, protectionCards: 0, packs: [], skins: [],
     theme: 'cream', mergedGuests: [],
   }
@@ -83,6 +85,7 @@ export function mergeGuest(user: Account, guest: Account): Account {
     assessments: combine(user.assessments, guest.assessments).sort((a, b) => b.completedAt - a.completedAt),
     orders: combine(user.orders, guest.orders).sort((a, b) => a.paidAt - b.paidAt),
     logs: combine(user.logs, guest.logs).sort((a, b) => a.at - b.at),
+    study: combine(user.study ?? [], guest.study ?? []).sort((a, b) => a.at - b.at),
     beans: user.beans + guest.beans,
     protectionCards: user.protectionCards + guest.protectionCards,
     retestTickets: user.retestTickets + guest.retestTickets,
@@ -227,7 +230,14 @@ export function signIn(user: Account, at = Date.now()): Account {
   return log(next, 'checkIn', 80 + (n === 3 ? 60 : n === 0 ? 150 : 0), at)
 }
 
-export function finishTraining(user: Account, kind: Activity, at = Date.now()) {
+export function finishTraining(user: Account, kind: Activity, at = Date.now(), row?: StudyRow): Account {
+  if (row) {
+    const study = user.study ?? []
+    if (study.some(entry => entry.id === row.id)) return user
+    if (row.kind !== kind || row.at !== at) throw new Error('练习记录和本次内容不一致。')
+    return log({ ...user, study: [...study, row] }, kind, kind === 'game' ? 30 : 45, at)
+  }
+  // 没有逐次记录的旧版入口仍按每天首次结算。
   if (user.logs.some(l => l.kind === kind && localDay(l.at) === localDay(at))) return user
   return log(user, kind, kind === 'game' ? 30 : 50, at)
 }

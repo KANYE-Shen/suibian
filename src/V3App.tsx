@@ -8,6 +8,7 @@ import { ApiClient, safeLink, type Cashier } from './apiClient.ts'
 import { BeanShopModal } from './BeanShopModal.tsx'
 import { instructions, V3Assessment, V3SingleTaskTraining } from './V3Assessment.tsx'
 import { V3ReportView } from './V3ReportView.tsx'
+import { V3TrainingView } from './V3TrainingView.tsx'
 import { titles } from './v3Tasks.ts'
 import type { TaskId } from './v3Tasks.ts'
 import type { V3SessionRecord } from './v3Scoring.ts'
@@ -267,6 +268,7 @@ export function V3App() {
   const [walletPlan, setWalletPlan] = useState<PlanId>()
   const [clock, setClock] = useState(Date.now())
   const [showSaved, setShowSaved] = useState(true)
+  const [tab, setTab] = useState<'assessment' | 'training'>('assessment')
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 60000)
     return () => window.clearInterval(timer)
@@ -337,16 +339,36 @@ export function V3App() {
     }).then(setCheckout).catch(reason => setMessage(reason instanceof Error ? reason.message : '订单没创建好，请再试一次。'))
   }
 
+  function upgradeTraining() {
+    const sessionId = api.account.assessments[0]?.id ?? ''
+    const quote = quotePlan(api.account, 'weekly', sessionId, api.weeklyPriceCents)
+    const order = {
+      planId: 'weekly' as const,
+      provider: 'wechat_official' as const,
+      sessionId,
+      upgradeFromOrderId: quote.upgradeFromOrderId,
+    }
+    if (!loggedIn) {
+      setWalletPlan('weekly')
+      setLoginOpen(true)
+      return
+    }
+    api.createPaymentOrder(order)
+      .then(setCheckout)
+      .catch(reason => setMessage(reason instanceof Error ? reason.message : '订单没创建好，请再试一次。'))
+  }
+
   function dismissLogin() {
     setLoginOpen(false)
-    if (!walletPlan || api.mode !== 'demo' || !reportSession) return
+    if (!walletPlan || api.mode !== 'demo') return
     const plan = walletPlan
     setWalletPlan(undefined)
-    const quote = quotePlan(api.account, plan, reportSession.id, api.weeklyPriceCents)
+    const sessionId = reportSession?.id ?? api.account.assessments[0]?.id ?? ''
+    const quote = quotePlan(api.account, plan, sessionId, api.weeklyPriceCents)
     api.createPaymentOrder({
       planId: plan,
       provider: 'wechat_official',
-      sessionId: reportSession.id,
+      sessionId,
       upgradeFromOrderId: quote.upgradeFromOrderId,
     }).then(setCheckout).catch(reason => setMessage(reason instanceof Error ? reason.message : '订单没创建好，请再试一次。'))
   }
@@ -358,10 +380,10 @@ export function V3App() {
     const plan = walletPlan
     setWalletPlan(undefined)
     void (async () => {
-      if (!reportSession) return
-      const quote = quotePlan(api.account, plan, reportSession.id, api.weeklyPriceCents)
+      const sessionId = reportSession?.id ?? api.account.assessments[0]?.id ?? ''
+      const quote = quotePlan(api.account, plan, sessionId, api.weeklyPriceCents)
       const order = await api.createPaymentOrder({
-        planId: plan, provider: 'wechat_official', sessionId: reportSession.id,
+        planId: plan, provider: 'wechat_official', sessionId,
         upgradeFromOrderId: quote.upgradeFromOrderId,
       })
       setCheckout(order)
@@ -398,6 +420,13 @@ export function V3App() {
 
   return (
     <>
+      <nav className="v3-main-tabs" aria-label="主要页面">
+        <button aria-current={tab === 'assessment' ? 'page' : undefined} onClick={() => setTab('assessment')}>测评与报告</button>
+        <button aria-current={tab === 'training' ? 'page' : undefined} onClick={() => setTab('training')}>每日训练</button>
+      </nav>
+      {tab === 'training' && <V3TrainingView api={api} refresh={refresh} upgrade={upgradeTraining}
+        onShop={() => setShopOpen(true)} now={clock} />}
+      {tab === 'assessment' && <>
       {!reportSession && !running && (
         <V3Assessment beforeStart={canStart} onComplete={completed}
           onExit={() => { setReportSession(undefined); setSessionId('') }} tools={tools} />
@@ -427,6 +456,20 @@ export function V3App() {
       )}
       {!sessionId && !reportSession && !running && !showSaved && api.account.assessments.length > 0 &&
         <button className="v3-link" onClick={() => setShowSaved(true)}>打开以前的测试结果</button>}
+      {api.account.packs.length > 0 && !reportSession && <ArticleShelf api={api} refresh={refresh} />}
+      {activePass(api.account, clock) && <OriginalSpeedGuide api={api} refresh={refresh} />}
+      {api.mode === 'demo' && new URLSearchParams(location.search).get('admin') === '1' && (
+        <label className="v3-admin-price">测试周卡价格
+          <select value={api.weeklyPriceCents} onChange={event => {
+            api.setDemoPrice(Number(event.target.value) as 690 | 990)
+            refresh()
+          }}>
+            <option value={690}>¥6.9 / 7天</option>
+            <option value={990}>¥9.9 / 7天</option>
+          </select>
+        </label>
+      )}
+      </>}
       {message && <p className="v3-app-message" role="status">{message}</p>}
       {shopOpen && <BeanShopModal api={api} close={() => { setShopOpen(false); refresh() }} />}
       {loginOpen && <LoginSheet api={api} close={dismissLogin} changed={afterLogin} />}
@@ -454,21 +497,6 @@ export function V3App() {
         <img alt="专注分享长图" src={shareImage} />
         <a download="我的专注分享.png" href={shareImage}><Download />保存图片</a>
       </section></div>}
-      {api.account.packs.length > 0 && !reportSession && (
-        <ArticleShelf api={api} refresh={refresh} />
-      )}
-      {activePass(api.account, clock) && <OriginalSpeedGuide api={api} refresh={refresh} />}
-      {api.mode === 'demo' && new URLSearchParams(location.search).get('admin') === '1' && (
-        <label className="v3-admin-price">测试周卡价格
-          <select value={api.weeklyPriceCents} onChange={event => {
-            api.setDemoPrice(Number(event.target.value) as 690 | 990)
-            refresh()
-          }}>
-            <option value={690}>¥6.9 / 7天</option>
-            <option value={990}>¥9.9 / 7天</option>
-          </select>
-        </label>
-      )}
     </>
   )
 }

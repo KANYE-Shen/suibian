@@ -79,7 +79,7 @@ export function BeanShopModal({ api, close }: { api: ApiClient; close: () => voi
             </li>
           ))}
         </ul>
-        <p className="v3-cost-note">每完成一个小练习 +30 豆，读完文章 +50 豆。豆子只换店里的物品。</p>
+        <p className="v3-cost-note">每日训练里，完成一局小训练 +30 豆，看完干货并复述 +45 豆。豆子只换店里的物品。</p>
         {error && <p className="v3-error" role="alert">{error}</p>}
       </section>
     </div>

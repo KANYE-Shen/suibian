@@ -5,6 +5,10 @@ import {
 } from './commerce.ts'
 import type { V3SessionRecord } from './v3Scoring.ts'
 import { generateGroundedAiReport, type DetailedReport } from './v3Analysis.ts'
+import {
+  evaluateRecall, reviewWeek, type RecallInput, type RecallFeedback,
+  type StudyRow, type WeekDay, type WeeklyReview,
+} from './v3Training.ts'
 
 export { generateGroundedAiReport }
 
@@ -204,8 +208,31 @@ export class ApiClient {
     return this.change('check-in', {}, signIn)
   }
 
-  train(activity: Activity) {
-    return this.change('training', { activity }, user => finishTraining(user, activity))
+  train(activity: Activity, study?: StudyRow) {
+    return this.change('training', { activity, study },
+      user => finishTraining(user, activity, study?.at, study))
+  }
+
+  async evaluateEnduranceRecall(input: RecallInput): Promise<RecallFeedback> {
+    if (this.mode === 'demo') return evaluateRecall(input)
+    const feedback = await this.request<RecallFeedback>('ai/endurance-check', { ...input, prompt: '03' })
+    if (!feedback.caught_well || !feedback.missed_condition || !feedback.next_cue) {
+      throw new Error('复述反馈没收全，请再试一次。')
+    }
+    // 只返回三句点评的服务版本，用相同的条件表计算图上的完整率。
+    const score = feedback.conditionScore
+    return {
+      ...feedback,
+      conditionScore: Number.isFinite(score) && score >= 0 && score <= 100
+        ? score : evaluateRecall(input).conditionScore,
+    }
+  }
+
+  async generateWeeklyReview(days: WeekDay[]): Promise<WeeklyReview> {
+    if (this.mode === 'demo') return reviewWeek(days)
+    const result = await this.request<WeeklyReview>('ai/weekly-review', { prompt: '04', days })
+    if (!result.highlight || !result.next_tweak) throw new Error('小结没收全，请再试一次。')
+    return result
   }
 
   buy(item: Item) {
