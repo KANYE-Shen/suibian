@@ -43,7 +43,14 @@ export const colors = ['#d63b3b', '#2563eb', '#15803d'],
 export const left = 'ArrowLeft',
   right = 'ArrowRight',
   inkKeys = [left, 'ArrowDown', right]
-export type Answer = { value: string; ms: number; early?: number; quiz?: string; readMs?: number }
+export type Answer = {
+  value: string
+  ms: number
+  early?: number
+  quiz?: string
+  readMs?: number
+  inputMethod?: 'touch' | 'keyboard'
+}
 // 空串表示不按，单个空格表示按下。只看不答的字母和换规则的首题都不计分。
 export type Trial = {
   kind: string

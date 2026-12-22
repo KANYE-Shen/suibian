@@ -11,6 +11,7 @@ export interface V3SessionRecord {
   inputMethod: 'touch' | 'keyboard'
   preSurvey: Record<string, string>
   durationSec: number
+  focusLosses?: number
 }
 
 function median(values: number[]) {
@@ -33,6 +34,27 @@ export type Result = {
   metrics: Record<string, number | boolean | null | number[]>
   friction: number
   skipped?: boolean
+  conditions?: Condition[]
+}
+
+export type Condition = {
+  kind: string
+  label: string
+  hits: number
+  errors: number
+  timeouts: number
+  touchMedianMs: number | null
+  keyboardMedianMs: number | null
+}
+
+const labels: Record<string, string> = {
+  go: '不含 3', stop: '含 3', light: '灯亮后',
+  same: '一致', conflict: '不一致', valid: '提示正确', invalid: '提示指反', catch: '没有亮点',
+  sparse: '8 个字母', dense: '16 个字母', load2: '跟两个球', load3: '跟三个球',
+  match: '相同', diff: '不同', set2: '记两条线', set4: '记四条线',
+  len3: '三个位置', len4: '四个位置', len5: '五个位置',
+  repeat: '规则没变', switch: '换了规则', pm: '约定词', ongoing: '其他词',
+  quiet: '安静等 5 秒', interrupted: '插题回来', immediate: '马上回答', later: '稍后回想',
 }
 
 export function skippedResult(id: TaskId): Result {
@@ -66,6 +88,21 @@ export function scoreV3Task(id: TaskId, ts: Trial[], answers: Answer[], recognit
   const ms = (k?: string) => median(times(k)),
     early = rows.reduce((s, r) => s + (r.a.early ?? 0), 0)
   const metrics: Result['metrics'] = {}
+  const conditions: Condition[] = Object.keys(labels).filter(k => count(k)).map(kind => {
+    // 该停住时没按算答对；只有该答却没答的题才算超时。
+    const timeouts = subset(kind).filter(r => !r.ok && !r.a.value).length
+    return {
+      kind,
+      label: kind === 'later' && id === 'listening' ? '换个例子' : labels[kind],
+      hits: hit(kind),
+      errors: count(kind) - hit(kind) - timeouts,
+      timeouts,
+      touchMedianMs: median(subset(kind)
+        .filter(r => r.ok && r.a.inputMethod === 'touch').map(r => r.a.ms)),
+      keyboardMedianMs: median(subset(kind)
+        .filter(r => r.ok && r.a.inputMethod === 'keyboard').map(r => r.a.ms)),
+    }
+  })
   let line = '',
     extra = 0
   function pair(x: string, y: string, l: string, r: string, timed = true) {
@@ -79,8 +116,6 @@ export function scoreV3Task(id: TaskId, ts: Trial[], answers: Answer[], recognit
       const a = ms(x),
         b = ms(y)
       metrics.deltaMs = a === null || b === null ? null : b - a
-      if (a !== null && b !== null && a !== b)
-        line += `，${r}通常${b > a ? '慢' : '快'}了 ${Math.abs(b - a)} 毫秒`
     }
   }
   switch (id) {
@@ -195,7 +230,7 @@ export function scoreV3Task(id: TaskId, ts: Trial[], answers: Answer[], recognit
         repeatedPrevStep = rows.filter((r) => +r.a.value === ((+r.t.correct + 2) % 4) + 1).length,
         skippedStep = rows.filter((r) => !r.ok && r.a.value).length - repeatedPrevStep
       Object.assign(metrics, { interruptQuizHit, repeatedPrevStep, skippedStep })
-      line += `；重复上一步 ${repeatedPrevStep} 次，跳步 ${skippedStep} 次，插播小题答对 ${interruptQuizHit}/${count('interrupted')} 次`
+      line = `安静等 5 秒后接对 ${hit('quiet')}/${count('quiet')} 次，插了一道小题回来接对 ${hit('interrupted')}/${count('interrupted')} 次；一共重复上一步 ${repeatedPrevStep} 次，跳步 ${skippedStep} 次，小题答对 ${interruptQuizHit}/${count('interrupted')} 次`
       extra = count('interrupted') - interruptQuizHit
       break
     }
@@ -210,11 +245,11 @@ export function scoreV3Task(id: TaskId, ts: Trial[], answers: Answer[], recognit
         answerMedianMs: ms(),
         ...(read ? { paragraphMs, readMs: paragraphMs.reduce((a, b) => a + b, 0) } : {}),
       })
-      line = `每段结束就问的题答对 ${hit('immediate')}/2 道，${read ? '最后回想细节和顺序' : '换个例子用规则'}答对 ${hit('later')}/2 道`
+      line = `每段结束就问的题答对 ${hit('immediate')}/${count('immediate')} 道，${read ? '最后回想细节和顺序' : '换个例子用规则'}答对 ${hit('later')}/${count('later')} 道`
       break
     }
   }
-  return { id, hits, total, metrics, line: line + '。', friction: (total - hits + extra) / total }
+  return { id, hits, total, metrics, conditions, line: line + '。', friction: (total - hits + extra) / total }
 }
 export function summarizeSession(
   results: Result[],

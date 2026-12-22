@@ -3,7 +3,7 @@ import {createRoot} from 'react-dom/client'
 import {Wallet} from 'lucide-react'
 import {Export, Footer, Home, ResetNotice, TopBar, type FocusDraft, type Tab} from './ui.tsx'
 import {Assessment} from './Assessment.tsx'
-import {V3Assessment} from './V3Assessment.tsx'
+import { V3App } from './V3App.tsx'
 import {ReportAccess,useReportAccess} from './reportAccess.ts'
 import {Report} from './Report.tsx'
 import {useReports} from './useReports.ts'
@@ -135,7 +135,6 @@ function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Ta
     try {localStorage.setItem(key,JSON.stringify(s))}
     catch {fail('浏览器未能保存这次记录。请先导出记录，再检查浏览器的存储设置。')}
   }
-  if(!new URLSearchParams(location.search).has('legacy')) return <V3Assessment/>
   if(preview) return <Assessment preview={preview} practiced={practiced} session={startSession('A',0,[],'',false)} save={()=>{}} exit={()=>go('home')}/>
   if(testing && current) return <Assessment session={current} practiced={practiced} save={s=>{
     save(updateSession(study,s))
@@ -180,4 +179,5 @@ function Workspace({admin,toggle,tab,view}:{admin:boolean;toggle:()=>void;tab:Ta
   </>
 }
 
-createRoot(document.getElementById('app')!).render(<App/>)
+const legacy = new URLSearchParams(location.search).has('legacy')
+createRoot(document.getElementById('app')!).render(legacy ? <App /> : <V3App />)

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowRight,
   BookOpen,
@@ -39,6 +39,8 @@ export interface V3AssessmentProps {
   forceTouch?: boolean
   onComplete?: (session: V3SessionRecord) => void
   onExit?: () => void
+  beforeStart?: () => boolean
+  tools?: ReactNode
 }
 
 const habits = [
@@ -62,7 +64,7 @@ const habits = [
   },
 ]
 
-const instructions: Record<TaskId, { rule: string; keys: string }> = {
+export const instructions: Record<TaskId, { rule: string; keys: string }> = {
   sart: {
     rule: '数字里只要有 3，就别按。没有 3 就按一下，圆圈出现时还来得及。',
     keys: '点“不含 3 · 按”，或按空格键。',
@@ -127,7 +129,7 @@ const instructions: Record<TaskId, { rule: string; keys: string }> = {
 
 const groupIcons = [Hand, Eye, ScanSearch, Shapes, Route, BookOpen]
 
-function Landscape() {
+export function Landscape() {
   return (
     <svg className="v3-landscape" viewBox="0 0 210 124" aria-hidden="true">
       <circle cx="130" cy="52" r="29" fill="#f5c56c" />
@@ -165,10 +167,12 @@ function Intro({
   initialMuted,
   onStart,
   onExit,
+  tools,
 }: {
   initialMuted: boolean
   onStart: (muted: boolean, answers: Record<string, string>) => void
   onExit?: () => void
+  tools?: ReactNode
 }) {
   const [muted, setMuted] = useState(initialMuted)
   const [answers, setAnswers] = useState<Record<string, string>>({})
@@ -191,6 +195,7 @@ function Intro({
           每组随机抽 1 项（共 6 项，约 6 分钟），做完直接看免费基础结果，不把不同题目硬凑成一个总分。
         </p>
       </header>
+      {tools}
       <div className="v3-survey">
         <div className="v3-row">
           <h2>先选选最近的情况</h2>
@@ -440,6 +445,8 @@ export function V3Assessment({
   forceTouch = false,
   onComplete,
   onExit,
+  beforeStart,
+  tools,
 }: V3AssessmentProps = {}) {
   const [draw, setDraw] = useState<TaskId[]>([])
   const [results, setResults] = useState<Result[]>([])
@@ -447,9 +454,21 @@ export function V3Assessment({
   const [preSurvey, setPreSurvey] = useState<Record<string, string>>({})
   const startedAt = useRef(0)
   const input = useRef({ touch: 0, keyboard: 0 })
+  const focusLosses = useRef(0)
   const position = results.length
 
+  useEffect(() => {
+    if (!draw.length || session) return
+    function onVisibility() {
+      if (document.hidden) focusLosses.current++
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [draw, session])
+
   function start(muted: boolean, answers: Record<string, string>) {
+    if (beforeStart && !beforeStart()) return
+    focusLosses.current = 0
     setDraw(drawSixTasks({ muted }))
     setPreSurvey(answers)
     setResults([])
@@ -467,6 +486,7 @@ export function V3Assessment({
       preSurvey,
       startedAt: startedAt.current,
     })
+    record.focusLosses = focusLosses.current
     setSession(record)
     onComplete?.(record)
   }
@@ -489,7 +509,7 @@ export function V3Assessment({
   if (!draw.length) {
     return (
       <main className="v3">
-        <Intro initialMuted={initialMuted} onStart={start} onExit={onExit} />
+        <Intro initialMuted={initialMuted} onStart={start} onExit={onExit} tools={tools} />
       </main>
     )
   }
@@ -504,5 +524,27 @@ export function V3Assessment({
       }}
       onSwap={() => setDraw(draw.map((id, index) => (index === position ? 'reading' : id)))}
     />
+  )
+}
+
+export function V3SingleTaskTraining({
+  task,
+  onComplete,
+}: {
+  task: TaskId
+  onComplete: () => void
+}) {
+  const position = groups.findIndex(group => group.ids.includes(task))
+  return (
+    <main className="v3" data-training>
+      <TaskRound
+        key={task}
+        id={task}
+        position={position}
+        onFinish={onComplete}
+        onInput={() => {}}
+        onSwap={() => {}}
+      />
+    </main>
   )
 }

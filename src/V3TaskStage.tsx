@@ -747,10 +747,11 @@ export function V3TaskStage(props: StageProps) {
   function submit(answer: Answer, method?: Method) {
     if (submitted.current) return
     submitted.current = true
+    const recorded = method ? { ...answer, inputMethod: method } : answer
     if (practice && !(task === 'two_back' && trial.watch)) {
-      setFeedback({ answer, ok: answer.value === trial.correct })
+      setFeedback({ answer: recorded, ok: answer.value === trial.correct })
     } else {
-      onAnswer(answer, method)
+      onAnswer(recorded, method)
     }
   }
 
