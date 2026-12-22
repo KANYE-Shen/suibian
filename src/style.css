@@ -13,7 +13,7 @@
 }
 :root[data-theme=cream] {
   --base:#f4efde;--shadow:#d6d0bf;--shine:#fffef7;
-  --ink:#282c26;--muted:#585240;--light:#615742;--line:#d2ccba;--primary:#236f60;
+  --ink:#262b25;--muted:#555243;--light:#615742;--line:#d2ccba;--primary:#236f60;
   --accent:#175749;--positive:#155c4c;--negative:#932f16;
 }
 * {box-sizing:border-box}

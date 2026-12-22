@@ -5,7 +5,7 @@ const result = await build({
   charset:'utf8',minify:true,loader:{'.webp':'dataurl'},legalComments:'inline',
   define:{'process.env.NODE_ENV':'"production"'},
 })
-const styles=await Promise.all(['src/style.css','src/experience.css'].map(path=>readFile(path,'utf8')))
+const styles=await Promise.all(['src/style.css','src/experience.css','src/v3.css'].map(path=>readFile(path,'utf8')))
 const css=await transform(styles.join('\n'),{loader:'css',minify:true,charset:'utf8'})
 const notices=[]
 for (const mod of ['react','react-dom','scheduler','lucide-react']){
@@ -16,9 +16,9 @@ const html=`<!doctype html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#e0e5ec">
-<title>一刻专注 · 专注力基线评估</title>
-<script>try{document.documentElement.dataset.theme=localStorage.getItem('suibian.theme')==='cream'?'cream':'mist'}catch{}</script>
+<meta name="theme-color" content="#f4efde">
+<title>一刻专注 · 注意力小测试与日常定力练习</title>
+<script>try{document.documentElement.dataset.theme=localStorage.getItem('suibian.theme')||'cream'}catch{}if(new URLSearchParams(location.search).get('mode')==='miniapp')document.documentElement.dataset.miniapp='true'</script>
 <style>${css.code}</style>
 <noscript><style>.boot{display:none}</style></noscript>
 </head>
