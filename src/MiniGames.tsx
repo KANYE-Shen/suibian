@@ -59,18 +59,19 @@ function challengeFor(id: GameId, index: number): Challenge {
 }
 
 export function MiniGames({
-  api, weakestGroups, canPlay, onUpgrade, refresh,
+  api, weakestGroups, canPlay, onUpgrade, refresh, gameSettings = {},
 }: {
   api: ApiClient
   weakestGroups: string[]
   canPlay: boolean
   onUpgrade: () => void
   refresh: () => void
+  gameSettings?: Partial<Record<GameId, { enabled?: boolean; weight?: number }>>
 }) {
   const [dayOffset, setDayOffset] = useState(0)
   const [selected, setSelected] = useState<GameCard>()
   const demo = api.mode === 'demo' && new URLSearchParams(location.search).get('admin') === '1'
-  const cards = useMemo(() => pickDailyMiniGames(todayKey(), weakestGroups, dayOffset), [weakestGroups, dayOffset])
+  const cards = useMemo(() => pickDailyMiniGames(todayKey(), weakestGroups, dayOffset, gameSettings), [weakestGroups, dayOffset, gameSettings])
   return (
     <section className="v3-training-section" aria-labelledby="games-title">
       <header className="v3-training-heading">
@@ -223,7 +224,7 @@ function GameRound({ api, game, onExit, onSaved }: {
     }
     if (nextIndex >= count) {
       const total = game.id === 'bell' ? count + 4 : count
-      const extras = game.id === 'bell'
+      const extras: Record<string, number> | undefined = game.id === 'bell'
         ? { reminders, reminderTotal: 4 }
         : undefined
       void saveRound(nextHits + (game.id === 'bell' ? reminders : 0), total, extras)

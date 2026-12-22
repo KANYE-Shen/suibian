@@ -41,6 +41,8 @@ export interface V3AssessmentProps {
   onExit?: () => void
   beforeStart?: () => boolean
   tools?: ReactNode
+  afterIntro?: ReactNode
+  taskSettings?: Partial<Record<TaskId, { enabled?: boolean; weight?: number }>>
 }
 
 const habits = [
@@ -447,6 +449,8 @@ export function V3Assessment({
   onExit,
   beforeStart,
   tools,
+  afterIntro,
+  taskSettings,
 }: V3AssessmentProps = {}) {
   const [draw, setDraw] = useState<TaskId[]>([])
   const [results, setResults] = useState<Result[]>([])
@@ -469,7 +473,7 @@ export function V3Assessment({
   function start(muted: boolean, answers: Record<string, string>) {
     if (beforeStart && !beforeStart()) return
     focusLosses.current = 0
-    setDraw(drawSixTasks({ muted }))
+    setDraw(drawSixTasks({ muted, settings: taskSettings }))
     setPreSurvey(answers)
     setResults([])
     input.current = { touch: 0, keyboard: 0 }
@@ -510,6 +514,7 @@ export function V3Assessment({
     return (
       <main className="v3">
         <Intro initialMuted={initialMuted} onStart={start} onExit={onExit} tools={tools} />
+        {afterIntro}
       </main>
     )
   }

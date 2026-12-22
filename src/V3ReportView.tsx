@@ -19,7 +19,7 @@ export function LongerPlans({ api, sessionId, buy }: OfferProps) {
       <summary>选择季卡 / 年卡</summary>
       <div className="v3-offers">
         {(['quarterly', 'yearly'] as const).map(id => {
-          const price = quotePlan(api.account, id, sessionId, api.weeklyPriceCents)
+          const price = quotePlan(api.account, id, sessionId, api.weeklyPriceCents, Date.now(), api.prices)
           return (
             <button key={id} onClick={() => buy(id)}>
               <b>{plans[id].name} · {money(price.priceCents)} / {plans[id].days}天</b>
@@ -41,7 +41,7 @@ function Offers(props: OfferProps) {
       <div className="v3-offers">
         <button onClick={() => props.buy('single')}>
           <b>{plans.single.name}</b>
-          <strong>{money(plans.single.cents)} <small>/ 次</small></strong>
+          <strong>{money(props.api.priceFor('single'))} <small>/ 次</small></strong>
           <span>只解开这次报告的毛玻璃看原因和注意方向，不含每日带练课表</span>
         </button>
         <button className="v3-featured" onClick={() => props.buy('weekly')}>
@@ -195,7 +195,7 @@ function PaidSection({ api, session, buy, start, share, now }: ReportProps) {
     <button onClick={() => setRetry(retry + 1)}>没有读到详细报告，点这里重新加载</button>
   )
   if (!data) return <p role="status">正在打开你的报告…</p>
-  const weekly = quotePlan(api.account, 'weekly', id, api.weeklyPriceCents, now)
+  const weekly = quotePlan(api.account, 'weekly', id, api.weeklyPriceCents, now, api.prices)
   const pass = activePass(api.account, now)
   const first = Math.max(pass?.paidAt ?? 0, session.completedAt)
   const elapsed = Math.min(localDay(now) - localDay(first), Math.floor((now - first) / dayMs) + 1)

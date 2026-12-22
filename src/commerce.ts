@@ -1,5 +1,6 @@
 import type { V3SessionRecord } from './v3Scoring.ts'
 import type { StudyRow } from './v3Training.ts'
+import type { PlanPrices } from './v3AdminData.ts'
 
 export const dayMs = 86400000
 export const plans = {
@@ -121,8 +122,12 @@ export function quotePlan(
   sessionId: string,
   weeklyPriceCents: number = plans.weekly.cents,
   now = Date.now(),
+  prices?: Partial<PlanPrices>,
 ) {
-  const priceCents = planId === 'weekly' ? weeklyPriceCents : plans[planId].cents
+  const configured = planId === 'single' ? prices?.singleCents
+    : planId === 'weekly' ? weeklyPriceCents
+      : planId === 'quarterly' ? prices?.quarterCents : prices?.yearCents
+  const priceCents = configured ?? plans[planId].cents
   const single = singleFor(user, sessionId, now)
   const pass = activePass(user, now)
   let from: Order | undefined
@@ -152,6 +157,7 @@ export function payDemoOrder(
   now = Date.now(),
   provider: Provider = 'wechat_official',
   id = newId('order'),
+  prices?: Partial<PlanPrices>,
 ): Account {
   if (user.orders.some(o => o.id === id)) return user
   const pass = activePass(user, now)
@@ -161,7 +167,7 @@ export function payDemoOrder(
   if (planId === 'single' && (!sessionId || singleFor(user, sessionId, now))) {
     throw new Error('请先查看这次报告的解锁状态。')
   }
-  const quote = quotePlan(user, planId, sessionId, weeklyPriceCents, now)
+  const quote = quotePlan(user, planId, sessionId, weeklyPriceCents, now, prices)
   const days = plans[planId].days
   const order: Order = {
     id, planId, sessionId, provider,

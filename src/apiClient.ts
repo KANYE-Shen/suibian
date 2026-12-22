@@ -9,6 +9,7 @@ import {
   evaluateRecall, reviewWeek, type RecallInput, type RecallFeedback,
   type StudyRow, type WeekDay, type WeeklyReview,
 } from './v3Training.ts'
+import { aiBudgetReached, loadAdminConfig, saveAdminConfig, type PlanPrices } from './v3AdminData.ts'
 
 export { generateGroundedAiReport }
 
@@ -61,16 +62,70 @@ async function passwordCheck(password: string, salt: string) {
 }
 
 export class ApiClient {
-  readonly base = (window.__SUIBIAN_API_BASE__ || localStorage.getItem('suibian.apiBase') || '').replace(/\/+$/, '')
+  base = (window.__SUIBIAN_API_BASE__ || localStorage.getItem('suibian.apiBase') || '').replace(/\/+$/, '')
   private liveKey = prefix + 'live.' + this.base + '.'
   private guestId = localStorage.getItem(guestKey) || newId('guest')
   account = createAccount(this.guestId)
   mode: 'loading' | 'demo' | 'live' = 'loading'
-  weeklyPriceCents = 690
   pending?: Cashier
+
+  get adminConfig() {
+    return loadAdminConfig()
+  }
+
+  get prices() {
+    return this.adminConfig.prices
+  }
+
+  get weeklyPriceCents() {
+    return this.prices.weeklyCents
+  }
+
+  set weeklyPriceCents(cents: number) {
+    this.setAdminPrices({ weeklyCents: cents })
+  }
+
+  priceFor(planId: PlanId) {
+    return planId === 'single' ? this.prices.singleCents
+      : planId === 'weekly' ? this.prices.weeklyCents
+        : planId === 'quarterly' ? this.prices.quarterCents : this.prices.yearCents
+  }
+
+  setAdminPrices(next: Partial<PlanPrices>) {
+    const current = this.adminConfig
+    const prices = { ...current.prices, ...next }
+    if (prices.weeklyCents !== 690 && prices.weeklyCents !== 990) throw new Error('周卡价格只能设为 690 或 990 分。')
+    saveAdminConfig({ ...current, prices })
+  }
+
+  setDemoAccount(account: Account) {
+    if (this.mode !== 'demo') throw new Error('体验身份只能在本机演示模式切换。')
+    localStorage.setItem(demoKey + 'current', account.id)
+    this.save(account)
+  }
+
+  updateAdminAccount(account: Account) {
+    if (this.mode === 'demo') this.save(account)
+    else this.account = account
+  }
 
   constructor() {
     localStorage.setItem(guestKey, this.guestId)
+  }
+
+  async setApiBase(value: string) {
+    const base = value.trim().replace(/\/+$/, '')
+    if (base) {
+      const url = new URL(base)
+      if (url.protocol !== 'https:' && url.origin !== location.origin) throw new Error('后端地址请使用 HTTPS。')
+    }
+    this.base = base
+    if (this.base) localStorage.setItem('suibian.apiBase', this.base)
+    else localStorage.removeItem('suibian.apiBase')
+    this.liveKey = prefix + 'live.' + this.base + '.'
+    this.mode = 'loading'
+    this.pending = undefined
+    await this.connect()
   }
 
   private async request<T>(path: string, body?: unknown): Promise<T> {
@@ -117,19 +172,20 @@ export class ApiClient {
       this.mode = 'demo'
       const id = localStorage.getItem(demoKey + 'current') || this.guestId
       this.account = read<Account>(demoKey + id) ?? createAccount(this.guestId)
-      this.weeklyPriceCents = localStorage.getItem(priceKey) === '990' ? 990 : 690
+      const savedPrice = localStorage.getItem(priceKey)
+      if (savedPrice === '690' || savedPrice === '990') this.setAdminPrices({ weeklyCents: Number(savedPrice) })
     }
   }
 
   setDemoPrice(cents: 690 | 990) {
     if (this.mode !== 'demo') return
     localStorage.setItem(priceKey, String(cents))
-    this.weeklyPriceCents = cents
+    this.setAdminPrices({ weeklyCents: cents })
   }
 
   private accept({ account, weeklyPriceCents }: Snapshot) {
     if (!account?.id) throw new Error('没有读到账号记录，请重新连接。')
-    if (weeklyPriceCents === 690 || weeklyPriceCents === 990) this.weeklyPriceCents = weeklyPriceCents
+    if (weeklyPriceCents === 690 || weeklyPriceCents === 990) this.setAdminPrices({ weeklyCents: weeklyPriceCents })
     this.account = account
   }
 
@@ -214,8 +270,10 @@ export class ApiClient {
   }
 
   async evaluateEnduranceRecall(input: RecallInput): Promise<RecallFeedback> {
-    if (this.mode === 'demo') return evaluateRecall(input)
-    const feedback = await this.request<RecallFeedback>('ai/endurance-check', { ...input, prompt: '03' })
+    if (this.mode === 'demo' || this.aiLimitReached) return evaluateRecall(input)
+    const feedback = await this.request<RecallFeedback>('ai/endurance-check', {
+      ...input, prompt: '03', systemPrompt: this.adminConfig.prompts.endurance,
+    })
     if (!feedback.caught_well || !feedback.missed_condition || !feedback.next_cue) {
       throw new Error('复述反馈没收全，请再试一次。')
     }
@@ -229,8 +287,10 @@ export class ApiClient {
   }
 
   async generateWeeklyReview(days: WeekDay[]): Promise<WeeklyReview> {
-    if (this.mode === 'demo') return reviewWeek(days)
-    const result = await this.request<WeeklyReview>('ai/weekly-review', { prompt: '04', days })
+    if (this.mode === 'demo' || this.aiLimitReached) return reviewWeek(days)
+    const result = await this.request<WeeklyReview>('ai/weekly-review', {
+      prompt: '04', systemPrompt: this.adminConfig.prompts.weeklyReview, days,
+    })
     if (!result.highlight || !result.next_tweak) throw new Error('小结没收全，请再试一次。')
     return result
   }
@@ -251,14 +311,22 @@ export class ApiClient {
   }
 
   async report(session: V3SessionRecord, tier: PlanId): Promise<DetailedReport> {
-    if (this.mode === 'demo') return generateGroundedAiReport(session, tier)
-    return this.request('reports', { sessionId: session.id, tier })
+    if (this.mode === 'demo' || this.aiLimitReached) return generateGroundedAiReport(session, tier)
+    return this.request('reports', {
+      sessionId: session.id,
+      tier,
+      systemPrompt: this.adminConfig.prompts[tier === 'single' ? 'single' : 'weekly'],
+    })
+  }
+
+  private get aiLimitReached() {
+    return aiBudgetReached(this.adminConfig)
   }
 
   async createPaymentOrder(input: OrderRequest): Promise<Cashier> {
     const { planId, sessionId = '', upgradeFromOrderId } = input
     const { amountCents, upgradeFromOrderId: source } = quotePlan(
-      this.account, planId, sessionId, this.weeklyPriceCents,
+      this.account, planId, sessionId, this.weeklyPriceCents, Date.now(), this.prices,
     )
     if (upgradeFromOrderId !== source) throw new Error('抵扣金额有变，请重新选卡。')
     if (this.mode === 'demo') return { ...input, id: newId('order'), amountCents, demo: true }
@@ -274,7 +342,7 @@ export class ApiClient {
   async confirmPayment(order: Cashier) {
     if (this.mode === 'demo' && order.demo) {
       const next = payDemoOrder(this.account, order.planId, order.sessionId ?? '', this.weeklyPriceCents,
-        Date.now(), order.provider, order.id)
+        Date.now(), order.provider, order.id, this.prices)
       if (next.orders.at(-1)?.paidCents !== order.amountCents) throw new Error('价格已变，请重新下单。')
       this.save(next)
       return

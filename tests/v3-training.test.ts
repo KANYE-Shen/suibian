@@ -9,7 +9,7 @@ import {
 
 test('每天只给四张不同的卡，优先薄弱项，跨月、跨年也至少换两张', () => {
   const valid = new Set(['urgent', 'lanes', 'bell', 'last', 'grid', 'breath', 'stop', 'notice', 'proof', 'stars'])
-  for (const weak of [[], ...groups.map(g => [g.name]), [groups[4].name, groups[2].name]]) {
+  for (const weak of [[], ...groups.map(g => [g.name]), ...groups.flatMap(a => groups.map(b => [a.name, b.name]))]) {
     const pick = (n: number) => pickDailyMiniGames('2026-12-22', weak, n)
     assert.deepEqual(pick(10), pickDailyMiniGames('2027-01-01', weak, 0))
     for (let n = 0; n < 90; n++) {
@@ -43,7 +43,8 @@ test('三档文章有实质内容，动画字幕连续且准确收尾', () => {
       assert.equal(film.durationSec, [90, 180, 420][level])
       const scenes = film.scenes!
       assert.ok(scenes.length >= 8 && scenes.every((s, i) =>
-        s.caption && s.start === (scenes[i - 1]?.end ?? 0) && s.end > s.start))
+        s.caption && s.start === (scenes[i - 1]?.end ?? 0) && s.end > s.start && s.end - s.start <= 14))
+      assert.ok(new Set(scenes.map(s => s.drawing)).size >= 2)
       assert.equal(scenes.at(-1)!.end, film.durationSec)
     }
   }

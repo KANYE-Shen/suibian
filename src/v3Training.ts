@@ -71,7 +71,7 @@ function game<T extends string>(id: T, name: string, hint: string, ...indices: n
   return { id, name, hint, groups: indices.map(i => groups[i].name) }
 }
 
-const games = [
+export const games = [
   game('urgent', '插队急件', '回完消息，接着做哪一步？', 4),
   game('lanes', '双线来回切', '窗口一换，判断规则也跟着换。', 4, 1),
   game('bell', '手里忙着还记着事', '给词语分类，别忘了刚才的约定。', 4, 3),
@@ -86,30 +86,46 @@ const games = [
 export type GameCard = typeof games[number]
 export type GameId = GameCard['id']
 
-export function pickDailyMiniGames(dateKeyStr: string, weakestGroups: string[], dayOffset = 0) {
+export function pickDailyMiniGames(
+  dateKeyStr: string,
+  weakestGroups: string[],
+  dayOffset = 0,
+  settings: Partial<Record<GameId, { enabled?: boolean; weight?: number }>> = {},
+) {
   const parsed = Date.parse(dateKeyStr.slice(0, 10))
   const day = (Number.isFinite(parsed) ? Math.floor(parsed / dayMs) : 0) + dayOffset
-  const rotate = (pool: GameCard[], start: number, count: number) =>
-    Array.from({ length: count }, (_, i) => pool[((start + i) % pool.length + pool.length) % pool.length])
-  const weak = [...new Set(weakestGroups)].filter(group => games.some(g => g.groups.includes(group))).slice(0, 2)
-  if (!weak.length) return rotate(games, day * 3, 4)
-
-  if (weak.length === 1) {
-    const focused = games.filter(g => g.groups.includes(weak[0]))
-    const other = games.filter(g => !g.groups.includes(weak[0]))
-    return [rotate(focused, day, 1)[0], ...rotate(other, day * 3, 3)]
+  const available = games.filter(card => settings[card.id]?.enabled !== false)
+  for (const card of games) {
+    if (available.length >= 4) break
+    if (!available.includes(card)) available.push(card)
   }
-
-  const pairs = games.flatMap((first, i) => games.slice(i + 1)
-    .filter(second => weak.every(group => first.groups.includes(group) || second.groups.includes(group)))
-    .map(second => [first, second] as const))
-  const preferred = pairs[((day % pairs.length) + pairs.length) % pairs.length]
-  const other = games.filter(g => !preferred.includes(g))
-  return [...preferred, ...rotate(other, day * 2, 2)]
-}
-
-export function pickDailyCards(dateKeyStr: string, weakestGroups: string[], dayOffset = 0) {
-  return pickDailyMiniGames(dateKeyStr, weakestGroups, dayOffset)
+  const choose = (pool: GameCard[], start: number, count: number) => {
+    if (!pool.length || count <= 0) return []
+    const weighted = pool.flatMap(card => Array.from({
+      length: Math.max(1, Math.min(5, settings[card.id]?.weight ?? 1)),
+    }, () => card))
+    const result: GameCard[] = []
+    for (let step = 0; result.length < count && step < weighted.length * 8; step++) {
+      const card = weighted[((start + step) % weighted.length + weighted.length) % weighted.length]
+      if (!result.includes(card)) result.push(card)
+    }
+    for (const card of pool) {
+      if (result.length >= count) break
+      if (!result.includes(card)) result.push(card)
+    }
+    return result
+  }
+  const weak = [...new Set(weakestGroups)].filter(group => available.some(card => card.groups.includes(group))).slice(0, 2)
+  if (!weak.length) return choose(available, day * 3, 4)
+  const selected: GameCard[] = []
+  for (const [index, group] of weak.entries()) {
+    const candidates = available.filter(card => card.groups.includes(group) && !selected.includes(card))
+    selected.push(...choose(candidates.length ? candidates : available, day + index * 7, 1))
+  }
+  const rest = available.filter(card => !weak.some(group => card.groups.includes(group)))
+  selected.push(...choose(rest, day * 2, 4 - selected.length))
+  if (selected.length < 4) selected.push(...choose(available.filter(card => !selected.includes(card)), day * 3, 4 - selected.length))
+  return selected.slice(0, 4)
 }
 
 export function mean(values: number[]) {
@@ -144,7 +160,7 @@ export function trainingWeek(user: Account, now = Date.now()) {
         const at = new Date(r.at)
         return at.getHours() === 23 && at.getMinutes() >= 30
       }),
-      rushed: rows.some(r => r.paragraphMs?.some(ms => ms < 5000) || r.details?.early),
+      rushed: rows.some(r => r.paragraphMs?.some(ms => ms > 0 && ms < 5000) || r.details?.early),
     }
   })
 }

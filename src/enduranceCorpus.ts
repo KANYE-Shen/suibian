@@ -306,17 +306,23 @@ const films: Record<string, string[]> = {
 const pictures: Record<Topic, Drawing> = {
   sleep: 'brain', food: 'sugar', mind: 'desk', exam: 'notes', afternoon: 'caffeine',
 }
+const alternatePictures: Record<Topic, Drawing> = {
+  sleep: 'clock', food: 'plate', mind: 'notes', exam: 'desk', afternoon: 'clock',
+}
 export const videos: Video[] = articles.map(article => {
   const durationSec = [90, 180, 420][article.level]
   const script = films[article.id]
-  const step = durationSec / script.length
+  const count = Math.max(script.length, Math.ceil(durationSec / 14))
+  const details = article.paragraphs.flatMap(text => text.split(/(?<=[，。！？；：、])/u).map(part => part.trim()).filter(Boolean))
+  const captions = [...script, ...details].slice(0, count)
+  const step = durationSec / captions.length
   return {
     ...article, id: 'video-' + article.id, title: article.title + ' · 动画讲解',
     durationSec,
-    scenes: script.map((caption, i) => ({
+    scenes: captions.map((caption, i) => ({
       start: i * step,
-      end: i === script.length - 1 ? durationSec : (i + 1) * step,
-      caption, drawing: pictures[article.topic], label: topics[article.topic],
+      end: i === captions.length - 1 ? durationSec : (i + 1) * step,
+      caption, drawing: i % 2 ? alternatePictures[article.topic] : pictures[article.topic], label: topics[article.topic],
     })),
   }
 })

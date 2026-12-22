@@ -1,0 +1,330 @@
+import { useMemo, useState } from 'react'
+import { Activity, Check, Copy, Plus, Save, Search, Shield, UserRound } from 'lucide-react'
+import { activePass, createAccount, dayMs, money, type PlanId } from './commerce.ts'
+import type { ApiClient } from './apiClient.ts'
+import {
+  addAudit,
+  grantBeans,
+  grantMembership,
+  loadAdminConfig,
+  saveAdminConfig,
+  setAdminPrice,
+  setScienceEnabled,
+  type AdminLesson,
+  type AdminUser,
+  type CuratedLink,
+  type V3AdminConfig,
+} from './v3AdminData.ts'
+import { games, type GameId } from './v3Training.ts'
+import { groups, titles, type TaskId } from './v3Tasks.ts'
+
+const panels = [
+  '哪一步跑掉了人', '不同人群和成绩对比', '内容和题库开关', '单个用户与手动开通', '每日花费、提示词与支付',
+]
+const taskIds = groups.flatMap(group => group.ids)
+const prices: { key: 'singleCents' | 'quarterCents' | 'yearCents'; label: string }[] = [
+  { key: 'singleCents', label: '单次报告' },
+  { key: 'quarterCents', label: '季卡' },
+  { key: 'yearCents', label: '年卡' },
+]
+
+function adminPrice(config: V3AdminConfig, key: keyof V3AdminConfig['prices'], value: number) {
+  return setAdminPrice(config, key, value)
+}
+
+function localUser(api: ApiClient, config: V3AdminConfig): AdminUser {
+  const account = api.account
+  const pass = activePass(account)
+  const cohort = pass?.planId === 'weekly' ? '买过周卡'
+    : account.orders.some(order => order.planId === 'single') ? '买过单次报告'
+      : account.assessments.length ? '做完测试但还没打开报告' : '超过两周没回来'
+  return {
+    id: account.id,
+    name: account.name || '本机访客',
+    ageGroup: account.profile?.age || '暂未填写',
+    role: account.profile?.role || '暂未填写',
+    behavior: `${account.assessments.length} 份测试，${account.study?.length ?? 0} 次训练，${account.orders.length} 笔订单`,
+    cohort,
+    lastActive: Math.max(account.assessments[0]?.completedAt ?? 0, account.logs.at(-1)?.at ?? 0),
+    beans: account.beans,
+    memberUntil: pass?.expiresAt,
+    banned: config.users.find(user => user.id === account.id)?.banned ?? false,
+  }
+}
+
+function titleForPlan(plan: Exclude<PlanId, 'single'>) {
+  return plan === 'weekly' ? '周卡' : plan === 'quarterly' ? '季卡' : '年卡'
+}
+
+export function AdminConsole({ api }: { api: ApiClient }) {
+  const [panel, setPanel] = useState(0)
+  const [config, setConfig] = useState(() => loadAdminConfig())
+  const [query, setQuery] = useState('')
+  const [selectedId, setSelectedId] = useState('')
+  const [notice, setNotice] = useState('')
+  const [grantPlan, setGrantPlan] = useState<Exclude<PlanId, 'single'>>('weekly')
+  const [beanCount, setBeanCount] = useState(100)
+  const [lessonDraft, setLessonDraft] = useState({ kind: 'article' as AdminLesson['kind'], title: '', body: '', source: '', videoUrl: '' })
+  const [linkDraft, setLinkDraft] = useState({ title: '', takeaway: '', source: '', url: '' })
+  const current = localUser(api, config)
+  const users = useMemo(() => [current, ...config.users.filter(user => user.id !== current.id)], [current, config.users])
+  const filteredUsers = users.filter(user => `${user.name} ${user.id} ${user.cohort}`.toLowerCase().includes(query.toLowerCase()))
+  const selected = users.find(user => user.id === selectedId) ?? filteredUsers[0]
+
+  function commit(next: V3AdminConfig, message = '已保存') {
+    saveAdminConfig(next)
+    setConfig(next)
+    setNotice(message)
+  }
+
+  function toggleActivity(kind: 'tasks' | 'games', id: TaskId | (typeof games)[number]['id']) {
+    if (kind === 'tasks') {
+      const key = id as TaskId
+      const setting = config.tasks[key]
+      commit({ ...config, tasks: { ...config.tasks, [key]: { ...setting, enabled: !setting.enabled } } })
+      return
+    }
+    const key = id as GameId
+    const setting = config.games[key]
+    commit({ ...config, games: { ...config.games, [key]: { ...setting, enabled: !setting.enabled } } })
+  }
+
+  function updateWeight(kind: 'tasks' | 'games', id: TaskId | GameId, weight: number) {
+    const value = Math.max(1, Math.min(5, Math.round(weight)))
+    if (kind === 'tasks') {
+      const key = id as TaskId
+      commit({ ...config, tasks: { ...config.tasks, [key]: { ...config.tasks[key], weight: value } } })
+      return
+    }
+    const key = id as GameId
+    commit({ ...config, games: { ...config.games, [key]: { ...config.games[key], weight: value } } })
+  }
+
+  function grant() {
+    if (!selected) return
+    if (selected.id === api.account.id) {
+      const result = grantMembership(config, api.account, grantPlan)
+      api.updateAdminAccount(result.user)
+      const pass = activePass(result.user)
+      const updated = { ...selected, memberUntil: pass?.expiresAt }
+      commit({ ...result.config, users: [updated, ...result.config.users.filter(row => row.id !== updated.id)] })
+      return
+    }
+    const record = createAccount(selected.id, selected.name)
+    const result = grantMembership(config, record, grantPlan)
+    const updated = { ...selected, memberUntil: result.user.orders.at(-1)?.expiresAt }
+    commit({ ...result.config, users: [updated, ...result.config.users.filter(row => row.id !== updated.id)] })
+  }
+
+  function sendBeans() {
+    if (!selected) return
+    if (selected.id === api.account.id) {
+      const result = grantBeans(config, api.account, beanCount)
+      api.updateAdminAccount(result.user)
+      commit({ ...result.config, users: [{ ...selected, beans: result.user.beans }, ...result.config.users.filter(row => row.id !== selected.id)] })
+      return
+    }
+    const result = grantBeans(config, createAccount(selected.id, selected.name), beanCount)
+    const updated = { ...selected, beans: result.user.beans }
+    commit({ ...result.config, users: [updated, ...result.config.users.filter(row => row.id !== updated.id)] })
+  }
+
+  function toggleBan() {
+    if (!selected) return
+    const banned = !selected.banned
+    const next = addAudit(config, selected.id, banned ? '封禁账号' : '解除封禁', banned ? '管理员手动封禁' : '管理员手动解封')
+    commit({ ...next, users: [{ ...selected, banned }, ...next.users.filter(user => user.id !== selected.id)] })
+  }
+
+  function addLesson(event: React.FormEvent) {
+    event.preventDefault()
+    if (!lessonDraft.title.trim() || !lessonDraft.body.trim()) return
+    if (lessonDraft.kind === 'video' && !/\.mp4(?:$|\?)/i.test(lessonDraft.videoUrl.trim())) {
+      setNotice('视频地址需要以 .mp4 结尾。')
+      return
+    }
+    const nextLesson: AdminLesson = {
+      ...lessonDraft,
+      id: `lesson-${Date.now()}`,
+      title: lessonDraft.title.trim(),
+      source: lessonDraft.source.trim() || '自建内容',
+      videoUrl: lessonDraft.kind === 'video' ? lessonDraft.videoUrl.trim() : '',
+      enabled: true,
+    }
+    commit({ ...config, lessons: [nextLesson, ...config.lessons] }, '训练内容已添加')
+    setLessonDraft({ kind: 'article', title: '', body: '', source: '', videoUrl: '' })
+  }
+
+  function addLink(event: React.FormEvent) {
+    event.preventDefault()
+    try {
+      const url = new URL(linkDraft.url)
+      if (url.protocol !== 'https:') throw new Error('只能添加安全的网页地址。')
+      const item: CuratedLink = { ...linkDraft, id: `link-${Date.now()}`, enabled: true, clicks: 0 }
+      commit({ ...config, links: [item, ...config.links] }, '精选链接已添加')
+      setLinkDraft({ title: '', takeaway: '', source: '', url: '' })
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : '链接格式不正确。')
+    }
+  }
+
+  async function copyPost() {
+    const text = '做完小测试后，别只看一个总分。可以回到具体题目，看看哪类条件容易漏掉，再选一件明天能试的小事。睡眠、饮食和工作节奏都值得记录几天再比较，别只凭一次体验下结论。'
+    try {
+      await navigator.clipboard.writeText(text)
+      setNotice('科普帖文案已复制')
+    } catch {
+      setNotice(text)
+    }
+  }
+
+  return (
+    <main className="v3 v3-admin">
+      <header className="v3-admin-heading">
+        <div><span>管理后台</span><h1>一刻专注 · 运营设置</h1></div>
+        <div className="v3-admin-summary"><b>1,860</b><span>样例用户</span><b>{api.account.assessments.length}</b><span>本机测试记录</span></div>
+      </header>
+      <nav className="v3-admin-tabs" aria-label="管理后台面板">
+        {panels.map((name, index) => <button key={name} aria-current={panel === index ? 'page' : undefined} onClick={() => setPanel(index)}>{name}</button>)}
+      </nav>
+      {notice && <p className="v3-admin-notice" role="status">{notice}</p>}
+
+      {panel === 0 && <section className="v3-admin-panel">
+        <h2>转化漏斗与套餐价格</h2>
+        <p className="v3-admin-note">以下是 1,860 人样例统计，用于检查页面展示。</p>
+        <div className="v3-funnel">
+          {[
+            ['进站', config.funnel.visits], ['做完 6 道题', config.funnel.completed], ['报告停留超过 15 秒', config.funnel.reportStay],
+            ['点单次报告', config.funnel.singleClicks], ['点周卡', config.funnel.weeklyClicks], ['付款成功', config.funnel.paid], ['单次补差升级', config.funnel.upgraded],
+          ].map(([label, count]) => <div className="v3-funnel-row" key={label}>
+            <span>{label}</span><i><b style={{ width: `${Math.max(4, Number(count) / config.funnel.visits * 100)}%` }} /></i><strong>{Number(count).toLocaleString('zh-CN')}</strong>
+          </div>)}
+        </div>
+        <div className="v3-admin-prices">
+          {prices.map(price => <label key={price.key}>{price.label}（分）<input type="number" min="0" step="10" value={config.prices[price.key]} onChange={event => commit(adminPrice(config, price.key, Number(event.target.value)))}/></label>)}
+          <label>周卡（7 天）<select value={config.prices.weeklyCents} onChange={event => commit(adminPrice(config, 'weeklyCents', Number(event.target.value)))}><option value={690}>¥6.9</option><option value={990}>¥9.9</option></select></label>
+        </div>
+        <button className="v3-primary" onClick={() => { api.setAdminPrices(config.prices); commit(config, '价格已保存并立即生效') }}><Save />保存并立即生效</button>
+        <p className="v3-admin-note">单次报告按实际付款金额抵扣；周卡调价后，补差价会随新周价重算。</p>
+      </section>}
+
+      {panel === 1 && <section className="v3-admin-panel">
+        <h2>样例用户画像</h2>
+        <div className="v3-portrait-grid">
+          <section><h3>基本情况</h3><p>样例 1,860 人，主要来自在校学生、上班族和自由职业者。体验用户只用编号显示。</p></section>
+          <section><h3>常见行为</h3><p>可对照测试完成、报告停留、训练次数和回访时间；这些是样例统计，不代表本机真实用户。</p></section>
+          <section><h3>本机账户</h3><p>{current.name} · {current.behavior} · {current.cohort}</p></section>
+        </div>
+        <div className="v3-cohort-list">
+          {config.cohorts.map(item => <article key={item.name}><b>{item.name}</b><strong>{item.count}</strong><p>{item.note}</p></article>)}
+        </div>
+        <div className="v3-insight-list"><p>单次用户可在付款后 72 小时内补差；周卡用户可把已付金额计入季卡或年卡。</p><p>先展示免费结果，再让用户决定是否继续查看付费内容。</p></div>
+        <button className="v3-secondary" onClick={copyPost}><Copy />一键复制小红书科普帖文案</button>
+      </section>}
+
+      {panel === 2 && <section className="v3-admin-panel">
+        <h2>题库、小训练、文章和首页精选</h2>
+        <p className="v3-admin-note">每组至少留一道题；小训练至少留四款。关得太多时，会按原目录补足。</p>
+        <div className="v3-switch-columns">
+          <section>
+            <h3>15 项测试</h3>
+            {taskIds.map(id => (
+              <label className="v3-admin-toggle" key={id}>
+                <input
+                  type="checkbox"
+                  checked={config.tasks[id].enabled}
+                  onChange={() => toggleActivity('tasks', id)}
+                />
+                <span>{titles[id]}</span>
+                <input
+                  className="v3-admin-weight"
+                  type="number"
+                  min="1"
+                  max="5"
+                  aria-label={`${titles[id]}抽取权重`}
+                  value={config.tasks[id].weight}
+                  onChange={event => updateWeight('tasks', id, Number(event.target.value))}
+                />
+                <small>{config.tasks[id].completed} 次完成 · {config.tasks[id].quit} 次退出</small>
+              </label>
+            ))}
+          </section>
+          <section>
+            <h3>10 款小训练</h3>
+            {games.map(game => (
+              <label className="v3-admin-toggle" key={game.id}>
+                <input
+                  type="checkbox"
+                  checked={config.games[game.id].enabled}
+                  onChange={() => toggleActivity('games', game.id)}
+                />
+                <span>{game.name}</span>
+                <input
+                  className="v3-admin-weight"
+                  type="number"
+                  min="1"
+                  max="5"
+                  aria-label={`${game.name}抽取权重`}
+                  value={config.games[game.id].weight}
+                  onChange={event => updateWeight('games', game.id, Number(event.target.value))}
+                />
+                <small>{config.games[game.id].completed} 次完成 · {config.games[game.id].quit} 次退出</small>
+              </label>
+            ))}
+          </section>
+        </div>
+        <form className="v3-admin-form" onSubmit={addLesson}>
+          <h3>添加训练文章或 mp4 视频</h3>
+          <label>内容形式<select value={lessonDraft.kind} onChange={event => setLessonDraft({ ...lessonDraft, kind: event.target.value as AdminLesson['kind'] })}><option value="article">文章</option><option value="video">mp4 视频</option></select></label>
+          <label>标题<input required value={lessonDraft.title} onChange={event => setLessonDraft({ ...lessonDraft, title: event.target.value })}/></label>
+          <label>来源<input value={lessonDraft.source} onChange={event => setLessonDraft({ ...lessonDraft, source: event.target.value })}/></label>
+          {lessonDraft.kind === 'video' && <label>视频地址<input required type="url" placeholder="https://…/lesson.mp4" value={lessonDraft.videoUrl} onChange={event => setLessonDraft({ ...lessonDraft, videoUrl: event.target.value })}/></label>}
+          <label>复述要点<textarea required rows={3} value={lessonDraft.body} onChange={event => setLessonDraft({ ...lessonDraft, body: event.target.value })}/></label>
+          <button className="v3-primary"><Plus />添加到每日训练</button>
+        </form>
+        <ul className="v3-admin-items">{config.lessons.map(item => <li key={item.id}><span>{item.kind === 'video' ? '视频' : '文章'} · {item.title}</span><button onClick={() => commit({ ...config, lessons: config.lessons.map(row => row.id === item.id ? { ...row, enabled: !row.enabled } : row) })}>{item.enabled ? '停用' : '启用'}</button></li>)}</ul>
+        <form className="v3-admin-form" onSubmit={addLink}>
+          <h3>添加首页精选链接</h3>
+          <label>标题<input required value={linkDraft.title} onChange={event => setLinkDraft({ ...linkDraft, title: event.target.value })}/></label>
+          <label>一句话内容<input required value={linkDraft.takeaway} onChange={event => setLinkDraft({ ...linkDraft, takeaway: event.target.value })}/></label>
+          <label>来源<input required value={linkDraft.source} onChange={event => setLinkDraft({ ...linkDraft, source: event.target.value })}/></label>
+          <label>安全网页地址<input required type="url" value={linkDraft.url} onChange={event => setLinkDraft({ ...linkDraft, url: event.target.value })}/></label>
+          <button className="v3-primary"><Plus />添加精选链接</button>
+        </form>
+        <ul className="v3-admin-items">{config.links.map(link => <li key={link.id}><span>{link.title} · {link.clicks} 次打开</span><button onClick={() => commit(setScienceEnabled(config, link.id, !link.enabled))}>{link.enabled ? '停用' : '启用'}</button></li>)}</ul>
+      </section>}
+
+      {panel === 3 && <section className="v3-admin-panel">
+        <h2>查找用户与手动处理</h2>
+        <label className="v3-admin-search"><Search/><input placeholder="搜索姓名、编号或人群" value={query} onChange={event => setQuery(event.target.value)}/></label>
+        <div className="v3-user-layout">
+          <ul className="v3-user-list">{filteredUsers.slice(0, 30).map(user => <li key={user.id}><button aria-pressed={selected?.id === user.id} onClick={() => setSelectedId(user.id)}><UserRound/><span>{user.name}<small>{user.cohort}</small></span></button></li>)}</ul>
+          {selected && <section className="v3-user-detail"><h3>{selected.name}</h3><p>{selected.id}</p><dl><div><dt>基本情况</dt><dd>{selected.ageGroup} · {selected.role}</dd></div><div><dt>行为记录</dt><dd>{selected.behavior}</dd></div><div><dt>样例人群</dt><dd>{selected.cohort}</dd></div><div><dt>会员状态</dt><dd>{selected.memberUntil && selected.memberUntil > Date.now() ? `有效至 ${new Date(selected.memberUntil).toLocaleString('zh-CN')}` : '未开通'}</dd></div><div><dt>能量豆</dt><dd>{selected.beans}</dd></div><div><dt>账号</dt><dd>{selected.banned ? '已封禁' : '正常'}</dd></div></dl>
+            <label>会员时长<select value={grantPlan} onChange={event => setGrantPlan(event.target.value as Exclude<PlanId, 'single'>)}><option value="weekly">7 天</option><option value="quarterly">季卡</option><option value="yearly">年卡</option></select></label>
+            <button className="v3-secondary" onClick={grant}><Shield/>手动开通 / 延长{titleForPlan(grantPlan)}</button>
+            <label>补发能量豆<input type="number" min="1" value={beanCount} onChange={event => setBeanCount(Number(event.target.value))}/></label>
+            <button className="v3-secondary" onClick={sendBeans}>补发能量豆</button>
+            <button className="v3-secondary" onClick={toggleBan}>{selected.banned ? '解封账号' : '封禁账号'}</button>
+          </section>}
+        </div>
+        <h3>管理员手动操作记录</h3>
+        <div className="v3-audit-table"><div className="v3-audit-head"><span>时间</span><span>用户</span><span>操作</span><span>说明</span></div>{config.audit.map(entry => <div key={entry.id}><span>{new Date(entry.at).toLocaleString('zh-CN')}</span><span>{users.find(user => user.id === entry.targetUserId)?.name ?? entry.targetUserId}</span><span>{entry.action}</span><span>{entry.detail}</span></div>)}</div>
+      </section>}
+
+      {panel === 4 && <section className="v3-admin-panel">
+        <h2>AI 每日用量与支付通道</h2>
+        <div className="v3-ai-usage"><article><span>样例调用</span><b>104 次</b></article><article><span>样例花费</span><b>¥{config.spentTodayCny.toFixed(2)}</b></article><article><span>收入估算</span><b>{money(Math.round(config.funnel.paid * (config.prices.singleCents * 0.45 + config.prices.weeklyCents * 0.55)))}</b></article></div>
+        <label>每天最多花费（元）<input type="number" min="1" step="1" value={config.dailyBudgetCny} onChange={event => commit({ ...config, dailyBudgetCny: Math.max(1, Number(event.target.value)) })}/></label>
+        <label className="v3-admin-cap"><input type="checkbox" checked={config.simulateCap} onChange={event => commit({ ...config, simulateCap: event.target.checked })}/>模拟达到上限，测试普通文字备用内容</label>
+        <p className="v3-admin-note">{config.simulateCap || config.spentTodayCny >= config.dailyBudgetCny ? '达到上限时停止新的 AI 请求，改用本机已有内容。' : `离每日上限还剩 ¥${Math.max(0, config.dailyBudgetCny - config.spentTodayCny).toFixed(2)}。`}</p>
+        <h3>四套系统提示词</h3>
+        {Object.entries(config.prompts).map(([key, prompt], index) => <label className="v3-admin-prompt" key={key}>{[
+          `${money(config.prices.singleCents)} 单次报告`, `${money(config.prices.weeklyCents)} 报告和 7 天计划`, '原速看干货 20 秒抓漏', '每周练习折线小结',
+        ][index]}<textarea rows={4} value={prompt} onChange={event => commit({ ...config, prompts: { ...config.prompts, [key]: event.target.value } })}/></label>)}
+        <div className="v3-gateway-list">{Object.values(config.gateways).map(gateway => <article key={gateway.name}><Activity/><div><b>{gateway.name}</b><span>{gateway.enabled ? '已配置' : '尚未接入'}</span><small>{gateway.note}</small></div></article>)}</div>
+        <p className="v3-admin-note">支付通道状态只显示配置进度；真实收款仍由服务端确认。</p>
+      </section>}
+      <footer className="v3-admin-footer"><span><Check/>设置保存在本机</span><span>{config.audit.length} 条手动操作记录</span></footer>
+    </main>
+  )
+}

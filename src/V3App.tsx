@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Download, Share2, ShoppingBag, UserRound, X, ArrowRight } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { Download, Share2, ShoppingBag, UserRound, X, ArrowRight, Coins, ClipboardList, Dumbbell, FileText, LockKeyhole } from 'lucide-react'
 import {
-  activePass, dailyAccess, localDay, money, plans, quotePlan,
+  activePass, createAccount, dailyAccess, localDay, money, payDemoOrder, plans, quotePlan,
   type PlanId, type Profile, type Pack,
 } from './commerce.ts'
 import { ApiClient, safeLink, type Cashier } from './apiClient.ts'
@@ -9,9 +9,11 @@ import { BeanShopModal } from './BeanShopModal.tsx'
 import { instructions, V3Assessment, V3SingleTaskTraining } from './V3Assessment.tsx'
 import { V3ReportView } from './V3ReportView.tsx'
 import { V3TrainingView } from './V3TrainingView.tsx'
-import { titles } from './v3Tasks.ts'
-import type { TaskId } from './v3Tasks.ts'
-import type { V3SessionRecord } from './v3Scoring.ts'
+import { titles, generateTrials, type TaskId } from './v3Tasks.ts'
+import { createSessionRecord, scoreV3Task, type V3SessionRecord } from './v3Scoring.ts'
+import { AdminConsole } from './AdminConsole.tsx'
+import { V3HomepageSections } from './V3CuratedLinks.tsx'
+import { V3DemoSwitcher } from './V3DemoSwitcher.tsx'
 
 declare global {
   interface Window {
@@ -20,6 +22,7 @@ declare global {
         navigateTo(options: { url: string; success?: () => void; fail?: () => void }): void
       }
     }
+    __SUIBIAN_PROD__?: boolean
   }
 }
 
@@ -34,7 +37,18 @@ function useApi() {
     })
     return () => { active = false }
   }, [api])
-  return { api, ready: api.mode !== 'loading', error, refresh: () => render(n => n + 1) }
+  async function configureBase(value: string) {
+    setError('')
+    try {
+      await api.setApiBase(value)
+      render(n => n + 1)
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : '连接没成功，请检查地址。'
+      setError(message)
+      throw reason
+    }
+  }
+  return { api, ready: api.mode !== 'loading', error, refresh: () => render(n => n + 1), configureBase }
 }
 
 async function makeShareCard(name = '', age = '', role = '', mbti = '', session?: V3SessionRecord) {
@@ -254,7 +268,7 @@ function CheckoutSheet({ api, order, close, paid }: {
 }
 
 export function V3App() {
-  const { api, ready, error, refresh } = useApi()
+  const { api, ready, error, refresh, configureBase } = useApi()
   const [sessionId, setSessionId] = useState('')
   const [shopOpen, setShopOpen] = useState(false)
   const [loginOpen, setLoginOpen] = useState(false)
@@ -268,11 +282,32 @@ export function V3App() {
   const [walletPlan, setWalletPlan] = useState<PlanId>()
   const [clock, setClock] = useState(Date.now())
   const [showSaved, setShowSaved] = useState(true)
-  const [tab, setTab] = useState<'assessment' | 'training'>('assessment')
+  const [tab, setTab] = useState<'assessment' | 'training' | 'report' | 'admin'>('assessment')
+  const [adminUnlocked, setAdminUnlocked] = useState(() => sessionStorage.getItem('suibian.v3.adminUnlocked') === '1')
+  const [adminGate, setAdminGate] = useState(false)
+  const [adminName, setAdminName] = useState('admin')
+  const [adminPassword, setAdminPassword] = useState('')
+  const [adminError, setAdminError] = useState('')
+  const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 640px)').matches)
+  const [miniOverride, setMiniOverride] = useState<boolean | undefined>(() =>
+    new URLSearchParams(location.search).get('mode') === 'miniapp' ? true : undefined,
+  )
+  const miniApp = miniOverride ?? narrow
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 60000)
     return () => window.clearInterval(timer)
   }, [])
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 640px)')
+    const update = () => setNarrow(query.matches)
+    query.addEventListener('change', update)
+    return () => query.removeEventListener('change', update)
+  }, [])
+  useEffect(() => {
+    if (miniApp) document.documentElement.dataset.miniapp = 'true'
+    else delete document.documentElement.dataset.miniapp
+    document.documentElement.dataset.inputMethod = miniApp ? 'touch' : 'keyboard'
+  }, [miniApp])
   useEffect(() => {
     document.documentElement.dataset.theme = api.account.theme
   }, [api.account.theme, ready])
@@ -286,7 +321,7 @@ export function V3App() {
       if (!record) return
       sessionStorage.removeItem('suibian.v3.resumeCheckout')
       setReportSession(record)
-      const quote = quotePlan(api.account, saved.planId, record.id, api.weeklyPriceCents)
+      const quote = quotePlan(api.account, saved.planId, record.id, api.weeklyPriceCents, Date.now(), api.prices)
       api.createPaymentOrder({
         planId: saved.planId,
         provider: 'wechat_official',
@@ -301,7 +336,10 @@ export function V3App() {
     if (sessionId || reportSession || !ready) return
     const id = new URLSearchParams(location.search).get('report')
     const saved = api.account.assessments.find(s => s.id === id) ?? api.account.assessments[0]
-    if (saved) setReportSession(saved)
+    if (saved) {
+      setReportSession(saved)
+      if (new URLSearchParams(location.search).has('report')) setTab('report')
+    }
   }, [api, ready, sessionId, reportSession])
   const loggedIn = !api.account.id.startsWith('guest_')
   const tools = (
@@ -330,7 +368,7 @@ export function V3App() {
       setLoginOpen(true)
       return
     }
-    const quote = quotePlan(api.account, plan, reportSession.id, api.weeklyPriceCents)
+    const quote = quotePlan(api.account, plan, reportSession.id, api.weeklyPriceCents, Date.now(), api.prices)
     api.createPaymentOrder({
       planId: plan,
       provider: 'wechat_official',
@@ -341,7 +379,7 @@ export function V3App() {
 
   function upgradeTraining() {
     const sessionId = api.account.assessments[0]?.id ?? ''
-    const quote = quotePlan(api.account, 'weekly', sessionId, api.weeklyPriceCents)
+    const quote = quotePlan(api.account, 'weekly', sessionId, api.weeklyPriceCents, Date.now(), api.prices)
     const order = {
       planId: 'weekly' as const,
       provider: 'wechat_official' as const,
@@ -364,7 +402,7 @@ export function V3App() {
     const plan = walletPlan
     setWalletPlan(undefined)
     const sessionId = reportSession?.id ?? api.account.assessments[0]?.id ?? ''
-    const quote = quotePlan(api.account, plan, sessionId, api.weeklyPriceCents)
+    const quote = quotePlan(api.account, plan, sessionId, api.weeklyPriceCents, Date.now(), api.prices)
     api.createPaymentOrder({
       planId: plan,
       provider: 'wechat_official',
@@ -381,7 +419,7 @@ export function V3App() {
     setWalletPlan(undefined)
     void (async () => {
       const sessionId = reportSession?.id ?? api.account.assessments[0]?.id ?? ''
-      const quote = quotePlan(api.account, plan, sessionId, api.weeklyPriceCents)
+      const quote = quotePlan(api.account, plan, sessionId, api.weeklyPriceCents, Date.now(), api.prices)
       const order = await api.createPaymentOrder({
         planId: plan, provider: 'wechat_official', sessionId,
         upgradeFromOrderId: quote.upgradeFromOrderId,
@@ -395,6 +433,7 @@ export function V3App() {
       await api.record(session)
       setSessionId(session.id)
       setReportSession(session)
+      setTab('report')
       window.scrollTo(0, 0)
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '这次记录没存上，请检查账号状态。')
@@ -418,58 +457,138 @@ export function V3App() {
     } else setProfileOpen(true)
   }
 
+  function unlockAdmin() {
+    sessionStorage.setItem('suibian.v3.adminUnlocked', '1')
+    setAdminUnlocked(true)
+    setAdminGate(false)
+    setTab('admin')
+    window.scrollTo(0, 0)
+  }
+
+  function submitAdminLogin(event: React.FormEvent) {
+    event.preventDefault()
+    if (adminName.trim() !== 'admin' || adminPassword !== 'admin') {
+      setAdminError('账号或密码不对。')
+      return
+    }
+    unlockAdmin()
+    setAdminPassword('')
+  }
+
+  function demoRecord() {
+    const ids: TaskId[] = ['sart', 'flanker', 'search', 'corsi', 'unravel', 'reading']
+    const results = ids.map((id, taskIndex) => {
+      const trials = generateTrials(id)
+      const answers = trials.map((trial, index) => ({
+        value: index % 9 === taskIndex % 9 && trial.correct ? '' : trial.correct,
+        ms: 360 + (index * 37) % 640,
+        inputMethod: index % 3 ? 'keyboard' as const : 'touch' as const,
+      }))
+      return scoreV3Task(id, trials, answers)
+    })
+    const now = Date.now()
+    return {
+      ...createSessionRecord({
+        results,
+        inputMethod: 'touch',
+        preSurvey: { sleep: '一般般', shortVideo: '每天 1 小时内', speed: '偶尔开 1.25–1.5x' },
+        startedAt: now - 390000,
+        completedAt: now,
+      }),
+      focusLosses: 2,
+    }
+  }
+
+  function generateDemoReport() {
+    const record = demoRecord()
+    if (api.mode === 'demo') {
+      api.setDemoAccount({ ...api.account, assessments: [record, ...api.account.assessments] })
+      refresh()
+    }
+    setSessionId(record.id)
+    setReportSession(record)
+    setTab('report')
+    window.scrollTo(0, 0)
+  }
+
+  function switchDemoIdentity(identity: 'visitor' | 'single' | 'weekly') {
+    if (api.mode !== 'demo') {
+      setMessage('切换体验身份只在本机演示模式可用。')
+      return
+    }
+    const record = demoRecord()
+    let user = createAccount(identity === 'visitor' ? 'guest_demo' : `demo_${identity}`, identity === 'visitor' ? undefined : '体验用户')
+    user = { ...user, assessments: [record] }
+    if (identity === 'single') {
+      user = payDemoOrder(user, 'single', record.id, api.weeklyPriceCents, Date.now(), 'wechat_official', undefined, api.prices)
+    }
+    if (identity === 'weekly') {
+      user = payDemoOrder(user, 'weekly', record.id, api.weeklyPriceCents, Date.now(), 'wechat_official', undefined, api.prices)
+    }
+    api.setDemoAccount(user)
+    setSessionId(record.id)
+    setReportSession(record)
+    setTab('report')
+    refresh()
+  }
+
+  function giveDemoBeans() {
+    if (api.mode !== 'demo') {
+      setMessage('体验豆只会加到本机演示账户。')
+      return
+    }
+    api.setDemoAccount({ ...api.account, beans: api.account.beans + 500 })
+    refresh()
+    setShopOpen(true)
+  }
+
   return (
     <>
+      <header className="v3-shell-header">
+        <div className="v3-shell-brand"><span className="v3-shell-mark">一</span><b>一刻专注</b><small>测试、训练和记录</small></div>
+        <button className="v3-shell-coins" onClick={() => setShopOpen(true)}><Coins />{api.account.beans} 颗能量豆</button>
+      </header>
       <nav className="v3-main-tabs" aria-label="主要页面">
-        <button aria-current={tab === 'assessment' ? 'page' : undefined} onClick={() => setTab('assessment')}>测评与报告</button>
-        <button aria-current={tab === 'training' ? 'page' : undefined} onClick={() => setTab('training')}>每日训练</button>
+        <button aria-current={tab === 'assessment' ? 'page' : undefined} onClick={() => setTab('assessment')}><ClipboardList /><span>{miniApp ? '测试' : '注意力测试'}</span></button>
+        <button aria-current={tab === 'training' ? 'page' : undefined} onClick={() => setTab('training')}><Dumbbell /><span>每日训练</span></button>
+        <button aria-current={tab === 'report' ? 'page' : undefined} onClick={() => setTab('report')}><FileText /><span>{miniApp ? '报告与豆子' : '测试报告'}</span></button>
+        {adminUnlocked && <button aria-current={tab === 'admin' ? 'page' : undefined} onClick={() => setTab('admin')}><LockKeyhole /><span>管理后台</span></button>}
       </nav>
       {tab === 'training' && <V3TrainingView api={api} refresh={refresh} upgrade={upgradeTraining}
         onShop={() => setShopOpen(true)} now={clock} />}
       {tab === 'assessment' && <>
-      {!reportSession && !running && (
-        <V3Assessment beforeStart={canStart} onComplete={completed}
-          onExit={() => { setReportSession(undefined); setSessionId('') }} tools={tools} />
-      )}
-      {reportSession && (
-        <V3ReportView api={api} session={reportSession} now={clock} tools={tools}
-          restart={() => { setReportSession(undefined); setSessionId('') }}
-          share={share} buy={purchase}
-          start={(task: TaskId) => { setReportSession(undefined); setRunning(task) }} />
-      )}
-      {running && (
-        <V3SingleTaskTraining task={running} onComplete={async () => {
-          try { await api.train('game'); setRunning(undefined); refresh() }
-          catch (error) { setMessage(error instanceof Error ? error.message : '练习没记上，请再试一次。') }
-        }} />
-      )}
-      {sessionId && !reportSession && <p role="status">正在保存这轮记录…</p>}
-      {!sessionId && !reportSession && !running && api.account.assessments.length > 0 && showSaved && (
+      <V3Assessment key={`assessment-${sessionId}`} forceTouch={miniApp}
+        beforeStart={canStart} onComplete={completed}
+        onExit={() => { setReportSession(undefined); setSessionId('') }} tools={tools}
+        taskSettings={api.adminConfig.tasks}
+        afterIntro={<V3HomepageSections api={api} refresh={refresh} openShop={() => setShopOpen(true)} />} />
+      {api.account.assessments.length > 0 && showSaved && (
         <aside className="v3-saved"><h2>以前的测试结果</h2>
           {api.account.assessments.slice(0, 5).map(record => (
-            <button key={record.id} onClick={() => setReportSession(record)}>
+            <button key={record.id} onClick={() => { setReportSession(record); setTab('report') }}>
               {new Date(record.completedAt).toLocaleDateString('zh-CN')} · 已完成 {record.results.filter(r => !r.skipped).length} / 6 项
             </button>
           ))}
           <button className="v3-link" onClick={() => setShowSaved(false)}>收起以前的结果</button>
         </aside>
       )}
-      {!sessionId && !reportSession && !running && !showSaved && api.account.assessments.length > 0 &&
+      {!showSaved && api.account.assessments.length > 0 &&
         <button className="v3-link" onClick={() => setShowSaved(true)}>打开以前的测试结果</button>}
-      {api.account.packs.length > 0 && !reportSession && <ArticleShelf api={api} refresh={refresh} />}
-      {activePass(api.account, clock) && <OriginalSpeedGuide api={api} refresh={refresh} />}
-      {api.mode === 'demo' && new URLSearchParams(location.search).get('admin') === '1' && (
-        <label className="v3-admin-price">测试周卡价格
-          <select value={api.weeklyPriceCents} onChange={event => {
-            api.setDemoPrice(Number(event.target.value) as 690 | 990)
-            refresh()
-          }}>
-            <option value={690}>¥6.9 / 7天</option>
-            <option value={990}>¥9.9 / 7天</option>
-          </select>
-        </label>
-      )}
+      {api.account.packs.length > 0 && <ArticleShelf api={api} refresh={refresh} />}
       </>}
+      {tab === 'training' && activePass(api.account, clock) && <OriginalSpeedGuide api={api} refresh={refresh} />}
+      {tab === 'report' && running && <V3SingleTaskTraining task={running} onComplete={async () => {
+        try { await api.train('game'); setRunning(undefined); refresh() }
+        catch (error) { setMessage(error instanceof Error ? error.message : '练习没记上，请再试一次。') }
+      }} />}
+      {tab === 'report' && !running && reportSession && <V3ReportView api={api} session={reportSession} now={clock} tools={tools}
+        restart={() => { setReportSession(undefined); setSessionId(''); setTab('assessment') }}
+        share={share} buy={purchase} start={(task: TaskId) => setRunning(task)} />}
+      {tab === 'report' && !running && !reportSession && <main className="v3 v3-report-empty">
+        <h1>还没有可查看的报告</h1><p>完成一次六项小测试后，报告会出现在这里。</p>
+        <button className="v3-primary" onClick={() => setTab('assessment')}>开始测试<ArrowRight /></button>
+      </main>}
+      {tab === 'admin' && adminUnlocked && <AdminConsole api={api} />}
       {message && <p className="v3-app-message" role="status">{message}</p>}
       {shopOpen && <BeanShopModal api={api} close={() => { setShopOpen(false); refresh() }} />}
       {loginOpen && <LoginSheet api={api} close={dismissLogin} changed={afterLogin} />}
@@ -497,6 +616,23 @@ export function V3App() {
         <img alt="专注分享长图" src={shareImage} />
         <a download="我的专注分享.png" href={shareImage}><Download />保存图片</a>
       </section></div>}
+      {adminGate && !adminUnlocked && <div className="v3-sheet-scrim" onMouseDown={event => event.target === event.currentTarget && setAdminGate(false)}>
+        <section className="v3-login-sheet" role="dialog" aria-modal="true" aria-label="管理员登录">
+          <header><h2>管理员登录</h2><button aria-label="关闭" onClick={() => setAdminGate(false)}><X /></button></header>
+          <form onSubmit={submitAdminLogin}>
+            <label>账号<input autoComplete="username" value={adminName} onChange={event => setAdminName(event.target.value)} /></label>
+            <label>密码<input type="password" autoComplete="current-password" value={adminPassword} onChange={event => setAdminPassword(event.target.value)} /></label>
+            {adminError && <p role="alert">{adminError}</p>}
+            <button className="v3-primary">登录管理后台</button>
+          </form>
+        </section>
+      </div>}
+      {window.__SUIBIAN_PROD__ !== true && <V3DemoSwitcher
+        api={api} miniApp={miniApp} onGenerate={generateDemoReport}
+        onIdentity={switchDemoIdentity} onGiveBeans={giveDemoBeans}
+        onUnlockAdmin={unlockAdmin} onLoginAdmin={() => setAdminGate(true)}
+        onToggleView={() => setMiniOverride(!miniApp)} onReconnect={configureBase}
+      />}
     </>
   )
 }

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Check, LockKeyhole, Mic, Pause, Play, Volume2, VolumeX } from 'lucide-react'
 import type { ApiClient } from './apiClient.ts'
 import type { Account } from './commerce.ts'
+import { mergeEnduranceLessons, type AdminLesson } from './v3AdminData.ts'
 import { articles, bonusTitles, isPack, levels, topics, videos, type Article, type Drawing, type Topic, type Video } from './enduranceCorpus.ts'
 import { clampVideoSeek, type RecallFeedback, type Rewind } from './v3Training.ts'
 
@@ -80,7 +81,7 @@ function SceneArt({ drawing, pulse }: { drawing: Drawing; pulse: number }) {
 }
 
 export function EnduranceRehab({
-  api, account, canPlay, onUpgrade, onShop, refresh,
+  api, account, canPlay, onUpgrade, onShop, refresh, customLessons = [],
 }: {
   api: ApiClient
   account: Account
@@ -88,13 +89,19 @@ export function EnduranceRehab({
   onUpgrade: () => void
   onShop: () => void
   refresh: () => void
+  customLessons?: AdminLesson[]
 }) {
   const [format, setFormat] = useState<'article' | 'video'>('article')
   const [topic, setTopic] = useState<Topic>('sleep')
   const [level, setLevel] = useState(0)
+  const [customId, setCustomId] = useState('')
+  const custom = useMemo(() => mergeEnduranceLessons([], customLessons), [customLessons])
+  const selectedCustom = custom.find(item => item.id === customId)
   const article = useMemo(() => articles.find(item => item.topic === topic && item.level === level), [topic, level])
   const film = useMemo(() => videos.find(item => item.topic === topic && item.level === level), [topic, level])
   const packLocked = isPack(topic) && !account.packs.includes(topic)
+  const customArticle = selectedCustom ? articleFromLesson(selectedCustom) : undefined
+  const customFilm = selectedCustom ? videoFromLesson(selectedCustom) : undefined
   return (
     <section className="v3-training-section" aria-labelledby="endurance-title">
       <header className="v3-training-heading">
@@ -116,14 +123,41 @@ export function EnduranceRehab({
       <div className="v3-level-tabs" role="group" aria-label="选择时长">
         {levels.map((label, index) => <button key={label} aria-pressed={level === index} onClick={() => setLevel(index)}>{label}</button>)}
       </div>
+      {custom.length > 0 && <section className="v3-custom-lessons" aria-label="新添加的训练内容">
+        <h3>新添加的内容</h3>
+        <div>{custom.map(item => <button key={item.id} aria-pressed={customId === item.id} onClick={() => setCustomId(customId === item.id ? '' : item.id)}>{item.kind === 'video' ? '视频' : '文章'} · {item.title}</button>)}</div>
+      </section>}
       {packLocked && <div className="v3-pack-lock"><p>{bonusTitles[topic as 'exam' | 'afternoon']} · 用专注能量豆解锁</p><button onClick={onShop}>打开能量豆小屋</button></div>}
-      {!packLocked && article && film && <LessonFlow
+      {selectedCustom && customArticle && customFilm && <LessonFlow
+        key={`custom-${selectedCustom.id}`}
+        api={api} article={customArticle} film={customFilm} format={selectedCustom.kind}
+        canPlay={canPlay} onUpgrade={onUpgrade} refresh={refresh}
+      />}
+      {!packLocked && !selectedCustom && article && film && <LessonFlow
         key={`${format}-${topic}-${level}`}
         api={api} article={article} film={film} format={format} canPlay={canPlay}
         onUpgrade={onUpgrade} refresh={refresh}
       />}
     </section>
   )
+}
+
+function articleFromLesson(item: AdminLesson): Article {
+  const paragraphs = item.body.split(/\n+/).map(text => text.trim()).filter(Boolean)
+  return {
+    id: item.id, topic: 'mind', level: 0, title: item.title, source: item.source,
+    coreClaim: paragraphs[0] || item.title,
+    keyConditions: ['说出一个与内容有关的细节。'],
+    keywords: [[...new Set((paragraphs[0] || item.title).split(/[，。；、\s]+/).filter(word => word.length > 1))], ['细节|条件|例子|原因|步骤|重点']],
+    paragraphs: paragraphs.length ? paragraphs : [item.title],
+  }
+}
+
+function videoFromLesson(item: AdminLesson): Video {
+  const lesson = articleFromLesson(item)
+  return item.kind === 'video'
+    ? { ...lesson, durationSec: 90, videoUrl: item.videoUrl }
+    : { ...lesson, durationSec: 90, scenes: [{ start: 0, end: 90, caption: item.body, drawing: 'notes', label: item.source }] }
 }
 
 function LessonFlow({ api, article, film, format, canPlay, onUpgrade, refresh }: {

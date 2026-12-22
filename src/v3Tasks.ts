@@ -25,8 +25,20 @@ export const groups: { name: string; ids: TaskId[] }[] = [
   { name: '看完听完抓条件', ids: ['reading', 'listening'] },
 ]
 const pick = <T>(a: T[]) => a[Math.floor(Math.random() * a.length)]
-export function drawSixTasks({ muted }: { muted: boolean }) {
-  return groups.map((g) => (muted && g.ids.includes('reading') ? 'reading' : pick(g.ids)))
+export function drawSixTasks({
+  muted,
+  settings = {},
+}: {
+  muted: boolean
+  settings?: Partial<Record<TaskId, { enabled?: boolean; weight?: number }>>
+}) {
+  return groups.map(group => {
+    const enabled = group.ids.filter(id => settings[id]?.enabled !== false)
+    const candidates = enabled.length ? enabled : group.ids
+    if (muted && candidates.includes('reading')) return 'reading'
+    const weighted = candidates.flatMap(id => Array.from({ length: Math.max(1, Math.min(5, settings[id]?.weight ?? 1)) }, () => id))
+    return pick(weighted)
+  })
 }
 export function shuffle<T>(items: T[]) {
   const a = items.slice()
