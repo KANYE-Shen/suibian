@@ -58,7 +58,7 @@ function titleForPlan(plan: Exclude<PlanId, 'single'>) {
 
 export function AdminConsole({ api }: { api: ApiClient }) {
   const [panel, setPanel] = useState(0)
-  const [config, setConfig] = useState(() => loadAdminConfig())
+  const [config, setConfig] = useState(() => api.adminConfig)
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState('')
   const [notice, setNotice] = useState('')
@@ -72,6 +72,14 @@ export function AdminConsole({ api }: { api: ApiClient }) {
   const selected = users.find(user => user.id === selectedId) ?? filteredUsers[0]
 
   function commit(next: V3AdminConfig, message = '已保存') {
+    if (api.mode === 'live') {
+      setNotice('正在保存…')
+      api.updateAdminConfig(next).then(saved => {
+        setConfig(saved)
+        setNotice(message)
+      }).catch(error => setNotice(error instanceof Error ? error.message : '没能保存，请重试。'))
+      return
+    }
     saveAdminConfig(next)
     setConfig(next)
     setNotice(message)
@@ -102,6 +110,15 @@ export function AdminConsole({ api }: { api: ApiClient }) {
 
   function grant() {
     if (!selected) return
+    if (api.mode === 'live') {
+      api.adminGrant({ userId: selected.id, action: 'membership', planId: grantPlan })
+        .then((result: { account: ReturnType<typeof createAccount> }) => {
+          if (selected.id === api.account.id) api.updateAdminAccount(result.account)
+          return api.refreshAdmin()
+        }).then(setConfig)
+        .catch(error => setNotice(error instanceof Error ? error.message : '没能开通会员。'))
+      return
+    }
     if (selected.id === api.account.id) {
       const result = grantMembership(config, api.account, grantPlan)
       api.updateAdminAccount(result.user)
@@ -118,6 +135,15 @@ export function AdminConsole({ api }: { api: ApiClient }) {
 
   function sendBeans() {
     if (!selected) return
+    if (api.mode === 'live') {
+      api.adminGrant({ userId: selected.id, action: 'beans', amount: beanCount })
+        .then((result: { account: ReturnType<typeof createAccount> }) => {
+          if (selected.id === api.account.id) api.updateAdminAccount(result.account)
+          return api.refreshAdmin()
+        }).then(setConfig)
+        .catch(error => setNotice(error instanceof Error ? error.message : '没能补发能量豆。'))
+      return
+    }
     if (selected.id === api.account.id) {
       const result = grantBeans(config, api.account, beanCount)
       api.updateAdminAccount(result.user)
@@ -132,6 +158,12 @@ export function AdminConsole({ api }: { api: ApiClient }) {
   function toggleBan() {
     if (!selected) return
     const banned = !selected.banned
+    if (api.mode === 'live') {
+      api.adminGrant({ userId: selected.id, action: 'ban', banned })
+        .then(() => api.refreshAdmin()).then(setConfig)
+        .catch(error => setNotice(error instanceof Error ? error.message : '没能更新账号状态。'))
+      return
+    }
     const next = addAudit(config, selected.id, banned ? '封禁账号' : '解除封禁', banned ? '管理员手动封禁' : '管理员手动解封')
     commit({ ...next, users: [{ ...selected, banned }, ...next.users.filter(user => user.id !== selected.id)] })
   }
@@ -182,7 +214,11 @@ export function AdminConsole({ api }: { api: ApiClient }) {
     <main className="v3 v3-admin">
       <header className="v3-admin-heading">
         <div><span>管理后台</span><h1>一刻专注 · 运营设置</h1></div>
-        <div className="v3-admin-summary"><b>1,860</b><span>样例用户</span><b>{api.account.assessments.length}</b><span>本机测试记录</span></div>
+        {api.mode === 'live' && <button className="v3-secondary" onClick={() => {
+          api.adminLogout().then(() => window.location.reload())
+            .catch(error => setNotice(error instanceof Error ? error.message : '退出没成功，请重试。'))
+        }}><Shield/>退出管理后台</button>}
+        <div className="v3-admin-summary"><b>{config.funnel.visits.toLocaleString('zh-CN')}</b><span>{api.mode === 'live' ? '账号' : '样例用户'}</span><b>{api.account.assessments.length}</b><span>{api.mode === 'live' ? '当前账号测试' : '本机测试记录'}</span></div>
       </header>
       <nav className="v3-admin-tabs" aria-label="管理后台面板">
         {panels.map((name, index) => <button key={name} aria-current={panel === index ? 'page' : undefined} onClick={() => setPanel(index)}>{name}</button>)}
@@ -191,7 +227,7 @@ export function AdminConsole({ api }: { api: ApiClient }) {
 
       {panel === 0 && <section className="v3-admin-panel">
         <h2>转化漏斗与套餐价格</h2>
-        <p className="v3-admin-note">以下是 1,860 人样例统计，用于检查页面展示。</p>
+        <p className="v3-admin-note">{api.mode === 'live' ? '统计来自服务器保存的账号、订单和训练记录。' : '以下数字是样例统计，用于检查页面展示。'}</p>
         <div className="v3-funnel">
           {[
             ['进站', config.funnel.visits], ['做完 6 道题', config.funnel.completed], ['报告停留超过 15 秒', config.funnel.reportStay],
@@ -209,11 +245,11 @@ export function AdminConsole({ api }: { api: ApiClient }) {
       </section>}
 
       {panel === 1 && <section className="v3-admin-panel">
-        <h2>样例用户画像</h2>
+        <h2>{api.mode === 'live' ? '账号与练习情况' : '样例用户画像'}</h2>
         <div className="v3-portrait-grid">
-          <section><h3>基本情况</h3><p>样例 1,860 人，主要来自在校学生、上班族和自由职业者。体验用户只用编号显示。</p></section>
-          <section><h3>常见行为</h3><p>可对照测试完成、报告停留、训练次数和回访时间；这些是样例统计，不代表本机真实用户。</p></section>
-          <section><h3>本机账户</h3><p>{current.name} · {current.behavior} · {current.cohort}</p></section>
+          <section><h3>基本情况</h3><p>{api.mode === 'live' ? `保存了 ${config.funnel.visits} 个账号；用户只显示账号名和编号。` : '样例 1,860 人，主要来自在校学生、上班族和自由职业者。体验用户只用编号显示。'}</p></section>
+          <section><h3>常见行为</h3><p>{api.mode === 'live' ? '可对照测试完成、订单、训练次数和最近活动时间。' : '可对照测试完成、报告停留、训练次数和回访时间；这些是样例统计，不代表本机真实用户。'}</p></section>
+          <section><h3>当前账号</h3><p>{current.name} · {current.behavior} · {current.cohort}</p></section>
         </div>
         <div className="v3-cohort-list">
           {config.cohorts.map(item => <article key={item.name}><b>{item.name}</b><strong>{item.count}</strong><p>{item.note}</p></article>)}
@@ -299,7 +335,7 @@ export function AdminConsole({ api }: { api: ApiClient }) {
         <label className="v3-admin-search"><Search/><input placeholder="搜索姓名、编号或人群" value={query} onChange={event => setQuery(event.target.value)}/></label>
         <div className="v3-user-layout">
           <ul className="v3-user-list">{filteredUsers.slice(0, 30).map(user => <li key={user.id}><button aria-pressed={selected?.id === user.id} onClick={() => setSelectedId(user.id)}><UserRound/><span>{user.name}<small>{user.cohort}</small></span></button></li>)}</ul>
-          {selected && <section className="v3-user-detail"><h3>{selected.name}</h3><p>{selected.id}</p><dl><div><dt>基本情况</dt><dd>{selected.ageGroup} · {selected.role}</dd></div><div><dt>行为记录</dt><dd>{selected.behavior}</dd></div><div><dt>样例人群</dt><dd>{selected.cohort}</dd></div><div><dt>会员状态</dt><dd>{selected.memberUntil && selected.memberUntil > Date.now() ? `有效至 ${new Date(selected.memberUntil).toLocaleString('zh-CN')}` : '未开通'}</dd></div><div><dt>能量豆</dt><dd>{selected.beans}</dd></div><div><dt>账号</dt><dd>{selected.banned ? '已封禁' : '正常'}</dd></div></dl>
+          {selected && <section className="v3-user-detail"><h3>{selected.name}</h3><p>{selected.id}</p><dl><div><dt>基本情况</dt><dd>{selected.ageGroup} · {selected.role}</dd></div><div><dt>行为记录</dt><dd>{selected.behavior}</dd></div><div><dt>{api.mode === 'live' ? '账号归类' : '样例人群'}</dt><dd>{selected.cohort}</dd></div><div><dt>会员状态</dt><dd>{selected.memberUntil && selected.memberUntil > Date.now() ? `有效至 ${new Date(selected.memberUntil).toLocaleString('zh-CN')}` : '未开通'}</dd></div><div><dt>能量豆</dt><dd>{selected.beans}</dd></div><div><dt>账号</dt><dd>{selected.banned ? '已封禁' : '正常'}</dd></div></dl>
             <label>会员时长<select value={grantPlan} onChange={event => setGrantPlan(event.target.value as Exclude<PlanId, 'single'>)}><option value="weekly">7 天</option><option value="quarterly">季卡</option><option value="yearly">年卡</option></select></label>
             <button className="v3-secondary" onClick={grant}><Shield/>手动开通 / 延长{titleForPlan(grantPlan)}</button>
             <label>补发能量豆<input type="number" min="1" value={beanCount} onChange={event => setBeanCount(Number(event.target.value))}/></label>
@@ -313,7 +349,7 @@ export function AdminConsole({ api }: { api: ApiClient }) {
 
       {panel === 4 && <section className="v3-admin-panel">
         <h2>AI 每日用量与支付通道</h2>
-        <div className="v3-ai-usage"><article><span>样例调用</span><b>104 次</b></article><article><span>样例花费</span><b>¥{config.spentTodayCny.toFixed(2)}</b></article><article><span>收入估算</span><b>{money(Math.round(config.funnel.paid * (config.prices.singleCents * 0.45 + config.prices.weeklyCents * 0.55)))}</b></article></div>
+        <div className="v3-ai-usage"><article><span>{api.mode === 'live' ? '今天的调用' : '样例调用'}</span><b>{api.mode === 'live' ? config.callsToday ?? 0 : 104} 次</b></article><article><span>{api.mode === 'live' ? '今天的估算花费' : '样例花费'}</span><b>¥{config.spentTodayCny.toFixed(2)}</b></article><article><span>{api.mode === 'live' ? '已付订单金额' : '收入估算'}</span><b>{api.mode === 'live' ? money(config.revenueCents ?? 0) : money(Math.round(config.funnel.paid * (config.prices.singleCents * 0.45 + config.prices.weeklyCents * 0.55)))}</b></article></div>
         <label>每天最多花费（元）<input type="number" min="1" step="1" value={config.dailyBudgetCny} onChange={event => commit({ ...config, dailyBudgetCny: Math.max(1, Number(event.target.value)) })}/></label>
         <label className="v3-admin-cap"><input type="checkbox" checked={config.simulateCap} onChange={event => commit({ ...config, simulateCap: event.target.checked })}/>模拟达到上限，测试普通文字备用内容</label>
         <p className="v3-admin-note">{config.simulateCap || config.spentTodayCny >= config.dailyBudgetCny ? '达到上限时停止新的 AI 请求，改用本机已有内容。' : `离每日上限还剩 ¥${Math.max(0, config.dailyBudgetCny - config.spentTodayCny).toFixed(2)}。`}</p>
@@ -324,7 +360,7 @@ export function AdminConsole({ api }: { api: ApiClient }) {
         <div className="v3-gateway-list">{Object.values(config.gateways).map(gateway => <article key={gateway.name}><Activity/><div><b>{gateway.name}</b><span>{gateway.enabled ? '已配置' : '尚未接入'}</span><small>{gateway.note}</small></div></article>)}</div>
         <p className="v3-admin-note">支付通道状态只显示配置进度；真实收款仍由服务端确认。</p>
       </section>}
-      <footer className="v3-admin-footer"><span><Check/>设置保存在本机</span><span>{config.audit.length} 条手动操作记录</span></footer>
+      <footer className="v3-admin-footer"><span><Check/>{api.mode === 'live' ? '设置保存在服务器' : '设置保存在本机'}</span><span>{config.audit.length} 条手动操作记录</span></footer>
     </main>
   )
 }

@@ -1,12 +1,16 @@
 import { useState } from 'react'
 import { ArrowUpRight, BookOpen, CalendarCheck, Coins } from 'lucide-react'
 import { localDay } from './commerce.ts'
-import { enabledScienceLinks, loadAdminConfig, recordScienceClick, saveAdminConfig } from './v3AdminData.ts'
+import { enabledScienceLinks, recordScienceClick, saveAdminConfig } from './v3AdminData.ts'
 import { safeLink, type ApiClient } from './apiClient.ts'
 
-function ScienceShelf() {
-  const [config, setConfig] = useState(() => loadAdminConfig())
+function ScienceShelf({ api }: { api: ApiClient }) {
+  const [config, setConfig] = useState(() => api.adminConfig)
   function opened(id: string) {
+    if (api.mode === 'live') {
+      void api.recordScienceClick(id)
+      return
+    }
     const next = recordScienceClick(config, id)
     saveAdminConfig(next)
     setConfig(next)
@@ -50,6 +54,6 @@ export function V3HomepageSections({ api, refresh, openShop }: {
 }) {
   return <div className="v3-home-sections">
     <CheckInStrip api={api} refresh={refresh} openShop={openShop}/>
-    <ScienceShelf/>
+    <ScienceShelf api={api}/>
   </div>
 }

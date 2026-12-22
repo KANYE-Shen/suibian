@@ -1,6 +1,7 @@
 import { activePass, dayMs, newId, type Account, type PlanId } from './commerce.ts'
 import { games, type GameId } from './v3Training.ts'
 import { groups, titles, type TaskId } from './v3Tasks.ts'
+import { prompts } from '../server/prompts.mjs'
 
 export type PlanPrices = {
   singleCents: number
@@ -69,6 +70,9 @@ export type V3AdminConfig = {
   audit: AuditEntry[]
   dailyBudgetCny: number
   spentTodayCny: number
+  callsToday?: number
+  revenueCents?: number
+  revision?: number
   simulateCap: boolean
   prompts: Record<string, string>
   gateways: Record<'wechat' | 'aggregator', { name: string; enabled: boolean; note: string }>
@@ -76,7 +80,7 @@ export type V3AdminConfig = {
 
 export const adminStorageKey = 'suibian.v3.admin'
 
-const defaultLinks: CuratedLink[] = [
+export const defaultLinks: CuratedLink[] = [
   {
     id: 'sleep-rhythm', title: '《睡眠时间与作息规律》',
     takeaway: '美国疾控中心建议固定就寝和起床时间；可以先记录几天睡眠时间和白天状态。',
@@ -157,12 +161,7 @@ export function createAdminConfig(): V3AdminConfig {
     dailyBudgetCny: 50,
     spentTodayCny: 23.4,
     simulateCap: false,
-    prompts: {
-      single: '只根据本次六项记录写分析。用平实中文说明观察到的表现、对应条件和一个可尝试的方向。',
-      weekly: '在本次记录基础上给出七天练习安排。每天写清任务、时长和完成方式，不把一次表现当成固定特点。',
-      endurance: '按文章或视频的原意检查复述。指出已说到的重点、漏掉的具体条件，再给一句下一步提示。',
-      weeklyReview: '只根据近七天的练习记录写小结。说明做过什么，并给一个明天能执行的小调整。',
-    },
+    prompts: { ...prompts },
     gateways: {
       wechat: { name: '微信官方支付 V3', enabled: false, note: '尚未填写商户配置' },
       aggregator: { name: '虎皮椒 / PayJS 聚合支付', enabled: false, note: '尚未填写商户配置' },

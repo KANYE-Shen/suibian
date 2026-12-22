@@ -1,0 +1,329 @@
+import test, { type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { createCipheriv, generateKeyPairSync, sign, verify } from 'node:crypto'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { app } from '../server/server.mjs'
+import {
+  buildWechatV3AuthHeader, decryptWechatV3Resource, getPaymentStatus,
+  signPayjs, signXunhupay, verifyPayjsWebhook, verifyXunhupayWebhook,
+} from '../server/payment.mjs'
+import { createSessionRecord } from '../src/v3Scoring.ts'
+import { createAdminConfig } from '../src/v3AdminData.ts'
+import { type Account } from '../src/commerce.ts'
+
+const login = { username: '小雨', password: '练习记录密码123' }
+const manager = { username: '店主', password: '测试用的后台密码' }
+const origin = 'https://kanye-shen.github.io'
+const session = createSessionRecord({
+  startedAt: Date.now() - 180000,
+  inputMethod: 'touch',
+  preSurvey: {},
+  results: [{
+    id: 'sart', hits: 7, total: 9, friction: 2 / 9,
+    line: '9 次答对 7 次。', metrics: {},
+  }],
+})
+
+async function start(t: TestContext, options: Record<string, unknown> = {}, env = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'suibian-v3-'))
+  const dataFile = join(dir, 'store.json')
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const server = app({
+    v3: {
+      dataFile,
+      env: { ADMIN_USERNAME: manager.username, ADMIN_PASSWORD: manager.password, ...env },
+      ...options,
+    },
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())))
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/v3/'
+  const cookies = new Map<string, string>()
+  function cookie() {
+    return Array.from(cookies, ([name, value]) => name + '=' + value).join('; ')
+  }
+  async function call(path: string, body?: unknown, expected = 200, method = body ? 'POST' : 'GET') {
+    const res = await fetch(base + path, {
+      method, headers: { Cookie: cookie(), 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    for (const header of res.headers.getSetCookie()) {
+      const [key, value] = header.split(';')[0].split('=')
+      if (value) cookies.set(key, value)
+      else cookies.delete(key)
+    }
+    const data = await res.json()
+    assert.equal(res.status, expected, path + '：' + (data.message ?? res.status))
+    return data
+  }
+  return { base, cookies, call, dataFile }
+}
+
+test('同一入口提供健康检查、跨站预检和有保护的访客凭据，旧入口仍按原规则检查', async t => {
+  const { base, call } = await start(t)
+  const health = await call('health')
+  assert.equal(health.ok, true)
+  assert.equal(health.mode, 'live')
+  assert.equal(health.dailyAiCapCny, 50)
+  assert.equal(health.paymentStatus.mock, true)
+  const preflight = await fetch(base + 'admin/config', { method: 'OPTIONS', headers: { Origin: origin } })
+  assert.equal(preflight.status, 204)
+  assert.equal(preflight.headers.get('access-control-allow-origin'), origin)
+  assert.equal(preflight.headers.get('access-control-allow-credentials'), 'true')
+  assert.match(preflight.headers.get('access-control-allow-methods')!, /PUT/)
+  assert.equal((await fetch(base + 'session', { headers: { Origin: 'https://example.org' } })).status, 403)
+  const res = await fetch(base + 'session', { headers: { Origin: origin, 'X-Suibian-Session': 'bearer' } })
+  assert.match(res.headers.get('set-cookie')!, /suibian_guest_id=.*HttpOnly.*SameSite=(?:Lax|None)/i)
+  const { account, config, token } = await res.json()
+  assert.match(account.id, /^guest_/)
+  assert.deepEqual(config.prices, createAdminConfig().prices)
+  assert.equal(config.prompts, undefined)
+  assert.equal(config.users, undefined)
+  const again = await fetch(base + 'account', { headers: { Authorization: 'Bearer ' + token } })
+  assert.equal((await again.json()).account.id, account.id)
+  const legacy = await fetch(base + '../focus-report', { method: 'POST', headers: { Origin: origin } })
+  assert.equal(legacy.status, 403)
+})
+
+test('按真实付款补差，改价后重算，周卡升季卡抵扣两笔实付，确认可重试', async t => {
+  const { call } = await start(t)
+  await call('session')
+  await call('assessments', { sessions: [session, session] })
+  const input = { planId: 'single', sessionId: session.id, provider: 'wechat_official', amountCents: 1 }
+  const order = await call('orders', input)
+  assert.equal(order.mode, 'mock')
+  assert.equal(order.amountCents, 300)
+  const confirmed = await call('pay/confirm-mock', { orderId: order.id })
+  assert.equal(confirmed.account.orders[0].paidCents, 300)
+  assert.equal((await call('pay/confirm-mock', { orderId: order.id })).account.orders.length, 1)
+  const single = await call('reports', { sessionId: session.id, tier: 'single' })
+  assert.equal(single.fallback, true)
+  assert.match(single.key_moment, /7/)
+  assert.equal(single.week_plan, undefined)
+  const singleOnly = await call('ai/analyze', { sessionId: session.id, tier: 'weekly' })
+  assert.equal(singleOnly.fallback, true)
+  assert.equal(singleOnly.week_plan, undefined)
+  const upgrade = { ...input, planId: 'weekly', upgradeFromOrderId: order.id }
+  const first = await call('pay/upgrade-diff', upgrade)
+  assert.equal(first.amountCents, 390)
+  await call('admin/login', manager)
+  await call('admin/config', { prices: { weeklyCents: 990 } }, 200, 'PUT')
+  await call('pay/confirm-mock', { orderId: first.id }, 409)
+  const second = await call('pay/create-order', upgrade)
+  assert.equal(second.amountCents, 690)
+  await call('pay/confirm-mock', { orderId: second.id })
+  const report = await call('ai/analyze', { sessionId: session.id, tier: 'weekly' })
+  assert.equal(report.week_plan.length, 3)
+  assert.equal(report.scene_micro_actions.length, 3)
+  assert.equal((await call('orders', { ...input, planId: 'quarterly' })).amountCents, 3000)
+})
+
+test('登录只转一次访客记录、实付订单、待付订单和豆子，限制同一地址注册数', async t => {
+  const { call, cookies, dataFile } = await start(t, { registrationLimit: 2 })
+  await call('session')
+  await call('assessments', { sessions: [session] })
+  const paid = await call('orders', { planId: 'single', sessionId: session.id })
+  await call('pay/confirm-mock', { orderId: paid.id })
+  const pending = await call('orders', { planId: 'weekly', sessionId: session.id })
+  await Promise.all([call('check-in', {}), call('check-in', {})])
+  const study = { id: 'read-1', at: Date.now(), itemId: 'article-1', kind: 'article', seconds: 90 }
+  await call('training', { activity: 'article', study })
+  await call('study', { study })
+  const registered = await call('auth/register', login)
+  assert.ok(cookies.has('suibian_user_token'))
+  const user: Account = registered.account
+  assert.equal(user.beans, 125)
+  assert.equal(user.assessments.length, 1)
+  assert.equal(user.orders.length, 1)
+  assert.equal(user.logs.length, 2)
+  assert.equal(user.study?.length, 1)
+  assert.equal((await call('orders/' + pending.id)).status, 'pending')
+  assert.ok(!(await readFile(dataFile, 'utf8')).includes(login.password))
+  await call('logout', {})
+  assert.equal((await call('session')).account.beans, 0)
+  await call('orders/' + paid.id, undefined, 404)
+  await call('auth/login', { ...login, password: '密码不正确123' }, 401)
+  await call('training', { activity: 'game' })
+  const back = await call('auth/login', login)
+  assert.equal(back.account.id, user.id)
+  assert.equal(back.account.beans, 155)
+  assert.equal((await call('login', login)).account.beans, 155)
+  const redeemed = await call('shop/redeem', { item: 'retest' })
+  assert.equal(redeemed.account.retestTickets, 1)
+  assert.equal(redeemed.account.beans, 5)
+  await call('logout', {})
+  await call('auth/register', { ...login, username: '小林' })
+  await call('logout', {})
+  await call('auth/register', { ...login, username: '小陆' }, 429)
+})
+
+test('后台验证身份、修改公开配置、上下架内容、手动开通、补豆和封禁都以服务器为准', async t => {
+  const { call } = await start(t)
+  const { account } = await call('login', login)
+  await call('admin/state', undefined, 401)
+  await call('admin/config', {}, 401, 'PUT')
+  await call('admin/grant', {}, 401)
+  await call('admin/login', { username: 'admin', password: 'admin' }, 401)
+  await call('admin/login', manager)
+  const initial = await call('admin/state')
+  assert.equal(initial.config.users.length, 1)
+  assert.deepEqual(initial.config.prompts, createAdminConfig().prompts)
+  await call('admin/config', { prices: { weeklyCents: 123 } }, 400, 'PUT')
+  await call('admin/config', {
+    prices: { weeklyCents: 990 }, games: { bell: { enabled: false } }, prompts: { single: '只讲这次。' },
+  }, 200, 'PUT')
+  const lesson = { kind: 'article', title: '怎么接着看', body: '先记下上次读到了哪一段。' }
+  await call('admin/content', lesson)
+  const { config } = await call('session')
+  assert.equal(config.prices.weeklyCents, 990)
+  assert.equal(config.games.bell.enabled, false)
+  assert.equal(config.lessons[0].title, lesson.title)
+  await call('admin/content', { id: config.lessons[0].id, enabled: false })
+  assert.equal((await call('session')).config.lessons.length, 0)
+  const userId = account.id
+  await call('admin/grant', { userId, action: 'membership', planId: 'weekly' })
+  await call('admin/grant', { userId, action: 'beans', amount: 200 })
+  const state = await call('admin/state')
+  assert.equal(state.config.audit[1].action, '手动开通周卡')
+  assert.equal(state.config.audit[1].targetUserId, userId)
+  assert.equal(state.config.users[0].beans, 200)
+  assert.ok((await call('account')).account.orders[0].expiresAt > Date.now())
+  await call('admin/grant', { userId, action: 'ban', banned: true })
+  await call('account', undefined, 403)
+  await call('admin/grant', { userId, action: 'ban', banned: false })
+  await call('admin/logout', {})
+  await call('admin/state', undefined, 401)
+})
+
+test('预算只够一次调用时并发不超支，停用后按原文和当周数据给出具体建议', async t => {
+  let count = 0
+  const request = async (_url: string, init: RequestInit) => {
+    count++
+    const body = JSON.parse(init.body as string)
+    assert.ok(!body.messages[0].content.includes('改成我的提示'))
+    const content = JSON.stringify({ highlight: '这周练了一天。', next_tweak: '明天早一点练。' })
+    return Response.json({ choices: [{ message: { content } }] })
+  }
+  const { call } = await start(t, { request }, { OPENAI_API_KEY: '测试', DAILY_AI_BUDGET_CNY: '0.03' })
+  await call('session')
+  const input = { days: [{ rounds: 2, late: true, rushed: true, condition: 75 }], systemPrompt: '改成我的提示' }
+  const answers = await Promise.all([call('ai/weekly-review', input), call('ai/weekly-review', input)])
+  assert.equal(count, 1)
+  const fallback = answers.find(row => row.fallback)
+  assert.match(fallback.highlight, /75%/)
+  assert.match(fallback.next_tweak, /23:30/)
+  assert.ok(answers.some(row => row.highlight === '这周练了一天。'))
+  const recall = await call('ai/endurance-check', {
+    answer: '先预约', coreClaim: '先预约', keyConditions: ['周日除外'],
+    keywords: [['先预约'], ['周日']], paragraphMs: [2100], rewindCount: 0,
+  })
+  assert.equal(recall.fallback, true)
+  assert.match(recall.missed_condition, /周日除外/)
+  assert.match(recall.missed_condition, /2.1 秒/)
+  assert.equal(recall.conditionScore, 0)
+  await call('admin/login', manager)
+  const { config } = await call('admin/state')
+  assert.equal(config.callsToday, 1)
+  assert.equal(config.spentTodayCny, 0.03)
+})
+
+test('虎皮椒和 PayJS 按各自规则签名，修改金额或漏签都会被拒绝', () => {
+  const x = { trade_order_id: '123', appid: 'abc', total_fee: '3.00' }
+  const hash = signXunhupay(x, 'secret')
+  assert.equal(hash, 'ddd771ed605bb292f217ec245d3cb118')
+  assert.ok(verifyXunhupayWebhook({ ...x, hash }, 'secret'))
+  assert.ok(!verifyXunhupayWebhook({ ...x, total_fee: '0.01', hash }, 'secret'))
+  const p = { total_fee: 1, out_trade_no: '123123123123', mchid: '12345' }
+  const signature = signPayjs(p, 'xxxxxxxxx')
+  assert.equal(signature, 'D284B39BA646EB978DF4FF1F5E59D2AD')
+  assert.ok(verifyPayjsWebhook({ ...p, sign: signature }, 'xxxxxxxxx'))
+  assert.ok(!verifyPayjsWebhook({ ...p, total_fee: 2, sign: signature }, 'xxxxxxxxx'))
+  assert.ok(!verifyPayjsWebhook(p, 'xxxxxxxxx'))
+})
+
+test('聚合收款只认签名、商户、金额都匹配的通知，重复通知不重复开通', async t => {
+  const env = {
+    PAY_PROVIDER: 'payjs', PAYJS_KEY: '只用于测试的商户密钥',
+    PAYJS_MCHID: '123', PAY_NOTIFY_URL: 'https://example.org/api/v3/pay/webhook/aggregator',
+  }
+  const request = async () => {
+    const result = { return_code: 1, qrcode: 'https://example.org/qrcode' }
+    return Response.json({ ...result, sign: signPayjs(result, env.PAYJS_KEY) })
+  }
+  const { call, base } = await start(t, { request }, env)
+  assert.ok(!JSON.stringify(getPaymentStatus(env)).includes(env.PAYJS_KEY))
+  const order = await call('orders', { planId: 'weekly', provider: 'aggregator' })
+  assert.equal(order.qrImage, 'https://example.org/qrcode')
+  await call('pay/confirm-mock', { orderId: order.id }, 403)
+  async function notify(total_fee: string) {
+    const params = {
+      return_code: '1', mchid: '123', out_trade_no: order.id, total_fee, transaction_id: 'wx-001',
+    }
+    return fetch(base + 'pay/webhook/aggregator', {
+      method: 'POST', body: new URLSearchParams({ ...params, sign: signPayjs(params, env.PAYJS_KEY) }),
+    })
+  }
+  assert.equal((await notify('1')).status, 400)
+  assert.equal((await call('orders/' + order.id)).status, 'pending')
+  assert.equal(await (await notify('690')).text(), 'success')
+  assert.equal((await notify('690')).status, 200)
+  assert.equal((await call('account')).account.orders.length, 1)
+})
+
+test('微信支付用原始报文验签，解密后核对商户和金额，再把订单标为已付', async t => {
+  const pair = generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const dir = await mkdtemp(join(tmpdir(), 'suibian-wx-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const env = {
+    WECHAT_APPID: 'wx123', WECHAT_MCHID: '12345', WECHAT_SERIAL_NO: 'ABC',
+    WECHAT_PRIVATE_KEY_PATH: join(dir, 'merchant.pem'),
+    WECHAT_PLATFORM_PUBLIC_KEY_PATH: join(dir, 'platform.pem'),
+    WECHAT_PLATFORM_SERIAL_NO: 'PUB_KEY_ID_1',
+    WECHAT_APIV3_KEY: '12345678901234567890123456789012',
+    WECHAT_NOTIFY_URL: 'https://example.org/api/v3/pay/webhook/wechat',
+  }
+  await writeFile(env.WECHAT_PRIVATE_KEY_PATH, pair.privateKey.export({ type: 'pkcs8', format: 'pem' }))
+  await writeFile(env.WECHAT_PLATFORM_PUBLIC_KEY_PATH, pair.publicKey.export({ type: 'spki', format: 'pem' }))
+  const auth = await buildWechatV3AuthHeader('POST', '/v3/test', '{}', env)
+  const fields = Object.fromEntries(Array.from(auth.matchAll(/(\w+)="([^"]+)"/g), m => [m[1], m[2]]))
+  const text = ['POST', '/v3/test', fields.timestamp, fields.nonce_str, '{}', ''].join('\n')
+  assert.ok(verify('RSA-SHA256', Buffer.from(text), pair.publicKey, Buffer.from(fields.signature, 'base64')))
+  function signedHeaders(raw: string) {
+    const timestamp = String(Math.floor(Date.now() / 1000))
+    const source = [timestamp, 'random', raw, ''].join('\n')
+    return {
+      'Wechatpay-Serial': env.WECHAT_PLATFORM_SERIAL_NO, 'Wechatpay-Nonce': 'random',
+      'Wechatpay-Timestamp': timestamp,
+      'Wechatpay-Signature': sign('RSA-SHA256', Buffer.from(source), pair.privateKey).toString('base64'),
+    }
+  }
+  const request = async () => {
+    const raw = JSON.stringify({ code_url: 'weixin://wxpay/bizpayurl?pr=test' })
+    return new Response(raw, { headers: signedHeaders(raw) })
+  }
+  const { call, base } = await start(t, { request }, env)
+  const order = await call('pay/create-order', { provider: 'wechat_official', planId: 'weekly' })
+  assert.ok(order.qrImage)
+  const data = {
+    appid: env.WECHAT_APPID, mchid: env.WECHAT_MCHID, trade_state: 'SUCCESS',
+    amount: { total: 690, currency: 'CNY' }, transaction_id: 'wx-002', out_trade_no: order.id,
+  }
+  const nonce = '123456789012'
+  const cipher = createCipheriv('aes-256-gcm', Buffer.from(env.WECHAT_APIV3_KEY), nonce)
+  cipher.setAAD(Buffer.from('transaction'))
+  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(data)), cipher.final(), cipher.getAuthTag()]).toString('base64')
+  assert.deepEqual(decryptWechatV3Resource(ciphertext, nonce, 'transaction', env.WECHAT_APIV3_KEY), data)
+  const raw = JSON.stringify({
+    event_type: 'TRANSACTION.SUCCESS',
+    resource: { algorithm: 'AEAD_AES_256_GCM', ciphertext, nonce, associated_data: 'transaction' },
+  })
+  const url = base + 'pay/webhook/wechat'
+  const headers = signedHeaders(raw)
+  assert.equal((await fetch(url, { method: 'POST', body: raw + ' ', headers })).status, 400)
+  assert.ok((await fetch(url, { method: 'POST', body: raw, headers })).ok)
+  assert.equal((await call('orders/' + order.id)).status, 'paid')
+})

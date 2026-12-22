@@ -9,34 +9,54 @@ import {
   evaluateRecall, reviewWeek, type RecallInput, type RecallFeedback,
   type StudyRow, type WeekDay, type WeeklyReview,
 } from './v3Training.ts'
-import { aiBudgetReached, loadAdminConfig, saveAdminConfig, type PlanPrices } from './v3AdminData.ts'
+import { aiBudgetReached, loadAdminConfig, recordScienceClick, saveAdminConfig, type PlanPrices, type V3AdminConfig } from './v3AdminData.ts'
 
 export { generateGroundedAiReport }
 
 declare global {
   interface Window {
     __SUIBIAN_API_BASE__?: string
+    wx?: {
+      login?: (options: {
+        success: (result: { code?: string }) => void
+        fail: () => void
+      }) => void
+      miniProgram?: {
+        navigateTo(options: { url: string; success?: () => void; fail?: () => void }): void
+      }
+    }
   }
 }
 
-type Login = { method: 'wechat' } | { method: 'password'; username: string; password: string }
+type Login = { method: 'wechat' } | {
+  method: 'password'
+  username: string
+  password: string
+  action?: 'login' | 'register'
+}
 type OrderRequest = {
   planId: PlanId
   provider: Provider
   sessionId?: string
   upgradeFromOrderId?: string
+  tradeType?: 'native' | 'jsapi' | 'miniapp'
 }
 
 export type Cashier = OrderRequest & {
   id: string
   amountCents: number
   demo?: boolean
+  mode?: 'mock' | 'live'
   payUrl?: string
   qrImage?: string
   miniProgram?: { path: string; appId?: string }
 }
 
-type Snapshot = { account: Account; weeklyPriceCents?: number }
+type Snapshot = {
+  account: Account
+  weeklyPriceCents?: number
+  config?: Partial<ReturnType<typeof loadAdminConfig>>
+}
 const prefix = 'suibian.v3.'
 const guestKey = 'suibian.guestId'
 const demoKey = prefix + 'demo.'
@@ -68,9 +88,17 @@ export class ApiClient {
   account = createAccount(this.guestId)
   mode: 'loading' | 'demo' | 'live' = 'loading'
   pending?: Cashier
+  private liveAdmin = loadAdminConfig()
+  private adminReady = false
+  private adminQueue: Promise<unknown> = Promise.resolve()
+  adminToken = ''
 
   get adminConfig() {
-    return loadAdminConfig()
+    return this.mode === 'live' ? this.liveAdmin : loadAdminConfig()
+  }
+
+  get adminAuthenticated() {
+    return this.adminReady
   }
 
   get prices() {
@@ -95,7 +123,8 @@ export class ApiClient {
     const current = this.adminConfig
     const prices = { ...current.prices, ...next }
     if (prices.weeklyCents !== 690 && prices.weeklyCents !== 990) throw new Error('周卡价格只能设为 690 或 990 分。')
-    saveAdminConfig({ ...current, prices })
+    if (this.mode === 'live') this.liveAdmin = { ...current, prices }
+    else saveAdminConfig({ ...current, prices })
   }
 
   setDemoAccount(account: Account) {
@@ -128,15 +157,15 @@ export class ApiClient {
     await this.connect()
   }
 
-  private async request<T>(path: string, body?: unknown): Promise<T> {
+  private async request<T>(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<T> {
     const res = await fetch(this.base + '/api/v3/' + path, {
       credentials: 'include',
-      method: body === undefined ? 'GET' : 'POST',
+      method,
       headers: {
         'X-Guest-Id': this.guestId,
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       },
-      body: JSON.stringify(body),
+      body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(15000),
     })
     if (!res.ok) {
@@ -165,7 +194,10 @@ export class ApiClient {
   async connect() {
     if (await this.hasBackend()) {
       this.mode = 'live'
-      this.accept(await this.request<Snapshot>('account'))
+      const snapshot = await this.request<Snapshot>('account')
+      this.acceptConfig(snapshot.config)
+      this.accept(snapshot)
+      try { await this.refreshAdmin() } catch { this.adminReady = false }
       this.pending = read<Cashier>(this.liveKey + 'pending.' + this.account.id)
       await this.syncSessions()
     } else {
@@ -185,8 +217,78 @@ export class ApiClient {
 
   private accept({ account, weeklyPriceCents }: Snapshot) {
     if (!account?.id) throw new Error('没有读到账号记录，请重新连接。')
-    if (weeklyPriceCents === 690 || weeklyPriceCents === 990) this.setAdminPrices({ weeklyCents: weeklyPriceCents })
+    if (this.mode === 'live' && weeklyPriceCents) {
+      this.liveAdmin = { ...this.liveAdmin, prices: { ...this.liveAdmin.prices, weeklyCents: weeklyPriceCents } }
+    }
     this.account = account
+  }
+
+  private acceptConfig(config?: Snapshot['config']) {
+    if (config) this.liveAdmin = { ...this.liveAdmin, ...config }
+  }
+
+  async adminLogin(username: string, password: string) {
+    const response = await this.request<{ token: string }>('admin/login', { username, password })
+    this.adminToken = response.token
+    const result = await this.request<{ config: V3AdminConfig }>('admin/state')
+    this.liveAdmin = result.config
+    this.adminReady = true
+  }
+
+  async refreshAdmin() {
+    const result = await this.request<{ config: V3AdminConfig }>('admin/state')
+    this.liveAdmin = result.config
+    this.adminReady = true
+    return result.config
+  }
+
+  async updateAdminConfig(config: V3AdminConfig) {
+    if (this.mode !== 'live' || !this.adminReady) throw new Error('请先登录管理后台。')
+    const task = this.adminQueue.then(async () => {
+      const result = await this.request<{ config: V3AdminConfig }>('admin/config', {
+        ...config, revision: this.liveAdmin.revision ?? 0,
+      }, 'PUT')
+      this.liveAdmin = result.config
+      return result.config
+    })
+    this.adminQueue = task.then(() => undefined, () => undefined)
+    return task
+  }
+
+  async updateAdminContent(body: object) {
+    if (this.mode !== 'live' || !this.adminReady) throw new Error('请先登录管理后台。')
+    const task = this.adminQueue.then(async () => {
+      await this.request('admin/content', body)
+      return this.refreshAdmin()
+    })
+    this.adminQueue = task.then(() => undefined, () => undefined)
+    return task
+  }
+
+  async adminGrant(body: object): Promise<{ account: Account }> {
+    if (this.mode !== 'live' || !this.adminReady) throw new Error('请先登录管理后台。')
+    return this.request('admin/grant', body)
+  }
+
+  async adminLogout() {
+    if (this.mode === 'live' && this.adminReady) await this.request('admin/logout', {})
+    this.adminReady = false
+    this.adminToken = ''
+  }
+
+  async recordScienceClick(id: string) {
+    if (this.mode === 'live') return this.request('links/click', { id })
+    const next = recordScienceClick(this.adminConfig, id)
+    saveAdminConfig(next)
+    return next
+  }
+
+  async register(username: string, password: string) {
+    if (this.mode !== 'live') throw new Error('本机体验不需要注册。')
+    const result = await this.request<Snapshot & { guestId?: string }>('auth/register', { username, password })
+    this.acceptConfig(result.config)
+    this.accept(result)
+    if (result.guestId) this.guestId = result.guestId
   }
 
   private save(user: Account) {
@@ -198,14 +300,28 @@ export class ApiClient {
   async login(data: Login) {
     if (this.mode === 'live') {
       await this.syncSessions()
-      const result = await this.request<Snapshot & { loginUrl?: string }>('login', {
-        ...data, guestId: this.guestId, returnUrl: location.href,
-      })
+      if (data.method === 'wechat') {
+        const code = await new Promise<string>((resolve, reject) => {
+          if (!window.wx?.login) return reject(new Error('请在微信小程序中使用微信快捷登录。'))
+          window.wx.login({
+            success: result => result.code ? resolve(result.code) : reject(new Error('微信没有返回登录编号。')),
+            fail: () => reject(new Error('微信登录没成功，请重试。')),
+          })
+        })
+        const result = await this.request<Snapshot>('auth/wechat', { code })
+        this.acceptConfig(result.config)
+        this.accept(result)
+        return
+      }
+      const path = data.action === 'register' ? 'auth/register' : 'auth/login'
+      const result = await this.request<Snapshot & { loginUrl?: string; guestId?: string }>(path, data)
       if (result.loginUrl) {
         location.assign(safeLink(result.loginUrl))
         return
       }
+      this.acceptConfig(result.config)
       this.accept(result)
+      if (result.guestId) this.guestId = result.guestId
       return
     }
     const name = data.method === 'wechat' ? '演示微信用户' : data.username.trim()
@@ -222,9 +338,12 @@ export class ApiClient {
   }
 
   async logout() {
-    if (this.mode === 'live') await this.request('logout', {})
+    if (this.mode === 'live') {
+      const result = await this.request<{ guestId?: string }>('logout', {})
+      if (result.guestId) this.guestId = result.guestId
+    }
     else localStorage.removeItem(demoKey + 'current')
-    this.guestId = newId('guest')
+    if (this.mode !== 'live') this.guestId = newId('guest')
     localStorage.setItem(guestKey, this.guestId)
     this.account = createAccount(this.guestId)
     this.pending = undefined
@@ -270,7 +389,7 @@ export class ApiClient {
   }
 
   async evaluateEnduranceRecall(input: RecallInput): Promise<RecallFeedback> {
-    if (this.mode === 'demo' || this.aiLimitReached) return evaluateRecall(input)
+    if (this.mode === 'demo' || (this.mode !== 'live' && this.aiLimitReached)) return evaluateRecall(input)
     const feedback = await this.request<RecallFeedback>('ai/endurance-check', {
       ...input, prompt: '03', systemPrompt: this.adminConfig.prompts.endurance,
     })
@@ -287,7 +406,7 @@ export class ApiClient {
   }
 
   async generateWeeklyReview(days: WeekDay[]): Promise<WeeklyReview> {
-    if (this.mode === 'demo' || this.aiLimitReached) return reviewWeek(days)
+    if (this.mode === 'demo' || (this.mode !== 'live' && this.aiLimitReached)) return reviewWeek(days)
     const result = await this.request<WeeklyReview>('ai/weekly-review', {
       prompt: '04', systemPrompt: this.adminConfig.prompts.weeklyReview, days,
     })
@@ -311,7 +430,7 @@ export class ApiClient {
   }
 
   async report(session: V3SessionRecord, tier: PlanId): Promise<DetailedReport> {
-    if (this.mode === 'demo' || this.aiLimitReached) return generateGroundedAiReport(session, tier)
+    if (this.mode === 'demo' || (this.mode !== 'live' && this.aiLimitReached)) return generateGroundedAiReport(session, tier)
     return this.request('reports', {
       sessionId: session.id,
       tier,
@@ -345,6 +464,14 @@ export class ApiClient {
         Date.now(), order.provider, order.id, this.prices)
       if (next.orders.at(-1)?.paidCents !== order.amountCents) throw new Error('价格已变，请重新下单。')
       this.save(next)
+      return
+    }
+    if (this.mode === 'live' && order.mode === 'mock') {
+      const result = await this.request<Snapshot & { status: string }>('pay/confirm-mock', { orderId: order.id })
+      if (result.status !== 'paid') throw new Error('模拟订单还没有确认。')
+      this.accept(result)
+      localStorage.removeItem(this.liveKey + 'pending.' + this.account.id)
+      this.pending = undefined
       return
     }
     // 正式订单只认服务端查到的付款结果，返回页面本身不代表付款成功。

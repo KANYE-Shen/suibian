@@ -3,13 +3,17 @@ import {readFile,stat} from 'node:fs/promises'
 import {pathToFileURL} from 'node:url'
 import {createInterface} from 'node:readline/promises'
 import {Writable} from 'node:stream'
+import {createV3Handler} from './v3Server.mjs'
+import {loadEnvFile} from './env.mjs'
 
 const pageFile=new URL('../index.html',import.meta.url)
 const reportFile=new URL('./report.mjs',import.meta.url)
 const rulesFile=new URL('../src/reportRules.ts',import.meta.url)
 
-export function app({html,apiKey,model,request}){
+export function app({html,apiKey,model,request,v3={}}){
   let inFlight=0
+  const v3Env={...process.env,...v3.env}
+  const v3Handler=createV3Handler({...v3,env:v3Env,request:v3.request??request??fetch})
   return createServer(async(req,res)=>{
     res.setHeader('Cache-Control','no-store')
     res.setHeader('X-Content-Type-Options','nosniff')
@@ -17,6 +21,28 @@ export function app({html,apiKey,model,request}){
     const reply=(code,body)=>{
       res.writeHead(code,{'Content-Type':'application/json; charset=utf-8'})
       res.end(JSON.stringify(body))
+    }
+    if(req.url?.startsWith('/api/v3/')){
+      const originHeader=req.headers.origin
+      const configured=(v3Env.CORS_ORIGINS||'').split(',').map(value=>value.trim()).filter(Boolean)
+  const allowed=configured.length?configured.includes(originHeader):[
+        'https://kanye-shen.github.io','http://localhost','http://127.0.0.1','http://[::1]',
+      ].some(value=>originHeader===value||originHeader?.startsWith(value+':'))
+      if(originHeader&&!allowed)return reply(403,{message:'这个网页地址不在允许列表里。'})
+      if(originHeader){
+        res.setHeader('Access-Control-Allow-Origin',originHeader)
+        res.setHeader('Access-Control-Allow-Credentials','true')
+        res.setHeader('Vary','Origin')
+      }
+      if(req.method==='OPTIONS'){
+        res.writeHead(204,{
+          'Access-Control-Allow-Methods':'GET, POST, PUT, OPTIONS',
+          'Access-Control-Allow-Headers':'Content-Type, X-Guest-Id, Authorization',
+          'Access-Control-Max-Age':'600',
+        })
+        return res.end()
+      }
+      return v3Handler(req,res)
     }
     const origin='http://127.0.0.1:'+req.socket.localPort
     if(req.headers.host!==origin.slice(7))return reply(403,{error:'origin'})
@@ -74,6 +100,7 @@ async function promptForKey(){
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+  await loadEnvFile(new URL('../.env',import.meta.url))
   const staged=process.argv.includes('--stage')
   if(staged){
     process.title='一刻专注 · 新版报告服务'
@@ -98,5 +125,5 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
     console.log(apiKey?'已启用 OpenAI 报告服务，每次生成会使用 API 额度。':'未配置 OPENAI_API_KEY，使用本地预览')
     console.log('请在浏览器打开上面的地址，关闭此窗口可停止服务。')
   })
-  server.listen(port,'127.0.0.1')
+    server.listen(port,process.env.HOST||'127.0.0.1')
 }

@@ -1,4 +1,5 @@
 import {build,transform} from 'esbuild'
+import './scripts/build-v3-rules.mjs'
 import {readFile, writeFile, copyFile} from 'node:fs/promises'
 const result = await build({
   entryPoints:['src/main.tsx'],bundle:true,write:false,format:'iife',target:'es2022',
@@ -11,6 +12,17 @@ const notices=[]
 for (const mod of ['react','react-dom','scheduler','lucide-react']){
   notices.push(mod+'\n'+await readFile('node_modules/'+mod+'/LICENSE','utf8'))
 }
+const localEnv=await readFile('.env','utf8').catch(()=> '')
+function buildValue(name){
+  if(process.env[name]!==undefined)return process.env[name]
+  const line=localEnv.split(/\r?\n/).find(value=>value.trim().startsWith(name+'='))
+  return line?.slice(name.length+1).trim().replace(/^(['"])(.*)\1$/,'$2')||''
+}
+const apiBase=buildValue('SUIBIAN_API_BASE')
+const production=buildValue('SUIBIAN_PROD')==='true'
+const runtimeConfig=apiBase||production
+  ? '<script>window.__SUIBIAN_API_BASE__='+JSON.stringify(apiBase)+';window.__SUIBIAN_PROD__='+production+'</script>'
+  : ''
 const html=`<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -30,7 +42,7 @@ const html=`<!doctype html>
   </div>
 </div>
 <noscript>请在电脑浏览器中启用 JavaScript 后打开评估。</noscript>
-<script>${result.outputFiles[0].text}</script>
+${runtimeConfig}<script>${result.outputFiles[0].text}</script>
 <!-- ${notices.join('\n').replaceAll('--','—')} -->
 </body></html>`
 await writeFile('index.html',html,'utf8')

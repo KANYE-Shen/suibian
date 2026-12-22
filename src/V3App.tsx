@@ -18,6 +18,10 @@ import { V3DemoSwitcher } from './V3DemoSwitcher.tsx'
 declare global {
   interface Window {
     wx?: {
+      login?: (options: {
+        success: (result: { code?: string }) => void
+        fail: () => void
+      }) => void
       miniProgram?: {
         navigateTo(options: { url: string; success?: () => void; fail?: () => void }): void
       }
@@ -163,12 +167,17 @@ function LoginSheet({ api, close, changed }: {
   close: () => void
   changed: () => void
 }) {
-  const [mode, setMode] = useState<'choose' | 'password'>('choose')
+  const [mode, setMode] = useState<'choose' | 'login' | 'register'>('choose')
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
-  async function login(data: { method: 'wechat' } | { method: 'password'; username: string; password: string }) {
+  async function login(data: { method: 'wechat' } | {
+    method: 'password'
+    username: string
+    password: string
+    action?: 'login' | 'register'
+  }) {
     setBusy(true)
     try {
       await api.login(data)
@@ -190,14 +199,21 @@ function LoginSheet({ api, close, changed }: {
             <button className="v3-primary" disabled={busy} onClick={() => login({ method: 'wechat' })}>
               {api.mode === 'demo' ? '微信快捷登录（演示）' : '微信一键快捷登录'}
             </button>
-            <button onClick={() => setMode('password')}>设个用户名+密码</button>
+            <button onClick={() => setMode('login')}>已有账号登录</button>
+            <button onClick={() => setMode('register')}>创建新账号</button>
             {api.mode === 'demo' && <button className="v3-link" onClick={close}>暂不绑号，先在本机体验</button>}
           </>
         ) : (
-          <form onSubmit={e => { e.preventDefault(); login({ method: 'password', username: name.trim(), password }) }}>
+          <form onSubmit={e => {
+            e.preventDefault()
+            login({ method: 'password', username: name.trim(), password, action: mode })
+          }}>
             <label>用户名<input required minLength={2} autoComplete="username" value={name} onChange={e => setName(e.target.value)} /></label>
             <label>密码<input required minLength={8} autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} /></label>
-            <button className="v3-primary" disabled={busy}>登录并带走本机记录</button>
+            <button className="v3-primary" disabled={busy}>{mode === 'register' ? '创建账号并带走本机记录' : '登录并带走本机记录'}</button>
+            <button type="button" className="v3-link" onClick={() => setMode(mode === 'login' ? 'register' : 'login')}>
+              {mode === 'login' ? '第一次来？创建账号' : '已经有账号？去登录'}
+            </button>
           </form>
         )}
         {message && <p role="alert">{message}</p>}
@@ -258,7 +274,7 @@ function CheckoutSheet({ api, order, close, paid }: {
         <p>支付方式：{order.provider === 'wechat_official' ? '微信官方支付' : '虎皮椒 / PayJS 聚合支付'}</p>
         {order.qrImage && <img className="v3-qr" src={order.qrImage} alt="收银台付款码" />}
         <button className="v3-primary" onClick={openPayment}>
-          {order.demo ? '打开模拟收银台' : '打开微信收银台'}
+          {order.demo || order.mode === 'mock' ? '打开模拟收银台' : '打开微信收银台'}
         </button>
         <button disabled={polling} onClick={confirm}>{polling ? '正在查询…' : '我已完成付款，查看结果'}</button>
         {message && <p role="status">{message}</p>}
@@ -311,6 +327,12 @@ export function V3App() {
   useEffect(() => {
     document.documentElement.dataset.theme = api.account.theme
   }, [api.account.theme, ready])
+  useEffect(() => {
+    if (!ready || api.mode !== 'live' || api.adminAuthenticated || !adminUnlocked) return
+    sessionStorage.removeItem('suibian.v3.adminUnlocked')
+    setAdminUnlocked(false)
+    if (tab === 'admin') setTab('assessment')
+  }, [api, api.mode, api.adminAuthenticated, ready, adminUnlocked, tab])
   useEffect(() => {
     if (api.mode !== 'live' || !loggedIn || !ready) return
     const raw = sessionStorage.getItem('suibian.v3.resumeCheckout')
@@ -458,6 +480,10 @@ export function V3App() {
   }
 
   function unlockAdmin() {
+    if (api.mode === 'live') {
+      setAdminGate(true)
+      return
+    }
     sessionStorage.setItem('suibian.v3.adminUnlocked', '1')
     setAdminUnlocked(true)
     setAdminGate(false)
@@ -465,14 +491,24 @@ export function V3App() {
     window.scrollTo(0, 0)
   }
 
-  function submitAdminLogin(event: React.FormEvent) {
+  async function submitAdminLogin(event: React.FormEvent) {
     event.preventDefault()
-    if (adminName.trim() !== 'admin' || adminPassword !== 'admin') {
-      setAdminError('账号或密码不对。')
-      return
+    try {
+      if (api.mode === 'live') {
+        await api.adminLogin(adminName.trim(), adminPassword)
+      } else if (adminName.trim() !== 'admin' || adminPassword !== 'admin') {
+        throw new Error('账号或密码不对。')
+      }
+      sessionStorage.setItem('suibian.v3.adminUnlocked', '1')
+      setAdminUnlocked(true)
+      setAdminGate(false)
+      setAdminError('')
+      setTab('admin')
+      window.scrollTo(0, 0)
+      setAdminPassword('')
+    } catch (error) {
+      setAdminError(error instanceof Error ? error.message : '管理员账号或密码不对。')
     }
-    unlockAdmin()
-    setAdminPassword('')
   }
 
   function demoRecord() {
@@ -552,7 +588,10 @@ export function V3App() {
         <button aria-current={tab === 'assessment' ? 'page' : undefined} onClick={() => setTab('assessment')}><ClipboardList /><span>{miniApp ? '测试' : '注意力测试'}</span></button>
         <button aria-current={tab === 'training' ? 'page' : undefined} onClick={() => setTab('training')}><Dumbbell /><span>每日训练</span></button>
         <button aria-current={tab === 'report' ? 'page' : undefined} onClick={() => setTab('report')}><FileText /><span>{miniApp ? '报告与豆子' : '测试报告'}</span></button>
-        {adminUnlocked && <button aria-current={tab === 'admin' ? 'page' : undefined} onClick={() => setTab('admin')}><LockKeyhole /><span>管理后台</span></button>}
+        <button aria-current={tab === 'admin' ? 'page' : undefined} onClick={() => {
+          if (adminUnlocked) setTab('admin')
+          else setAdminGate(true)
+        }}><LockKeyhole /><span>管理后台</span></button>
       </nav>
       {tab === 'training' && <V3TrainingView api={api} refresh={refresh} upgrade={upgradeTraining}
         onShop={() => setShopOpen(true)} now={clock} />}

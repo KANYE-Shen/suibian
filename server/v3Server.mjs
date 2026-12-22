@@ -1,0 +1,678 @@
+import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { loadEnvFile } from './env.mjs'
+import { createAggregatorOrder, createWechatOrder, getPaymentStatus, verifyAggregatorWebhook, verifyWechatWebhook } from './payment.mjs'
+import { applyRule, check, createStore, dailyUsage, grant, number, publicConfig, saveAssessments, saveStudy, string, updateConfig, updateLesson, accountById, adminState } from './v3Store.mjs'
+import {
+  activePass, createAccount, dayMs, evaluateRecall, generateGroundedAiReport, mergeGuest,
+  payDemoOrder, quotePlan, redeem, reportTier, reviewWeek, signIn,
+} from './v3Rules.mjs'
+
+const capCents = env => Math.round(Math.max(0, Number(env.DAILY_AI_BUDGET_CNY ?? 50) || 0) * 100)
+const cookieParse = header => Object.fromEntries((header ?? '').split(';').flatMap(part => {
+  const at = part.indexOf('=')
+  return at > 0 ? [[part.slice(0, at).trim(), part.slice(at + 1).trim()]] : []
+}))
+const cookieLine = (name, value, maxAge, secure, sameSite = 'Lax') =>
+  `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=${maxAge}${secure ? '; Secure' : ''}`
+const cookiePolicy = (req, url) => {
+  const secure = req.headers['x-forwarded-proto'] === 'https' || url.protocol === 'https:'
+  const origin = req.headers.origin
+  const host = req.headers.host?.replace(/:\d+$/, '')
+  const crossSite = origin && URL.canParse(origin) && new URL(origin).hostname !== host
+  return { secure, sameSite: crossSite && secure ? 'None' : 'Lax' }
+}
+const safeEqual = (left, right) => {
+  const a = Buffer.from(String(left))
+  const b = Buffer.from(String(right))
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+const passwordHash = password => {
+  const salt = randomBytes(16)
+  return salt.toString('hex') + ':' + scryptSync(password, salt, 64).toString('hex')
+}
+const passwordMatches = (password, saved) => {
+  const [salt, expected] = (saved ?? '').split(':')
+  if (!/^[0-9a-f]{32}$/.test(salt ?? '') || !/^[0-9a-f]{128}$/.test(expected ?? '')) return false
+  const actual = scryptSync(password, Buffer.from(salt, 'hex'), 64)
+  return timingSafeEqual(actual, Buffer.from(expected, 'hex'))
+}
+const token = () => randomBytes(32).toString('base64url')
+
+function completePayment(db, payment, now) {
+  const order = db.orders[payment.id]
+  check(order, '没有找到这笔付款。', 404)
+  check(order.provider === payment.channel && order.amountCents === payment.amount, '付款金额或渠道对不上。', 400)
+  if (order.status === 'paid') return { ok: true }
+  check(order.status === 'pending' && now < order.expiresAt, '这笔订单已过期。', 409)
+  const record = db.users[order.accountId] ?? db.guests[order.accountId]
+  check(record && !record.banned, '没有找到可接收付款的账号。', 404)
+  const days = order.planId === 'weekly' ? 7 : order.planId === 'quarterly' ? 90 : order.planId === 'yearly' ? 365 : 0
+  record.account.orders.push({
+    id: order.id, planId: order.planId, sessionId: order.sessionId, provider: order.provider,
+    paidCents: order.amountCents, paidAt: now,
+    expiresAt: days ? now + days * dayMs : undefined,
+    upgradeFromOrderId: order.upgradeFromOrderId,
+  })
+  order.status = 'paid'
+  order.paidAt = now
+  order.transactionId = payment.transaction
+  return { ok: true }
+}
+
+export function createV3Handler(options = {}) {
+  const env = options.env ?? process.env
+  const file = options.dataFile ?? options.storeFile ?? env.V3_DATA_FILE ?? fileURLToPath(new URL('./data/v3-store.json', import.meta.url))
+  const store = createStore(file, Math.min(Number(env.DAILY_AI_BUDGET_CNY ?? 50) || 50, Number.MAX_SAFE_INTEGER))
+  const maxRegistrations = options.registrationLimit ?? 5
+  const cors = (env.CORS_ORIGINS ?? '').split(',').map(value => value.trim()).filter(Boolean)
+  const allowed = new Set(cors.length ? cors : [
+    'http://localhost:5173', 'http://localhost:4173', 'http://127.0.0.1:5173',
+    'http://127.0.0.1:4173', 'https://kanye-shen.github.io',
+  ])
+  const requestProvider = options.request ?? fetch
+  async function reserveAi(db, estimate) {
+    const now = Date.now()
+    const limit = Math.min(capCents(env), Math.round(db.config.dailyBudgetCny * 100))
+    return store(draft => {
+      const current = dailyUsage(draft, now)
+      if (draft.config.simulateCap || current.spentCents + estimate > limit) return false
+      draft.ai = { ...current, calls: current.calls + 1, spentCents: current.spentCents + estimate }
+      return true
+    })
+  }
+  async function aiRequest(input, systemPrompt) {
+    const base = (env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '')
+    const response = await requestProvider(base + '/chat/completions', {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(25000),
+      headers: { Authorization: 'Bearer ' + env.OPENAI_API_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: env.OPENAI_MODEL || 'gpt-4o-mini', temperature: 0.2,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: JSON.stringify(Object.fromEntries(
+            Object.entries(input).filter(([key]) => key !== 'systemPrompt' && key !== 'prompt'),
+          )) },
+        ],
+      }),
+    })
+    const data = await response.json()
+    check(response.ok, '大模型这次没有返回内容。', 502)
+    const result = JSON.parse(data.choices?.[0]?.message?.content ?? 'null')
+    check(result && typeof result === 'object' && !Array.isArray(result), '大模型返回内容不完整。', 502)
+    return result
+  }
+
+  async function body(req) {
+    const chunks = []
+    let length = 0
+    for await (const chunk of req) {
+      length += chunk.length
+      check(length <= 250000, '提交内容太大。', 413)
+      chunks.push(chunk)
+    }
+    if (!length) return {}
+    const raw = Buffer.concat(chunks).toString('utf8')
+    try {
+      if (req.headers['content-type']?.includes('application/x-www-form-urlencoded')) {
+        return Object.fromEntries(new URLSearchParams(raw))
+      }
+      return JSON.parse(raw)
+    } catch {
+      check(false, '请提交格式正确的数据。')
+    }
+  }
+
+  async function route(req, res, url) {
+    const method = req.method
+    const pathname = decodeURIComponent(url.pathname.slice('/api/v3/'.length).replace(/\/$/, ''))
+    const isAdminRoute = pathname.startsWith('admin/')
+    const cookies = cookieParse(req.headers.cookie)
+    const authorization = String(req.headers.authorization ?? '')
+    const bearer = authorization.startsWith('Bearer ') ? authorization.slice(7) : ''
+    const guestId = cookies.suibian_guest_id || req.headers['x-guest-id'] ||
+      (pathname === 'account' && bearer.startsWith('guest_') ? bearer : undefined)
+    const userToken = cookies.suibian_user_token || (pathname === 'account' ? bearer : '')
+    const adminToken = cookies.suibian_admin_token || (isAdminRoute ? bearer : '')
+    const remote = req.socket.remoteAddress || 'unknown'
+    const trustedProxy = env.TRUST_PROXY === 'true' &&
+      ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote)
+    const ip = trustedProxy
+      ? String(req.headers['x-real-ip'] || remote).split(',')[0].trim()
+      : remote
+    const now = Date.now()
+    const current = await store(db => {
+      const savedSession = db.sessions[userToken]
+      const accountId = savedSession && savedSession.expiresAt > now ? savedSession.accountId : guestId
+      const record = accountId ? (db.users[accountId] ?? db.guests[accountId]) : null
+      return {
+        account: record?.account ?? null,
+        record,
+        isUser: Boolean(accountId && db.users[accountId]),
+        admin: Boolean(adminToken && db.sessions[adminToken]?.admin && db.sessions[adminToken].expiresAt > now),
+        revision: db.config.revision,
+      }
+    }, false)
+    if (current.record?.banned && !isAdminRoute) check(false, '这个账号目前不能使用，请联系管理员。', 403)
+    const guest = current.account ?? createAccount('guest_' + randomBytes(18).toString('base64url'))
+    const authenticated = Boolean(userToken && current.isUser && current.record &&
+      current.account === current.record.account)
+
+    if (pathname === 'health' && method === 'GET') {
+      return {
+        ok: true, mode: 'live', paymentStatus: getPaymentStatus(env),
+        dailyAiCapCny: Math.min(capCents(env) / 100, await store(db => db.config.dailyBudgetCny, false)),
+      }
+    }
+      if (!authenticated && !current.account) {
+      await store(db => {
+        if (!db.guests[guest.id]) db.guests[guest.id] = { account: guest, banned: false, createdAt: now }
+      })
+      if (!cookies.suibian_guest_id && !isAdminRoute) {
+        const policy = cookiePolicy(req, url)
+        res.setHeader('Set-Cookie', cookieLine('suibian_guest_id', guest.id, 31536000, policy.secure, policy.sameSite))
+      }
+    }
+    if (pathname === 'session' || pathname === 'account') {
+      const isNewGuest = !cookies.suibian_guest_id && !authenticated
+      const snapshot = await store(db => {
+        let active = guest
+        if (authenticated) active = db.users[current.account.id].account
+        else if (!db.guests[guest.id]) db.guests[guest.id] = { account: guest, banned: false, createdAt: now }
+        return {
+          account: active,
+          config: publicConfig(db.config),
+          ...(pathname === 'account' ? { weeklyPriceCents: db.config.prices.weeklyCents } : {}),
+          token: authenticated ? userToken : guest.id,
+        }
+      })
+      if (isNewGuest) {
+        const policy = cookiePolicy(req, url)
+        res.setHeader('Set-Cookie', cookieLine('suibian_guest_id', guest.id, 31536000, policy.secure, policy.sameSite))
+      }
+      return snapshot
+    }
+
+    if (pathname === 'admin/login') {
+      check(method === 'POST')
+      const input = await body(req)
+      const name = env.ADMIN_USERNAME || 'admin'
+      const password = env.ADMIN_PASSWORD || 'admin'
+      check(safeEqual(input.username, name) && safeEqual(input.password, password), '管理员账号或密码不对。', 401)
+      const key = token()
+      await store(db => { db.sessions[key] = { admin: true, expiresAt: now + 8 * 3600000 } })
+      const policy = cookiePolicy(req, url)
+      res.setHeader('Set-Cookie', cookieLine('suibian_admin_token', key, 28800, policy.secure, policy.sameSite))
+      return { ok: true, token: key }
+    }
+
+    if (pathname === 'admin/logout') {
+      check(current.admin, '请先登录管理后台。', 401)
+      await store(db => { delete db.sessions[adminToken] })
+      const policy = cookiePolicy(req, url)
+      res.setHeader('Set-Cookie', cookieLine('suibian_admin_token', '', 0, policy.secure, policy.sameSite))
+      return { ok: true }
+    }
+    if (isAdminRoute) {
+      check(current.admin, '请先登录管理后台。', 401)
+      if (pathname === 'admin/state' && method === 'GET') {
+        const db = await store(value => value, false)
+        return { config: adminState(db, getPaymentStatus(env), now, capCents(env) / 100), status: getPaymentStatus(env) }
+      }
+      if (pathname === 'admin/config' && method === 'PUT') {
+        const patch = await body(req)
+        return store(db => {
+          const before = JSON.stringify(db.config)
+          updateConfig(db.config, patch, capCents(env) / 100)
+          if (before !== JSON.stringify(db.config)) db.audit.unshift({
+            id: 'config-' + randomBytes(8).toString('hex'), at: now,
+            action: '修改系统设置', detail: '保存了价格、内容、开关或提示词', operator: 'admin',
+          })
+          return { config: db.config, revision: db.config.revision }
+        })
+      }
+      if (pathname === 'admin/content' && method === 'POST') {
+        const item = await body(req)
+        return store(db => { updateLesson(db.config, item); return publicConfig(db.config) })
+      }
+      if (pathname === 'admin/grant' && method === 'POST') {
+        const input = await body(req)
+        return store(db => ({ account: grant(db, input, now, 'admin') }))
+      }
+    }
+
+    if (['auth/register', 'auth/login', 'login', 'auth/wechat'].includes(pathname) && method === 'POST') {
+      const input = await body(req)
+      const registering = pathname === 'auth/register'
+      let username
+      let name
+      let password
+      let wxOpenid
+      if (pathname === 'auth/wechat') {
+        check(input.code && env.WECHAT_APPID && env.WECHAT_APPSECRET,
+          '微信快捷登录还没配置，请使用用户名和密码登录。', 503)
+        const query = new URLSearchParams({
+          appid: env.WECHAT_APPID, secret: env.WECHAT_APPSECRET,
+          js_code: input.code, grant_type: 'authorization_code',
+        })
+        const response = await requestProvider('https://api.weixin.qq.com/sns/jscode2session?' + query, {
+          signal: AbortSignal.timeout(10000), redirect: 'error',
+        })
+        const result = await response.json()
+        check(response.ok && result.openid && !result.errcode, '微信登录没成功，请重试。', 401)
+        wxOpenid = result.openid
+        username = 'wx_' + result.openid
+        name = '微信用户'
+      } else {
+        username = string(input.username, 80)
+        check(username.length >= 2, '用户名至少要有两个字。')
+        password = string(input.password, 256)
+        check(password.length >= 8, '密码至少要有八个字符。')
+      }
+      const key = token()
+      const response = await store(db => {
+        let saved = Object.values(db.users).find(row => row.username?.toLowerCase() === username.toLowerCase())
+        const shouldRegister = registering || pathname === 'login' && !saved || pathname === 'auth/wechat' && !saved
+        if (shouldRegister) {
+          db.registrations = db.registrations.filter(row => row.at > now - dayMs)
+          check(db.registrations.filter(row => row.ip === ip).length < maxRegistrations,
+            '这个网络今天注册次数太多，请明天再试。', 429)
+          check(!saved, '这个用户名已经有人用了。', 409)
+          const id = 'user_' + randomUUID()
+          saved = {
+            username, passwordHash: password ? passwordHash(password) : undefined,
+            account: createAccount(id, name ?? username),
+            banned: false, createdAt: now,
+          }
+          db.users[id] = saved
+          db.registrations.push({ ip, at: now })
+        } else {
+          check(saved && (pathname === 'auth/wechat' || passwordMatches(password, saved.passwordHash)),
+            '账号或密码不对。', 401)
+          check(!saved.banned, '这个账号目前不能使用，请联系管理员。', 403)
+        }
+        if (wxOpenid) saved.wechatOpenid = wxOpenid
+        const id = saved.account.id
+        const guestRecord = db.guests[guest.id]
+        if (guestRecord && guest.id.startsWith('guest_') && !saved.account.mergedGuests.includes(guest.id)) {
+          saved.account = mergeGuest(saved.account, guestRecord.account)
+          db.guests[guest.id] = {
+            account: createAccount(guest.id), banned: false, createdAt: guestRecord.createdAt, mergedTo: id,
+          }
+          for (const order of Object.values(db.orders)) if (order.accountId === guest.id) order.accountId = id
+        }
+        const nextGuestId = 'guest_' + randomBytes(18).toString('base64url')
+        db.guests[nextGuestId] = { account: createAccount(nextGuestId), banned: false, createdAt: now }
+        db.sessions[key] = { accountId: id, expiresAt: now + 30 * dayMs }
+        return { account: saved.account, nextGuestId, config: publicConfig(db.config) }
+      })
+      const policy = cookiePolicy(req, url)
+      res.setHeader('Set-Cookie', [
+        cookieLine('suibian_user_token', key, 2592000, policy.secure, policy.sameSite),
+        cookieLine('suibian_guest_id', response.nextGuestId, 31536000, policy.secure, policy.sameSite),
+      ])
+      return {
+        account: response.account, token: key, guestId: response.nextGuestId, config: response.config,
+        weeklyPriceCents: response.config.prices.weeklyCents,
+      }
+    }
+
+    if (pathname === 'logout' && method === 'POST') {
+      const nextGuestId = 'guest_' + randomBytes(18).toString('base64url')
+      await store(db => {
+        if (userToken) delete db.sessions[userToken]
+        db.guests[nextGuestId] = { account: createAccount(nextGuestId), banned: false, createdAt: now }
+      })
+      const policy = cookiePolicy(req, url)
+      res.setHeader('Set-Cookie', [
+        cookieLine('suibian_user_token', '', 0, policy.secure, policy.sameSite),
+        cookieLine('suibian_guest_id', nextGuestId, 31536000, policy.secure, policy.sameSite),
+      ])
+      return { ok: true, guestId: nextGuestId }
+    }
+    if (pathname === 'assessments' && method === 'POST') {
+      const input = await body(req)
+      return store(db => {
+        const record = db.users[guest.id] ?? db.guests[guest.id]
+        check(record && !record.banned, '请重新打开账号记录。', 401)
+        record.account = saveAssessments(db, record.account, input, now)
+        return { account: record.account, weeklyPriceCents: db.config.prices.weeklyCents }
+      })
+    }
+    if (pathname === 'check-in' && method === 'POST') {
+      return store(db => {
+        const record = db.users[guest.id] ?? db.guests[guest.id]
+        check(record, '请重新打开账号记录。', 401)
+        record.account = signIn(record.account, now)
+        return { account: record.account }
+      })
+    }
+    if (pathname === 'training' && method === 'POST' || pathname === 'study' && method === 'POST') {
+      const input = await body(req)
+      return store(db => {
+        const record = db.users[guest.id] ?? db.guests[guest.id]
+        check(record, '请重新打开账号记录。', 401)
+        record.account = saveStudy(db, record.account, pathname === 'study' ? { study: input.study ?? input } : input, now)
+        return { account: record.account }
+      })
+    }
+    if (pathname === 'profile' && method === 'POST') {
+      const input = await body(req)
+      check(input && typeof input.age === 'string' && typeof input.role === 'string', '请检查资料。')
+      return store(db => {
+        const record = db.users[guest.id] ?? db.guests[guest.id]
+        check(record, '请重新打开账号记录。', 401)
+        record.account.profile = { age: input.age.slice(0, 80), role: input.role.slice(0, 100), mbti: input.mbti?.slice(0, 8) }
+        return { account: record.account }
+      })
+    }
+    if (pathname === 'theme' && method === 'POST') {
+      const input = await body(req)
+      check(['cream', 'sage', 'apricot'].includes(input.theme), '请选择有效的主题。')
+      return store(db => {
+        const record = db.users[guest.id] ?? db.guests[guest.id]
+        check(record, '请重新打开账号记录。', 401)
+        check(input.theme === 'cream' || record.account.skins.includes(input.theme), '请先兑换这款皮肤。')
+        record.account.theme = input.theme
+        return { account: record.account }
+      })
+    }
+    if (pathname === 'shop/redeem' && method === 'POST') {
+      const input = await body(req)
+      return store(db => {
+        const record = db.users[guest.id] ?? db.guests[guest.id]
+        check(record, '请重新打开账号记录。', 401)
+        record.account = applyRule(() => redeem(record.account, input.item, now))
+        return { account: record.account }
+      })
+    }
+    if (pathname === 'links/click' && method === 'POST') {
+      const input = await body(req)
+      const id = string(input.id)
+      return store(db => {
+        const link = db.config.links.find(item => item.id === id && item.enabled)
+        check(link, '这个链接目前不可用。', 404)
+        link.clicks++
+        return { ok: true }
+      })
+    }
+
+    if (['orders', 'pay/create-order', 'pay/upgrade-diff'].includes(pathname) && method === 'POST') {
+      const input = await body(req)
+      check(['single', 'weekly', 'quarterly', 'yearly'].includes(input.planId), '请选择有效的套餐。')
+      if (pathname === 'pay/upgrade-diff') {
+        check(input.planId === 'weekly', '补差订单只能用于升级周卡。')
+      }
+      const providerStatus = getPaymentStatus(env)
+      const selectedAggregator = ['xunhupay', 'payjs'].includes(env.PAY_PROVIDER)
+      const provider = env.PAY_PROVIDER === 'mock' ? 'aggregator'
+        : providerStatus.wechat_official.configured && !selectedAggregator
+        ? 'wechat_official' : 'aggregator'
+      const order = await store(db => {
+        const record = db.users[guest.id] ?? db.guests[guest.id]
+        check(record && !record.banned, '请先登录。', 401)
+        const sessionId = typeof input.sessionId === 'string' ? input.sessionId : ''
+        const quote = quotePlan(record.account, input.planId, sessionId, db.config.prices.weeklyCents, now, db.config.prices)
+        check(quote.amountCents > 0, '这张卡已经开通，不需要再付款。', 409)
+        if (input.planId === 'single') check(sessionId && record.account.assessments.some(item => item.id === sessionId),
+          '没有找到这次测试记录。', 404)
+        const pass = activePass(record.account, now)
+        check(!pass || (pass.planId === 'weekly' && ['quarterly', 'yearly'].includes(input.planId)),
+          '会员还在有效期内，暂时不能购买这张卡。', 409)
+        const existing = Object.values(db.orders).find(item => item.accountId === record.account.id &&
+          item.planId === input.planId && item.sessionId === sessionId && item.status === 'pending' && now < item.expiresAt)
+        for (const item of Object.values(db.orders)) {
+          if (item.accountId === record.account.id && item.status === 'pending' && now >= item.expiresAt) item.status = 'expired'
+        }
+        if (existing) {
+          if (existing.amountCents === quote.amountCents &&
+              existing.upgradeFromOrderId === quote.upgradeFromOrderId) {
+            check(false, '已有一笔相同的待付款订单。', 409)
+          }
+          existing.status = 'superseded'
+        }
+        const row = {
+          id: 'order_' + randomUUID(), accountId: record.account.id, planId: input.planId, sessionId,
+          provider, amountCents: quote.amountCents, upgradeFromOrderId: quote.upgradeFromOrderId,
+          createdAt: now, expiresAt: now + 20 * 60000, status: 'pending',
+        }
+        if (input.tradeType && ['jsapi', 'miniapp', 'native'].includes(input.tradeType)) {
+          row.tradeType = input.tradeType
+          row.openid = record.wechatOpenid
+          check(input.tradeType === 'native' || row.openid, '请先用微信快捷登录。', 401)
+        }
+        db.orders[row.id] = row
+        return row
+      })
+      const descriptor = {
+        ...order, description: order.planId === 'single' ? '一刻专注单次报告'
+          : order.planId === 'weekly' ? '一刻专注周卡' : order.planId === 'quarterly' ? '一刻专注季卡' : '一刻专注年卡',
+      }
+      let cashier
+      try {
+        cashier = provider === 'wechat_official'
+          ? await createWechatOrder(descriptor, env, requestProvider)
+          : await createAggregatorOrder(descriptor, env, requestProvider)
+      } catch (error) {
+        await store(db => {
+          if (db.orders[order.id]?.status === 'pending') db.orders[order.id].status = 'failed'
+        })
+        throw error
+      }
+      await store(db => {
+        db.orders[order.id].mode = cashier.mode
+        db.orders[order.id].payChannel = cashier.channel
+      })
+      const miniProgram = cashier.jsapi
+        ? { path: '/pages/pay/index?' + new URLSearchParams(cashier.jsapi), ...cashier.jsapi }
+        : undefined
+      return {
+        id: order.id, planId: order.planId, sessionId: order.sessionId, provider,
+        amountCents: order.amountCents, upgradeFromOrderId: order.upgradeFromOrderId,
+        mode: cashier.mode,
+        ...(cashier.payUrl ? { payUrl: cashier.payUrl } : {}),
+        ...(cashier.qrImage ? { qrImage: cashier.qrImage } : {}),
+        ...(miniProgram ? { miniProgram } : {}),
+        ...(cashier.message ? { message: cashier.message } : {}),
+      }
+    }
+    if (pathname === 'pay/confirm-mock' && method === 'POST') {
+      const input = await body(req)
+      return store(db => {
+        const record = db.users[guest.id] ?? db.guests[guest.id]
+        const order = db.orders[input.orderId]
+        check(record && order && order.accountId === record.account.id, '没有找到这笔订单。', 404)
+        if (order.status === 'paid') return { account: record.account, status: 'paid' }
+        check(order.mode === 'mock', '只有模拟订单可以在本机确认。', 403)
+        const quote = quotePlan(record.account, order.planId, order.sessionId, db.config.prices.weeklyCents, now, db.config.prices)
+        check(now < order.expiresAt && quote.amountCents === order.amountCents &&
+          quote.upgradeFromOrderId === order.upgradeFromOrderId, '价格已更新，请重新下单。', 409)
+        record.account = applyRule(() => payDemoOrder(
+          record.account, order.planId, order.sessionId, db.config.prices.weeklyCents, now,
+          order.provider, order.id, db.config.prices,
+        ))
+        order.status = 'paid'
+        order.paidAt = now
+        return { account: record.account, status: 'paid' }
+      })
+    }
+    if (pathname.startsWith('orders/') && method === 'GET') {
+      const id = pathname.slice('orders/'.length)
+      return store(db => {
+        const record = db.users[guest.id] ?? db.guests[guest.id]
+        const order = db.orders[id]
+        check(record && order?.accountId === record.account.id, '没有找到这笔订单。', 404)
+        return { account: record.account, status: order.status, amountCents: order.amountCents }
+      }, false)
+    }
+    if (pathname === 'pay/webhook/aggregator' && method === 'POST') {
+      const input = await body(req)
+      const payment = verifyAggregatorWebhook(input, env)
+      check(payment, '付款通知签名不对。', 400)
+      return store(db => {
+        const order = db.orders[payment.id]
+        check(order?.provider === 'aggregator', '没有找到这笔付款。', 404)
+        payment.channel = 'aggregator'
+        return completePayment(db, payment, now)
+      })
+    }
+    if (pathname === 'pay/webhook/wechat' && method === 'POST') {
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      const raw = Buffer.concat(chunks).toString('utf8')
+      const headers = { get(name) { return req.headers[name.toLowerCase()] } }
+      const payment = await verifyWechatWebhook(headers, raw, env).catch(() => null)
+      check(payment, '微信付款通知签名不对。', 400)
+      return store(db => completePayment(db, payment, now))
+    }
+
+    if (['reports', 'ai/analyze'].includes(pathname) && method === 'POST') {
+      const input = await body(req)
+      const db = await store(value => value, false)
+      const record = db.users[guest.id] ?? db.guests[guest.id]
+      check(record, '请重新打开账号记录。', 401)
+      const session = record.account.assessments.find(item => item.id === input.sessionId)
+      check(session, '没有找到这次测试记录。', 404)
+      const tier = reportTier(record.account, session.id, now)
+      check(tier !== 'free', '先选择单次分析或周卡。', 403)
+      const selected = tier === 'single' ? 'single' : 'weekly'
+      const local = () => ({ ...generateGroundedAiReport(session, selected), fallback: true })
+      const estimate = 5
+      const limit = Math.min(capCents(env), Math.round(db.config.dailyBudgetCny * 100))
+      if (!env.OPENAI_API_KEY || db.config.simulateCap || dailyUsage(db, now).spentCents + estimate > limit) return local()
+      if (!await reserveAi(db, estimate)) return local()
+      try {
+        const result = await aiRequest(input, db.config.prompts[selected])
+        if (selected === 'single') {
+          delete result.week_plan
+          delete result.scene_micro_actions
+        } else check(result.week_plan?.length === 3 && result.scene_micro_actions?.length === 3,
+          '这份练习安排还没写完整。', 502)
+        for (const field of ['style_tag', 'key_moment', 'mechanism_explain', 'direction_advice']) {
+          check(typeof result[field] === 'string' && result[field].length <= 5000, '这份分析还没写完整。', 502)
+        }
+        if (selected !== 'single') {
+          for (const stage of result.week_plan) {
+            check(typeof stage.title === 'string' && typeof stage.days === 'string' &&
+              typeof stage.action === 'string', '这份练习安排还没写完整。', 502)
+          }
+          for (const action of result.scene_micro_actions) {
+            check(['工作', '学习', '日常'].includes(action.scene) && typeof action.action === 'string',
+              '这份小动作还没写完整。', 502)
+          }
+        }
+        return { ...result, fallback: false }
+      } catch {
+        return local()
+      }
+    }
+    if (pathname === 'ai/endurance-check' && method === 'POST') {
+      const input = await body(req)
+      check(Array.isArray(input.keyConditions) && Array.isArray(input.keywords), '请提交文章内容和复述记录。')
+      const local = () => ({ ...evaluateRecall(input), fallback: true })
+      const db = await store(value => value, false)
+      const estimate = 2
+      if (!env.OPENAI_API_KEY || db.config.simulateCap ||
+          dailyUsage(db, now).spentCents + estimate > Math.min(capCents(env), Math.round(db.config.dailyBudgetCny * 100))) return local()
+      if (!await reserveAi(db, estimate)) return local()
+      try {
+        const result = await aiRequest(input, db.config.prompts.endurance)
+        check(['caught_well', 'missed_condition', 'next_cue'].every(key => typeof result[key] === 'string'),
+          '复述反馈还没写完整。', 502)
+        return { ...result, fallback: false }
+      } catch {
+        return local()
+      }
+    }
+    if (pathname === 'ai/weekly-review' && method === 'POST') {
+      const input = await body(req)
+      check(Array.isArray(input.days), '请提交最近七天的练习记录。')
+      const days = input.days.slice(-7)
+      const local = () => ({ ...reviewWeek(days), fallback: true })
+      const db = await store(value => value, false)
+      const estimate = 3
+      if (!env.OPENAI_API_KEY || db.config.simulateCap ||
+          dailyUsage(db, now).spentCents + estimate > Math.min(capCents(env), Math.round(db.config.dailyBudgetCny * 100))) return local()
+      if (!await reserveAi(db, estimate)) return local()
+      try {
+        const result = await aiRequest(input, db.config.prompts.weeklyReview)
+        check(typeof result.highlight === 'string' && typeof result.next_tweak === 'string',
+          '这份每周小结还没写完整。', 502)
+        return { ...result, fallback: false }
+      } catch {
+        return local()
+      }
+    }
+    check(false, '没有找到这个接口。', 404)
+  }
+
+  return async function handle(req, res) {
+    try {
+      const url = new URL(req.url, 'http://' + req.headers.host)
+      const origin = req.headers.origin
+      if (origin) {
+        const local = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
+        if (!allowed.has(origin) && !local) {
+          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' })
+          res.end(JSON.stringify({ message: '这个网页地址不在允许列表里。' }))
+          return
+        }
+        res.setHeader('Access-Control-Allow-Origin', origin)
+        res.setHeader('Access-Control-Allow-Credentials', 'true')
+        res.setHeader('Vary', 'Origin')
+      }
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, {
+          'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type, X-Guest-Id, Authorization',
+          'Access-Control-Max-Age': '600',
+        })
+        res.end()
+        return
+      }
+      const result = await route(req, res, url)
+      if (url.pathname === '/api/v3/pay/webhook/aggregator') {
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' })
+        if (!res.writableEnded) res.end('success')
+        return
+      }
+      if (url.pathname === '/api/v3/pay/webhook/wechat') {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
+        if (!res.writableEnded) res.end(JSON.stringify({ code: 'SUCCESS', message: '成功' }))
+        return
+      }
+      if (!res.headersSent) {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
+      }
+      if (!res.writableEnded) res.end(JSON.stringify(result ?? {}))
+    } catch (error) {
+      if (req.url === '/api/v3/pay/webhook/wechat' && !res.headersSent) {
+        res.writeHead(error.status ? 400 : 500, { 'Content-Type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ code: 'FAIL', message: error.status ? '通知未通过核对' : '服务暂时无法处理' }))
+        return
+      }
+      if (!res.headersSent) res.writeHead(error.status || 400, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
+      if (!res.writableEnded) res.end(JSON.stringify({ message: error.status ? error.message : '请求没完成，请稍后重试。' }))
+    }
+  }
+}
+
+export async function handleV3(req, res, options) {
+  const handler = options?.handler ?? createV3Handler(options ?? {})
+  await handler(req, res)
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await loadEnvFile(new URL('../.env', import.meta.url))
+  const { createServer } = await import('node:http')
+  const handler = createV3Handler()
+  const server = createServer((req, res) => {
+    if (!req.url.startsWith('/api/v3/')) {
+      res.writeHead(404).end('没有找到这个页面。')
+      return
+    }
+    void handler(req, res)
+  })
+  server.listen(Number(process.env.PORT || 8787), process.env.HOST || '0.0.0.0')
+}
