@@ -1,5 +1,6 @@
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
+import { get } from 'node:http'
 import { once } from 'node:events'
 import { createCipheriv, generateKeyPairSync, sign, verify } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -326,4 +327,58 @@ test('微信支付用原始报文验签，解密后核对商户和金额，再�
   assert.equal((await fetch(url, { method: 'POST', body: raw + ' ', headers })).status, 400)
   assert.ok((await fetch(url, { method: 'POST', body: raw, headers })).ok)
   assert.equal((await call('orders/' + order.id)).status, 'paid')
+})
+
+test('免费内测用已保存的六项记录生成周报，补齐任务编号并复用报告', async t => {
+  const payloads: unknown[] = []
+  const request = async (_url: string, init: RequestInit) => {
+    payloads.push(JSON.parse(JSON.parse(String(init.body)).messages[1].content))
+    const report = {
+      style_tag: '稳健', key_moment: '等灯亮', mechanism_explain: '留意提示', direction_advice: '放慢节奏',
+      week_plan: [undefined, '等灯亮', '无效'].map(task => ({ task, title: '练习', days: '两天', action: '试一轮' })),
+      scene_micro_actions: ['工作', '学习', '日常'].map(scene => ({ scene, action: '暂停片刻' })),
+    }
+    return Response.json({ choices: [{ message: { content: JSON.stringify(report) } }] })
+  }
+  const { call } = await start(t, { request }, { BETA_SKIP_PAYWALL: 'true', OPENAI_API_KEY: '测试' })
+  const { account } = await call('session')
+  assert.equal(account.orders[0].id, 'order_beta_free')
+  assert.equal(account.orders[0].paidCents, 0)
+  assert.ok(account.orders[0].expiresAt > Date.now())
+  const ids = ['sart', 'flanker', 'search', 'two_back', 'switch', 'pvt']
+  const record = {
+    ...session, preSurvey: { sleep: '一般' }, focusLosses: 2,
+    results: ids.map(id => ({
+      ...session.results[0], id, metrics: { rt: 350 },
+      conditions: [{ label: '提示', hits: 7, errors: 2, timeouts: 0 }],
+    })),
+  }
+  const saved = await call('assessments', { sessions: [record] })
+  const input = { sessionId: session.id, tier: 'single' }
+  const report = await call('reports', input)
+  assert.equal(report.fallback, false)
+  assert.equal(report.week_plan[1].task, 'pvt')
+  for (const stage of report.week_plan) assert.ok(ids.includes(stage.task))
+  assert.deepEqual(await call('ai/analyze', input), report)
+  const registered = await call('auth/register', login)
+  assert.equal(registered.account.orders[0].id, 'order_beta_free')
+  assert.deepEqual(await call('reports', input), report)
+  assert.deepEqual(payloads, [{ session: saved.account.assessments[0], validTaskIds: ids }])
+})
+
+test('公网内测允许同主机访问带参数的首页和接口，默认拒绝外部主机首页', async t => {
+  const host = 'demo.trycloudflare.com'
+  for (const enabled of [false, true]) {
+    const { base } = await start(t, {}, { PUBLIC_BETA: String(enabled) })
+    function visit(path: string, origin = 'https://' + host) {
+      const req = get(new URL(path, base), { headers: { Host: host, Origin: origin } })
+      return once(req, 'response').then(([res]) => {
+        res.resume()
+        return res.statusCode
+      })
+    }
+    assert.equal(await visit('/?mode=miniapp'), enabled ? 200 : 403)
+    assert.equal(await visit('health'), enabled ? 200 : 403)
+    assert.equal(await visit('health', 'https://example.org'), 403)
+  }
 })

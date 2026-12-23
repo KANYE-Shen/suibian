@@ -5,7 +5,7 @@ import { createAggregatorOrder, createWechatOrder, getPaymentStatus, verifyAggre
 import { applyRule, check, createStore, dailyUsage, grant, number, publicConfig, saveAssessments, saveStudy, string, updateConfig, updateLesson, accountById, adminState } from './v3Store.mjs'
 import {
   activePass, createAccount, dayMs, evaluateRecall, generateGroundedAiReport, mergeGuest,
-  payDemoOrder, quotePlan, redeem, reportTier, reviewWeek, signIn,
+  payDemoOrder, quotePlan, redeem, reportTier, reviewWeek, signIn, titles,
 } from './v3Rules.mjs'
 
 const capCents = env => Math.round(Math.max(0, Number(env.DAILY_AI_BUDGET_CNY ?? 50) || 0) * 100)
@@ -64,6 +64,25 @@ export function createV3Handler(options = {}) {
   const env = options.env ?? process.env
   const file = options.dataFile ?? options.storeFile ?? env.V3_DATA_FILE ?? fileURLToPath(new URL('./data/v3-store.json', import.meta.url))
   const store = createStore(file, Math.min(Number(env.DAILY_AI_BUDGET_CNY ?? 50) || 50, Number.MAX_SAFE_INTEGER))
+  const betaFree = env.BETA_SKIP_PAYWALL === 'true'
+  const pendingReports = new Map()
+
+  function ensureBetaPass(account, now) {
+    if (!betaFree || activePass(account, now)) return account
+    const pass = {
+      id: 'order_beta_free', planId: 'weekly', sessionId: 'beta', provider: 'aggregator',
+      paidCents: 0, paidAt: now - 1000, expiresAt: now + 30 * dayMs,
+    }
+    return { ...account, orders: [...account.orders, pass] }
+  }
+
+  // 赠卡只在内测期间参与额度判断，不写入正式订单。
+  function saveWithPass(record, now, save) {
+    const account = ensureBetaPass(record.account, now)
+    const updated = save(account)
+    record.account = account === record.account ? updated : { ...updated, orders: record.account.orders }
+  }
+
   const maxRegistrations = options.registrationLimit ?? 5
   const cors = (env.CORS_ORIGINS ?? '').split(',').map(value => value.trim()).filter(Boolean)
   const allowed = new Set(cors.length ? cors : [
@@ -102,6 +121,44 @@ export function createV3Handler(options = {}) {
     const result = JSON.parse(data.choices?.[0]?.message?.content ?? 'null')
     check(result && typeof result === 'object' && !Array.isArray(result), '大模型返回内容不完整。', 502)
     return result
+  }
+
+  async function generateReport(db, session, selected, now) {
+    const local = () => ({ ...generateGroundedAiReport(session, selected), fallback: true })
+    const estimate = 5
+    const limit = Math.min(capCents(env), Math.round(db.config.dailyBudgetCny * 100))
+    if (!env.OPENAI_API_KEY || db.config.simulateCap || dailyUsage(db, now).spentCents + estimate > limit) return local()
+    if (!await reserveAi(db, estimate)) return local()
+    try {
+      const aiPayload = {
+        session,
+        validTaskIds: session.draw?.length ? session.draw : session.results.map(row => row.id),
+      }
+      const result = await aiRequest(aiPayload, db.config.prompts[selected])
+      if (selected === 'single') {
+        delete result.week_plan
+        delete result.scene_micro_actions
+      } else check(result.week_plan?.length === 3 && result.scene_micro_actions?.length === 3,
+        '这份练习安排还没写完整。', 502)
+      for (const field of ['style_tag', 'key_moment', 'mechanism_explain', 'direction_advice']) {
+        check(typeof result[field] === 'string' && result[field].length <= 5000, '这份分析还没写完整。', 502)
+      }
+      if (selected !== 'single') {
+        const ids = session.results.map(row => row.id)
+        for (const [index, stage] of result.week_plan.entries()) {
+          stage.task = ids.find(id => id === stage.task || titles[id] === stage.task) ?? ids[index % ids.length]
+          check(typeof stage.title === 'string' && typeof stage.days === 'string' &&
+            typeof stage.action === 'string', '这份练习安排还没写完整。', 502)
+        }
+        for (const action of result.scene_micro_actions) {
+          check(['工作', '学习', '日常'].includes(action.scene) && typeof action.action === 'string',
+            '这份小动作还没写完整。', 502)
+        }
+      }
+      return { ...result, fallback: false }
+    } catch {
+      return local()
+    }
   }
 
   async function body(req) {
@@ -161,7 +218,8 @@ export function createV3Handler(options = {}) {
 
     if (pathname === 'health' && method === 'GET') {
       return {
-        ok: true, mode: 'live', paymentStatus: getPaymentStatus(env),
+        ok: true, mode: 'live', betaSkipPaywall: betaFree, aiConfigured: Boolean(env.OPENAI_API_KEY),
+        paymentStatus: getPaymentStatus(env),
         dailyAiCapCny: Math.min(capCents(env) / 100, await store(db => db.config.dailyBudgetCny, false)),
       }
     }
@@ -297,6 +355,12 @@ export function createV3Handler(options = {}) {
         const id = saved.account.id
         const guestRecord = db.guests[guest.id]
         if (guestRecord && guest.id.startsWith('guest_') && !saved.account.mergedGuests.includes(guest.id)) {
+          for (const assessment of guestRecord.account.assessments) {
+            for (const tier of ['single', 'weekly']) {
+              const cached = db.aiReports?.[`${assessment.id}:${tier}`]
+              if (cached?.accountId === guest.id) cached.accountId = id
+            }
+          }
           saved.account = mergeGuest(saved.account, guestRecord.account)
           db.guests[guest.id] = {
             account: createAccount(guest.id), banned: false, createdAt: guestRecord.createdAt, mergedTo: id,
@@ -337,7 +401,7 @@ export function createV3Handler(options = {}) {
       return store(db => {
         const record = db.users[guest.id] ?? db.guests[guest.id]
         check(record && !record.banned, '请重新打开账号记录。', 401)
-        record.account = saveAssessments(db, record.account, input, now)
+        saveWithPass(record, now, account => saveAssessments(db, account, input, now))
         return { account: record.account, weeklyPriceCents: db.config.prices.weeklyCents }
       })
     }
@@ -354,7 +418,8 @@ export function createV3Handler(options = {}) {
       return store(db => {
         const record = db.users[guest.id] ?? db.guests[guest.id]
         check(record, '请重新打开账号记录。', 401)
-        record.account = saveStudy(db, record.account, pathname === 'study' ? { study: input.study ?? input } : input, now)
+        const data = pathname === 'study' ? { study: input.study ?? input } : input
+        saveWithPass(record, now, account => saveStudy(db, account, data, now))
         return { account: record.account }
       })
     }
@@ -535,38 +600,27 @@ export function createV3Handler(options = {}) {
       check(record, '请重新打开账号记录。', 401)
       const session = record.account.assessments.find(item => item.id === input.sessionId)
       check(session, '没有找到这次测试记录。', 404)
-      const tier = reportTier(record.account, session.id, now)
+      const account = ensureBetaPass(record.account, now)
+      const tier = betaFree ? 'weekly' : reportTier(account, session.id, now)
       check(tier !== 'free', '先选择单次分析或周卡。', 403)
       const selected = tier === 'single' ? 'single' : 'weekly'
-      const local = () => ({ ...generateGroundedAiReport(session, selected), fallback: true })
-      const estimate = 5
-      const limit = Math.min(capCents(env), Math.round(db.config.dailyBudgetCny * 100))
-      if (!env.OPENAI_API_KEY || db.config.simulateCap || dailyUsage(db, now).spentCents + estimate > limit) return local()
-      if (!await reserveAi(db, estimate)) return local()
-      try {
-        const result = await aiRequest(input, db.config.prompts[selected])
-        if (selected === 'single') {
-          delete result.week_plan
-          delete result.scene_micro_actions
-        } else check(result.week_plan?.length === 3 && result.scene_micro_actions?.length === 3,
-          '这份练习安排还没写完整。', 502)
-        for (const field of ['style_tag', 'key_moment', 'mechanism_explain', 'direction_advice']) {
-          check(typeof result[field] === 'string' && result[field].length <= 5000, '这份分析还没写完整。', 502)
+      const key = `${session.id}:${selected}`
+      // 测试编号由客户端提供，必须同时核对报告归属。
+      const cached = db.aiReports?.[key]
+      if (cached?.accountId === account.id) return cached.report
+      const pendingKey = `${account.id}:${key}`
+      if (pendingReports.has(pendingKey)) return pendingReports.get(pendingKey)
+      const task = generateReport(db, session, selected, now).then(async report => {
+        if (!report.fallback) {
+          await store(draft => {
+            draft.aiReports ??= {}
+            draft.aiReports[key] = { accountId: account.id, report }
+          })
         }
-        if (selected !== 'single') {
-          for (const stage of result.week_plan) {
-            check(typeof stage.title === 'string' && typeof stage.days === 'string' &&
-              typeof stage.action === 'string', '这份练习安排还没写完整。', 502)
-          }
-          for (const action of result.scene_micro_actions) {
-            check(['工作', '学习', '日常'].includes(action.scene) && typeof action.action === 'string',
-              '这份小动作还没写完整。', 502)
-          }
-        }
-        return { ...result, fallback: false }
-      } catch {
-        return local()
-      }
+        return report
+      }).finally(() => pendingReports.delete(pendingKey))
+      pendingReports.set(pendingKey, task)
+      return task
     }
     if (pathname === 'ai/endurance-check' && method === 'POST') {
       const input = await body(req)
@@ -614,7 +668,8 @@ export function createV3Handler(options = {}) {
       const origin = req.headers.origin
       if (origin) {
         const local = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
-        if (!allowed.has(origin) && !local) {
+        const sameHost = env.PUBLIC_BETA === 'true' && URL.canParse(origin) && new URL(origin).host === req.headers.host
+        if (!allowed.has(origin) && !local && !sameHost) {
           res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' })
           res.end(JSON.stringify({ message: '这个网页地址不在允许列表里。' }))
           return
@@ -633,6 +688,9 @@ export function createV3Handler(options = {}) {
         return
       }
       const result = await route(req, res, url)
+      if (betaFree && result?.account && !url.pathname.startsWith('/api/v3/admin/')) {
+        result.account = ensureBetaPass(result.account, Date.now())
+      }
       if (url.pathname === '/api/v3/pay/webhook/aggregator') {
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' })
         if (!res.writableEnded) res.end('success')

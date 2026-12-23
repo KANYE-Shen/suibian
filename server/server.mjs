@@ -13,6 +13,7 @@ const rulesFile=new URL('../src/reportRules.ts',import.meta.url)
 export function app({html,apiKey,model,request,v3={}}){
   let inFlight=0
   const v3Env={...process.env,...v3.env}
+  const publicBeta = v3Env.PUBLIC_BETA === 'true'
   const v3Handler=createV3Handler({...v3,env:v3Env,request:v3.request??request??fetch})
   return createServer(async(req,res)=>{
     res.setHeader('Cache-Control','no-store')
@@ -25,10 +26,11 @@ export function app({html,apiKey,model,request,v3={}}){
     if(req.url?.startsWith('/api/v3/')){
       const originHeader=req.headers.origin
       const configured=(v3Env.CORS_ORIGINS||'').split(',').map(value=>value.trim()).filter(Boolean)
-  const allowed=configured.length?configured.includes(originHeader):[
+      const allowed=configured.length?configured.includes(originHeader):[
         'https://kanye-shen.github.io','http://localhost','http://127.0.0.1','http://[::1]',
       ].some(value=>originHeader===value||originHeader?.startsWith(value+':'))
-      if(originHeader&&!allowed)return reply(403,{message:'这个网页地址不在允许列表里。'})
+      const sameHost = publicBeta && URL.canParse(originHeader) && new URL(originHeader).host === req.headers.host
+      if(originHeader&&!allowed&&!sameHost)return reply(403,{message:'这个网页地址不在允许列表里。'})
       if(originHeader){
         res.setHeader('Access-Control-Allow-Origin',originHeader)
         res.setHeader('Access-Control-Allow-Credentials','true')
@@ -43,6 +45,21 @@ export function app({html,apiKey,model,request,v3={}}){
         return res.end()
       }
       return v3Handler(req,res)
+    }
+    if (publicBeta && (req.method === 'GET' || req.method === 'HEAD')) {
+      if (!URL.canParse(req.url || '/', 'http://localhost')) return reply(400, { error: 'url' })
+      const pathname = new URL(req.url || '/', 'http://localhost').pathname
+      const page = pathname === '/' || pathname === '/index.html'
+      if (page || pathname === '/invite-recovery.json') {
+        const file = page ? pageFile : new URL('../invite-recovery.json', import.meta.url)
+        const content = (page ? html : undefined) ?? await readFile(file).catch(() => null)
+        if (!content) return reply(503, { error: 'offline' })
+        res.writeHead(200, {
+          'Content-Type': page ? 'text/html; charset=utf-8' : 'application/json; charset=utf-8',
+          'Content-Length': Buffer.byteLength(content),
+        })
+        return res.end(req.method === 'HEAD' ? undefined : content)
+      }
     }
     const origin='http://127.0.0.1:'+req.socket.localPort
     if(req.headers.host!==origin.slice(7))return reply(403,{error:'origin'})
