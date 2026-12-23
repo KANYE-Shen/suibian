@@ -1,12 +1,17 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Download, Share2, ShoppingBag, UserRound, X, ArrowRight, Coins, ClipboardList, Dumbbell, FileText, LockKeyhole } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import {
-  activePass, createAccount, dailyAccess, localDay, money, payDemoOrder, plans, quotePlan,
-  type PlanId, type Profile, type Pack,
+  ArrowRight, CircleHelp, ClipboardList, Download, FileChartColumn,
+  LockKeyhole, LogOut, Shield, Sprout, Sun, UserRound,
+} from 'lucide-react'
+import { Brand } from './ui.tsx'
+import { AnimatedPresenceSheet, CursorAura, SkeletonBlock } from './v3MotionUI.tsx'
+import {
+  activePass, createAccount, dailyAccess, localDay, money, payDemoOrder, plans, quotePlan, shop,
+  type PlanId, type Profile, type Pack, type Skin,
 } from './commerce.ts'
 import { ApiClient, safeLink, type Cashier } from './apiClient.ts'
 import { BeanShopModal } from './BeanShopModal.tsx'
-import { instructions, V3Assessment, V3SingleTaskTraining } from './V3Assessment.tsx'
+import { V3Assessment, V3SingleTaskTraining } from './V3Assessment.tsx'
 import { V3ReportView } from './V3ReportView.tsx'
 import { V3TrainingView } from './V3TrainingView.tsx'
 import { titles, generateTrials, type TaskId } from './v3Tasks.ts'
@@ -30,11 +35,116 @@ declare global {
   }
 }
 
+const shellStyles = `
+  .topbar .top-inner:has(nav[aria-label="主要页面"]) {
+    width: min(1080px, calc(100% - 48px));
+    column-gap: 12px;
+  }
+
+  .topbar .top-inner:has(.admin-badge) nav button {
+    min-width: 0;
+    padding-inline: clamp(8px, 1vw, 14px);
+  }
+
+  #app > footer.wrap.between {
+    justify-content: center;
+    padding: 24px 0 72px;
+    text-align: center;
+  }
+
+  #app > footer .access:not(.exit-admin) {
+    position: fixed;
+    right: 18px;
+    bottom: 18px;
+    width: 40px;
+    height: 40px;
+    min-height: 40px;
+    border-radius: 50%;
+    z-index: 5;
+  }
+
+  #app > footer .exit-admin {
+    margin: 0;
+  }
+
+  .v3-view-toggle.border-trace {
+    position: fixed;
+    left: 18px;
+    bottom: 18px;
+    z-index: 5;
+    min-height: 40px;
+    padding: 0 16px;
+    border-radius: 999px;
+    background: var(--base);
+    box-shadow: var(--near);
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  .v3-view-toggle:active {
+    box-shadow: var(--pressed);
+  }
+
+  .v3-sheet-card.v3-help-sheet {
+    display: grid;
+    gap: 16px;
+    width: min(100%, 520px);
+  }
+
+  @media (min-width: 761px) and (max-width: 860px) {
+    .topbar .top-inner nav button {
+      padding-inline: 6px;
+    }
+
+    .topbar .top-inner:has(.admin-badge) .identity {
+      flex-direction: column;
+      align-items: start;
+    }
+
+    .topbar .top-inner:has(.admin-badge) .brand svg {
+      width: 94px;
+    }
+  }
+
+  @media (min-width: 761px) and (max-width: 1000px) {
+    .topbar .top-inner:has(.admin-badge) nav svg {
+      display: none;
+    }
+
+    .topbar .top-inner:has(.admin-badge) .identity {
+      gap: 6px;
+    }
+  }
+
+  @media (max-width: 760px) {
+    .topbar .top-inner:has(nav[aria-label="主要页面"]) {
+      width: calc(100% - 28px);
+      column-gap: 4px;
+    }
+
+    .topbar .top-inner:has(.admin-badge) nav button {
+      padding-inline: 5px;
+      font-size: 14px;
+    }
+
+    .topbar .top-inner:has(.admin-badge) nav svg,
+    .v3-view-toggle > span {
+      display: none;
+    }
+
+    .v3-view-toggle.border-trace {
+      width: 40px;
+      padding: 0;
+    }
+  }
+`
+
 function useApi() {
-  const api = useMemo(() => new ApiClient(), [])
+  const [api, setApi] = useState(() => new ApiClient())
   const [, render] = useState(0)
   const [error, setError] = useState('')
   useEffect(() => {
+    if (api.mode !== 'loading') return
     let active = true
     api.connect().then(() => active && render(n => n + 1)).catch(reason => {
       if (active) setError(reason instanceof Error ? reason.message : '连接没成功，请刷新再试。')
@@ -42,13 +152,14 @@ function useApi() {
     return () => { active = false }
   }, [api])
   async function configureBase(value: string) {
-    setError('')
+    const previous = localStorage.getItem('suibian.apiBase')
+    const next = new ApiClient()
     try {
-      await api.setApiBase(value)
-      render(n => n + 1)
+      await next.setApiBase(value)
+      setApi(next)
     } catch (reason) {
-      const message = reason instanceof Error ? reason.message : '连接没成功，请检查地址。'
-      setError(message)
+      if (previous === null) localStorage.removeItem('suibian.apiBase')
+      else localStorage.setItem('suibian.apiBase', previous)
       throw reason
     }
   }
@@ -132,33 +243,31 @@ function ShareSheet({ api, session, close, done }: {
     }
   }
   return (
-    <div className="v3-sheet-scrim" onMouseDown={e => e.target === e.currentTarget && close()}>
-      <section className="v3-share-sheet" role="dialog" aria-modal="true" aria-label="专注分享卡">
-        <header><h2>顺手勾两项，领你的专注分享长图</h2><button aria-label="关闭" onClick={close}><X /></button></header>
-        <p>选填，不填也可以直接跳过。</p>
-        <label>年龄段
-          <select value={age} onChange={e => setAge(e.target.value)}>
-            <option value="">不填写</option>
-            {['18岁以下', '18-24岁学生', '25-32岁上班族', '33-45岁', '45岁以上'].map(x => <option key={x}>{x}</option>)}
-          </select>
-        </label>
-        <label>平时身份
-          <select value={role} onChange={e => setRole(e.target.value)}>
-            <option value="">不填写</option>
-            {['上班族', '考研考公备考', '在校学生', '自由职业', '家长带练'].map(x => <option key={x}>{x}</option>)}
-          </select>
-        </label>
-        <label>MBTI（选填）
-          <select value={mbti} onChange={e => setMbti(e.target.value)}>
-            <option value="">不填写</option>
-            {'ISTJ ISFJ INFJ INTJ ISTP ISFP INFP INTP ESTP ESFP ENFP ENTP ESTJ ESFJ ENFJ ENTJ'.split(' ').map(x => <option key={x}>{x}</option>)}
-          </select>
-        </label>
-        {message && <p role="alert">{message}</p>}
-        <button className="v3-primary" disabled={busy || (!age && !role)} onClick={save}>做好分享卡并下载</button>
-        <button className="v3-link" onClick={close}>先跳过</button>
-      </section>
-    </div>
+    <AnimatedPresenceSheet open onClose={close} label="专注分享卡" className="v3-share-sheet">
+      <header><h2>顺手勾两项，领你的专注分享长图</h2></header>
+      <p>选填，不填也可以直接跳过。</p>
+      <label>年龄段
+        <select value={age} onChange={e => setAge(e.target.value)}>
+          <option value="">不填写</option>
+          {['18岁以下', '18-24岁学生', '25-32岁上班族', '33-45岁', '45岁以上'].map(x => <option key={x}>{x}</option>)}
+        </select>
+      </label>
+      <label>平时身份
+        <select value={role} onChange={e => setRole(e.target.value)}>
+          <option value="">不填写</option>
+          {['上班族', '考研考公备考', '在校学生', '自由职业', '家长带练'].map(x => <option key={x}>{x}</option>)}
+        </select>
+      </label>
+      <label>MBTI（选填）
+        <select value={mbti} onChange={e => setMbti(e.target.value)}>
+          <option value="">不填写</option>
+          {'ISTJ ISFJ INFJ INTJ ISTP ISFP INFP INTP ESTP ESFP ENFP ENTP ESTJ ESFJ ENFJ ENTJ'.split(' ').map(x => <option key={x}>{x}</option>)}
+        </select>
+      </label>
+      {message && <p role="alert">{message}</p>}
+      <button className="v3-primary" disabled={busy || (!age && !role)} onClick={save}>做好分享卡并下载</button>
+      <button className="v3-link" onClick={close}>先跳过</button>
+    </AnimatedPresenceSheet>
   )
 }
 
@@ -182,7 +291,6 @@ function LoginSheet({ api, close, changed }: {
     try {
       await api.login(data)
       changed()
-      close()
     } catch (reason) {
       setMessage(reason instanceof Error ? reason.message : '登录没成功，请再试一次。')
     } finally {
@@ -190,35 +298,33 @@ function LoginSheet({ api, close, changed }: {
     }
   }
   return (
-    <div className="v3-sheet-scrim" onMouseDown={e => e.target === e.currentTarget && close()}>
-      <section className="v3-login-sheet" role="dialog" aria-modal="true" aria-label="登录并保存记录">
-        <header><h2><UserRound />先保存这次记录</h2><button aria-label="关闭" onClick={close}><X /></button></header>
-        <p>测过的题、订单和能量豆会一起带到账号里。</p>
-        {mode === 'choose' ? (
-          <>
-            <button className="v3-primary" disabled={busy} onClick={() => login({ method: 'wechat' })}>
-              {api.mode === 'demo' ? '微信快捷登录（演示）' : '微信一键快捷登录'}
-            </button>
-            <button onClick={() => setMode('login')}>已有账号登录</button>
-            <button onClick={() => setMode('register')}>创建新账号</button>
-            {api.mode === 'demo' && <button className="v3-link" onClick={close}>暂不绑号，先在本机体验</button>}
-          </>
-        ) : (
-          <form onSubmit={e => {
-            e.preventDefault()
-            login({ method: 'password', username: name.trim(), password, action: mode })
-          }}>
-            <label>用户名<input required minLength={2} autoComplete="username" value={name} onChange={e => setName(e.target.value)} /></label>
-            <label>密码<input required minLength={8} autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} /></label>
-            <button className="v3-primary" disabled={busy}>{mode === 'register' ? '创建账号并带走本机记录' : '登录并带走本机记录'}</button>
-            <button type="button" className="v3-link" onClick={() => setMode(mode === 'login' ? 'register' : 'login')}>
-              {mode === 'login' ? '第一次来？创建账号' : '已经有账号？去登录'}
-            </button>
-          </form>
-        )}
-        {message && <p role="alert">{message}</p>}
-      </section>
-    </div>
+    <AnimatedPresenceSheet open onClose={close} label="登录并保存记录" className="v3-login-sheet">
+      <header><h2><UserRound />先保存这次记录</h2></header>
+      <p>测过的题、订单和能量豆会一起带到账号里。</p>
+      {mode === 'choose' ? (
+        <>
+          <button className="v3-primary" disabled={busy} onClick={() => login({ method: 'wechat' })}>
+            {api.mode === 'demo' ? '微信快捷登录（演示）' : '微信一键快捷登录'}
+          </button>
+          <button onClick={() => setMode('login')}>已有账号登录</button>
+          <button onClick={() => setMode('register')}>创建新账号</button>
+          {api.mode === 'demo' && <button className="v3-link" onClick={close}>暂不绑号，先在本机体验</button>}
+        </>
+      ) : (
+        <form onSubmit={e => {
+          e.preventDefault()
+          login({ method: 'password', username: name.trim(), password, action: mode })
+        }}>
+          <label>用户名<input required minLength={2} autoComplete="username" value={name} onChange={e => setName(e.target.value)} /></label>
+          <label>密码<input required type="password" minLength={8} autoComplete={mode === 'register' ? 'new-password' : 'current-password'} value={password} onChange={e => setPassword(e.target.value)} /></label>
+          <button className="v3-primary" disabled={busy}>{mode === 'register' ? '创建账号并带走本机记录' : '登录并带走本机记录'}</button>
+          <button type="button" className="v3-link" onClick={() => setMode(mode === 'login' ? 'register' : 'login')}>
+            {mode === 'login' ? '第一次来？创建账号' : '已经有账号？去登录'}
+          </button>
+        </form>
+      )}
+      {message && <p role="alert">{message}</p>}
+    </AnimatedPresenceSheet>
   )
 }
 
@@ -266,26 +372,27 @@ function CheckoutSheet({ api, order, close, paid }: {
     }
   }
   return (
-    <div className="v3-sheet-scrim">
-      <section className="v3-login-sheet" role="dialog" aria-modal="true" aria-label="确认付款">
-        <header><h2>确认这笔订单</h2><button aria-label="关闭" onClick={close}><X /></button></header>
-        <p>{order.planId === 'single' ? '解锁本次详细分析' : plans[order.planId].name}</p>
-        <strong>{money(order.amountCents)}</strong>
-        <p>支付方式：{order.provider === 'wechat_official' ? '微信官方支付' : '虎皮椒 / PayJS 聚合支付'}</p>
-        {order.qrImage && <img className="v3-qr" src={order.qrImage} alt="收银台付款码" />}
-        <button className="v3-primary" onClick={openPayment}>
-          {order.demo || order.mode === 'mock' ? '打开模拟收银台' : '打开微信收银台'}
-        </button>
-        <button disabled={polling} onClick={confirm}>{polling ? '正在查询…' : '我已完成付款，查看结果'}</button>
-        {message && <p role="status">{message}</p>}
-      </section>
-    </div>
+    <AnimatedPresenceSheet open onClose={close} label="确认付款" className="v3-login-sheet">
+      <header><h2>确认这笔订单</h2></header>
+      <p>{order.planId === 'single' ? '解锁本次详细分析' : plans[order.planId].name}</p>
+      <strong>{money(order.amountCents)}</strong>
+      <p>支付方式：{order.provider === 'wechat_official' ? '微信官方支付' : '虎皮椒 / PayJS 聚合支付'}</p>
+      {order.qrImage && <img className="v3-qr" src={order.qrImage} alt="收银台付款码" />}
+      <button className="v3-primary" onClick={openPayment}>
+        {order.demo || order.mode === 'mock' ? '打开模拟收银台' : '打开微信收银台'}
+      </button>
+      <button disabled={polling} onClick={confirm}>{polling ? '正在查询…' : '我已完成付款，查看结果'}</button>
+      {message && <p role="status">{message}</p>}
+    </AnimatedPresenceSheet>
   )
 }
 
 export function V3App() {
   const { api, ready, error, refresh, configureBase } = useApi()
   const [sessionId, setSessionId] = useState('')
+  const [helpOpen, setHelpOpen] = useState(false)
+  const [mist, setMist] = useState(() => localStorage.getItem('suibian.theme') === 'mist')
+  const [changingSkin, setChangingSkin] = useState(false)
   const [shopOpen, setShopOpen] = useState(false)
   const [loginOpen, setLoginOpen] = useState(false)
   const [checkout, setCheckout] = useState<Cashier>()
@@ -299,7 +406,9 @@ export function V3App() {
   const [clock, setClock] = useState(Date.now())
   const [showSaved, setShowSaved] = useState(true)
   const [tab, setTab] = useState<'assessment' | 'training' | 'report' | 'admin'>('assessment')
-  const [adminUnlocked, setAdminUnlocked] = useState(() => sessionStorage.getItem('suibian.v3.adminUnlocked') === '1')
+  const [adminSession, setAdminSession] = useState(() => sessionStorage.getItem('suibian.v3.adminUnlocked') === '1')
+  const adminUnlocked = adminSession && (api.mode === 'demo' || api.adminAuthenticated)
+  const [adminBusy, setAdminBusy] = useState(false)
   const [adminGate, setAdminGate] = useState(false)
   const [adminName, setAdminName] = useState('admin')
   const [adminPassword, setAdminPassword] = useState('')
@@ -328,15 +437,18 @@ export function V3App() {
     else delete document.documentElement.dataset.miniapp
     document.documentElement.dataset.inputMethod = miniApp ? 'touch' : 'keyboard'
   }, [miniApp])
+  const theme = api.account.theme === 'cream' && mist ? 'mist' : api.account.theme
+  const nextTheme = theme === 'mist' ? 'cream' : 'mist'
+  const nextThemeName = nextTheme === 'mist' ? '浅灰蓝' : '浅米黄'
   useEffect(() => {
-    document.documentElement.dataset.theme = api.account.theme
-  }, [api.account.theme, ready])
+    if (ready) document.documentElement.dataset.theme = theme
+  }, [theme, ready])
   useEffect(() => {
-    if (!ready || api.mode !== 'live' || api.adminAuthenticated || !adminUnlocked) return
+    if (!ready || !adminSession || adminUnlocked) return
     sessionStorage.removeItem('suibian.v3.adminUnlocked')
-    setAdminUnlocked(false)
+    setAdminSession(false)
     if (tab === 'admin') setTab('assessment')
-  }, [api, api.mode, api.adminAuthenticated, ready, adminUnlocked, tab])
+  }, [ready, adminSession, adminUnlocked, tab])
   useEffect(() => {
     if (api.mode !== 'live' || !loggedIn || !ready) return
     const raw = sessionStorage.getItem('suibian.v3.resumeCheckout')
@@ -370,16 +482,13 @@ export function V3App() {
   const loggedIn = !api.account.id.startsWith('guest_')
   const tools = (
     <div className="v3-account-tools">
-      <button title="查看签到和兑换" aria-label="查看专注能量豆" onClick={() => setShopOpen(true)}>
-        <ShoppingBag />{api.account.beans} 豆
-      </button>
       <button title="登录保存记录" onClick={() => setLoginOpen(true)}>
         <UserRound />{loggedIn ? api.account.name : '登录保存记录'}
       </button>
     </div>
   )
   if (error) return <main className="v3 v3-fault"><h1>暂时连不上账号记录</h1><p>{error}</p><button onClick={() => location.reload()}>重新打开</button></main>
-  if (!ready) return <main className="v3"><p role="status">正在准备记录…</p></main>
+  if (!ready) return <main className="wrap v3-page"><SkeletonBlock /></main>
 
   function purchase(plan: PlanId) {
     if (!reportSession) return
@@ -484,20 +593,32 @@ export function V3App() {
     } else setProfileOpen(true)
   }
 
-  function unlockAdmin() {
-    if (api.mode === 'live') {
-      setAdminGate(true)
-      return
+  async function changeTheme(value: 'mist' | 'cream' | Skin) {
+    setChangingSkin(true)
+    try {
+      const accountTheme = value === 'mist' ? 'cream' : value
+      if (api.account.theme !== accountTheme) await api.useSkin(accountTheme)
+      setMist(value === 'mist')
+      localStorage.setItem('suibian.theme', value)
+      sync()
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : '主题切换失败，请重试。')
+    } finally {
+      setChangingSkin(false)
     }
-    sessionStorage.setItem('suibian.v3.adminUnlocked', '1')
-    setAdminUnlocked(true)
+  }
+
+  function closeAdminGate() {
     setAdminGate(false)
-    setTab('admin')
-    window.scrollTo(0, 0)
+    setAdminPassword('')
+    setAdminError('')
   }
 
   async function submitAdminLogin(event: React.FormEvent) {
     event.preventDefault()
+    if (adminBusy) return
+    setAdminBusy(true)
+    setAdminError('')
     try {
       if (api.mode === 'live') {
         await api.adminLogin(adminName.trim(), adminPassword)
@@ -505,15 +626,35 @@ export function V3App() {
         throw new Error('账号或密码不对。')
       }
       sessionStorage.setItem('suibian.v3.adminUnlocked', '1')
-      setAdminUnlocked(true)
-      setAdminGate(false)
-      setAdminError('')
+      setAdminSession(true)
+      closeAdminGate()
       setTab('admin')
       window.scrollTo(0, 0)
-      setAdminPassword('')
     } catch (error) {
       setAdminError(error instanceof Error ? error.message : '管理员账号或密码不对。')
+    } finally {
+      setAdminBusy(false)
     }
+  }
+
+  async function exitAdmin() {
+    try {
+      await api.adminLogout()
+      sessionStorage.removeItem('suibian.v3.adminUnlocked')
+      setAdminSession(false)
+      setTab('assessment')
+      window.scrollTo(0, 0)
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : '退出没成功，请重试。')
+    }
+  }
+
+  async function reconnectApi(base: string) {
+    await configureBase(base)
+    setReportSession(undefined)
+    setSessionId('')
+    setRunning(undefined)
+    setWalletPlan(undefined)
   }
 
   function demoRecord() {
@@ -546,6 +687,7 @@ export function V3App() {
       api.setDemoAccount({ ...api.account, assessments: [record, ...api.account.assessments] })
       sync()
     }
+    setRunning(undefined)
     setSessionId(record.id)
     setReportSession(record)
     setTab('report')
@@ -567,9 +709,11 @@ export function V3App() {
       user = payDemoOrder(user, 'weekly', record.id, api.weeklyPriceCents, Date.now(), 'wechat_official', undefined, api.prices)
     }
     api.setDemoAccount(user)
+    setRunning(undefined)
     setSessionId(record.id)
     setReportSession(record)
     setTab('report')
+    window.scrollTo(0, 0)
     sync()
   }
 
@@ -585,40 +729,79 @@ export function V3App() {
 
   return (
     <>
-      <header className="v3-shell-header">
-        <div className="v3-shell-brand"><span className="v3-shell-mark">一</span><b>一刻专注</b><small>测试、训练和记录</small></div>
-        <button className="v3-shell-coins" onClick={() => setShopOpen(true)}><Coins />{api.account.beans} 颗能量豆</button>
-      </header>
-      <nav className="v3-main-tabs" aria-label="主要页面">
-        <button aria-current={tab === 'assessment' ? 'page' : undefined} onClick={() => setTab('assessment')}><ClipboardList /><span>{miniApp ? '测试' : '注意力测试'}</span></button>
-        <button aria-current={tab === 'training' ? 'page' : undefined} onClick={() => setTab('training')}><Dumbbell /><span>每日训练</span></button>
-        <button aria-current={tab === 'report' ? 'page' : undefined} onClick={() => setTab('report')}><FileText /><span>{miniApp ? '报告与豆子' : '测试报告'}</span></button>
-        <button aria-current={tab === 'admin' ? 'page' : undefined} onClick={() => {
-          if (adminUnlocked) setTab('admin')
-          else setAdminGate(true)
-        }}><LockKeyhole /><span>管理后台</span></button>
-      </nav>
-      {tab === 'training' && <V3TrainingView api={api} sync={sync} upgrade={upgradeTraining}
-        onShop={() => setShopOpen(true)} now={clock} />}
-      {tab === 'assessment' && <>
-      <V3Assessment key={`assessment-${sessionId}`} forceTouch={miniApp}
-        beforeStart={canStart} onComplete={completed}
-        onExit={() => { setReportSession(undefined); setSessionId('') }} tools={tools}
-        taskSettings={api.adminConfig.tasks}
-        afterIntro={<V3HomepageSections api={api} refresh={sync} openShop={() => setShopOpen(true)} />} />
-      {api.account.assessments.length > 0 && showSaved && (
-        <aside className="v3-saved"><h2>以前的测试结果</h2>
-          {api.account.assessments.slice(0, 5).map(record => (
-            <button key={record.id} onClick={() => { setReportSession(record); setTab('report') }}>
-              {new Date(record.completedAt).toLocaleDateString('zh-CN')} · 已完成 {record.results.filter(r => !r.skipped).length} / 6 项
+      <CursorAura />
+      <style>{shellStyles}</style>
+      <header className="topbar">
+        <div className="wrap top-inner">
+          <div className="identity">
+            <button aria-label="一刻专注首页" onClick={() => setTab('assessment')}><Brand /></button>
+            {adminUnlocked && <span className="admin-badge"><Shield />管理员</span>}
+          </div>
+          <nav aria-label="主要页面">
+            <button aria-current={tab === 'assessment' ? 'page' : undefined} onClick={() => setTab('assessment')}>
+              <ClipboardList />{miniApp ? '测试' : '注意力测试'}
             </button>
-          ))}
-          <button className="v3-link" onClick={() => setShowSaved(false)}>收起以前的结果</button>
-        </aside>
+            <button aria-current={tab === 'training' ? 'page' : undefined} onClick={() => setTab('training')}>
+              <Sprout />每日训练
+            </button>
+            <button aria-current={tab === 'report' ? 'page' : undefined} onClick={() => setTab('report')}>
+              <FileChartColumn />{miniApp ? '报告与豆子' : '测试报告'}
+            </button>
+            {adminUnlocked && (
+              <button aria-current={tab === 'admin' ? 'page' : undefined} onClick={() => setTab('admin')}>
+                <Shield />管理后台
+              </button>
+            )}
+          </nav>
+          <div className="help tools">
+            <button className="wallet-button" title="查看签到和兑换" onClick={() => setShopOpen(true)}>
+              <span className="sun-coin" aria-hidden="true"><Sun /></span>
+              {api.account.beans} 豆
+            </button>
+            <button
+              className="theme-switch"
+              title={'切换到' + nextThemeName}
+              aria-label={'切换到' + nextThemeName}
+              disabled={changingSkin}
+              onClick={() => changeTheme(nextTheme)}
+            >
+              <span className="swatch" style={{ background: nextTheme === 'mist' ? '#e0e5ec' : '#f4efde' }} />
+              <span>{nextThemeName}</span>
+            </button>
+            <button className="icon" title="使用说明" aria-label="使用说明" onClick={() => setHelpOpen(true)}>
+              <CircleHelp />
+            </button>
+          </div>
+        </div>
+      </header>
+      {tab === 'training' && (
+        <V3TrainingView
+          api={api}
+          sync={sync}
+          upgrade={upgradeTraining}
+          onShop={() => setShopOpen(true)}
+          now={clock}
+        />
       )}
-      {!showSaved && api.account.assessments.length > 0 &&
-        <button className="v3-link" onClick={() => setShowSaved(true)}>打开以前的测试结果</button>}
-      {api.account.packs.length > 0 && <ArticleShelf api={api} refresh={sync} />}
+      {tab === 'assessment' && <>
+        <V3Assessment key={`assessment-${sessionId}`} forceTouch={miniApp}
+          beforeStart={canStart} onComplete={completed}
+          onExit={() => { setReportSession(undefined); setSessionId('') }} tools={tools}
+          taskSettings={api.adminConfig.tasks}
+          afterIntro={<V3HomepageSections api={api} refresh={sync} openShop={() => setShopOpen(true)} />} />
+        {api.account.assessments.length > 0 && showSaved && (
+          <aside className="v3-saved"><h2>以前的测试结果</h2>
+            {api.account.assessments.slice(0, 5).map(record => (
+              <button key={record.id} onClick={() => { setReportSession(record); setTab('report') }}>
+                {new Date(record.completedAt).toLocaleDateString('zh-CN')} · 已完成 {record.results.filter(r => !r.skipped).length} / 6 项
+              </button>
+            ))}
+            <button className="v3-link" onClick={() => setShowSaved(false)}>收起以前的结果</button>
+          </aside>
+        )}
+        {!showSaved && api.account.assessments.length > 0 &&
+          <button className="v3-link" onClick={() => setShowSaved(true)}>打开以前的测试结果</button>}
+        {api.account.packs.length > 0 && <ArticleShelf api={api} refresh={sync} />}
       </>}
       {tab === 'training' && activePass(api.account, clock) && <OriginalSpeedGuide api={api} refresh={sync} />}
       {tab === 'report' && running && <V3SingleTaskTraining task={running} onComplete={async () => {
@@ -632,7 +815,49 @@ export function V3App() {
         <h1>还没有可查看的报告</h1><p>完成一次六项小测试后，报告会出现在这里。</p>
         <button className="v3-primary" onClick={() => setTab('assessment')}>开始测试<ArrowRight /></button>
       </main>}
-      {tab === 'admin' && adminUnlocked && <AdminConsole api={api} sync={sync} />}
+      {tab === 'admin' && adminUnlocked && (
+        <AdminConsole
+          api={api}
+          sync={sync}
+          sandbox={{
+            onGenerateReport: generateDemoReport,
+            onSwitchIdentity: switchDemoIdentity,
+            onGiveBeans: giveDemoBeans,
+            onReconnectApi: reconnectApi,
+            onExitAdmin: exitAdmin,
+            apiMode: api.mode,
+            apiBase: api.base,
+          }}
+        />
+      )}
+      <footer className="wrap between">
+        <span><LockKeyhole />记录保存在本机浏览器 · 结果仅供个人日常参考</span>
+        {adminUnlocked ? (
+          <button className="access exit-admin" onClick={exitAdmin}><LogOut />退出管理模式</button>
+        ) : (
+          <button className="access" aria-label="管理员入口" title="管理员入口" onClick={() => setAdminGate(true)}>
+            <Shield />
+          </button>
+        )}
+      </footer>
+      {window.__SUIBIAN_PROD__ !== true && (
+        <V3DemoSwitcher miniApp={miniApp} onToggleView={() => setMiniOverride(!miniApp)} />
+      )}
+      <AnimatedPresenceSheet open={helpOpen} onClose={() => setHelpOpen(false)} label="使用说明" className="v3-help-sheet">
+        <h2>使用说明</h2>
+        <p><strong>注意力测试：</strong>找个安静的地方，按平时的节奏完成六项小测试。每项开始前都可以先试做。</p>
+        <p><strong>每日训练：</strong>先看圆点或跟着呼吸，再读一段文章或看一段原速视频。看完后，试着说出结论和适用条件。</p>
+        <p><strong>测试报告：</strong>完成测试后，在这里查看各项表现。点右上角的能量豆可以签到和兑换。</p>
+        {api.account.skins.length > 0 && (
+          <div className="tools" role="group" aria-label="已兑换的皮肤">
+            {api.account.skins.map(skin => (
+              <button key={skin} className="secondary" disabled={changingSkin} aria-pressed={skin === theme} onClick={() => changeTheme(skin)}>
+                {shop[skin].name}
+              </button>
+            ))}
+          </div>
+        )}
+      </AnimatedPresenceSheet>
       {message && <p className="v3-app-message" role="status">{message}</p>}
       {shopOpen && <BeanShopModal api={api} sync={sync} close={() => setShopOpen(false)} />}
       {loginOpen && <LoginSheet api={api} close={dismissLogin} changed={afterLogin} />}
@@ -642,40 +867,55 @@ export function V3App() {
           sync()
           setShareAsk(localStorage.getItem('suibian.v3.shareSkip') !== '1')
         }} />}
-      {shareAsk && (
-        <div className="v3-sheet-scrim"><section className="v3-share-sheet">
-          <header><h2>顺手勾两项，领你的专注分享长图，也可跳过</h2><button onClick={() => setShareAsk(false)}><X /></button></header>
-          <button className="v3-primary" onClick={() => { setShareAsk(false); setProfileOpen(true) }}>选两项，做分享长图</button>
-          <button className="v3-link" onClick={() => {
-            localStorage.setItem('suibian.v3.shareSkip', '1')
-            setShareAsk(false)
-          }}>跳过</button>
-        </section></div>
+      <AnimatedPresenceSheet open={shareAsk} onClose={() => setShareAsk(false)} label="制作分享长图" className="v3-share-sheet">
+        <header><h2>要做一张专注分享长图吗？</h2></header>
+        <button className="v3-primary" onClick={() => {
+          setShareAsk(false)
+          setProfileOpen(true)
+        }}>选两项，做分享长图</button>
+        <button className="v3-link" onClick={() => {
+          localStorage.setItem('suibian.v3.shareSkip', '1')
+          setShareAsk(false)
+        }}>跳过</button>
+      </AnimatedPresenceSheet>
+      {profileOpen && reportSession && (
+        <ShareSheet
+          api={api}
+          session={reportSession}
+          close={() => setProfileOpen(false)}
+          done={image => {
+            setProfileOpen(false)
+            setShareImage(image)
+          }}
+        />
       )}
-      {profileOpen && reportSession && <ShareSheet api={api} session={reportSession} close={() => setProfileOpen(false)}
-        done={image => { setProfileOpen(false); setShareImage(image) }} />}
-      {shareImage && <div className="v3-sheet-scrim"><section className="v3-share-preview">
-        <header><h2>专注分享长图</h2><button onClick={() => setShareImage('')}><X /></button></header>
-        <img alt="专注分享长图" src={shareImage} />
-        <a download="我的专注分享.png" href={shareImage}><Download />保存图片</a>
-      </section></div>}
-      {adminGate && !adminUnlocked && <div className="v3-sheet-scrim" onMouseDown={event => event.target === event.currentTarget && setAdminGate(false)}>
-        <section className="v3-login-sheet" role="dialog" aria-modal="true" aria-label="管理员登录">
-          <header><h2>管理员登录</h2><button aria-label="关闭" onClick={() => setAdminGate(false)}><X /></button></header>
-          <form onSubmit={submitAdminLogin}>
-            <label>账号<input autoComplete="username" value={adminName} onChange={event => setAdminName(event.target.value)} /></label>
-            <label>密码<input type="password" autoComplete="current-password" value={adminPassword} onChange={event => setAdminPassword(event.target.value)} /></label>
-            {adminError && <p role="alert">{adminError}</p>}
-            <button className="v3-primary">登录管理后台</button>
-          </form>
-        </section>
-      </div>}
-      {window.__SUIBIAN_PROD__ !== true && <V3DemoSwitcher
-        api={api} miniApp={miniApp} onGenerate={generateDemoReport}
-        onIdentity={switchDemoIdentity} onGiveBeans={giveDemoBeans}
-        onUnlockAdmin={unlockAdmin} onLoginAdmin={() => setAdminGate(true)}
-        onToggleView={() => setMiniOverride(!miniApp)} onReconnect={configureBase}
-      />}
+      {shareImage && (
+        <AnimatedPresenceSheet open onClose={() => setShareImage('')} label="专注分享长图" className="v3-share-preview">
+          <header><h2>专注分享长图</h2></header>
+          <img alt="专注分享长图" src={shareImage} />
+          <a download="我的专注分享.png" href={shareImage}><Download />保存图片</a>
+        </AnimatedPresenceSheet>
+      )}
+      <AnimatedPresenceSheet open={adminGate && !adminUnlocked} onClose={closeAdminGate} label="管理员登录" className="v3-login-sheet">
+        <header><h2>管理员登录</h2></header>
+        <form onSubmit={submitAdminLogin}>
+          <label>账号
+            <input required autoComplete="username" value={adminName} onChange={event => setAdminName(event.target.value)} />
+          </label>
+          <label>密码
+            <input
+              required
+              type="password"
+              autoComplete="current-password"
+              value={adminPassword}
+              onChange={event => setAdminPassword(event.target.value)}
+            />
+          </label>
+          {adminError && <p role="alert">{adminError}</p>}
+          {adminBusy && <SkeletonBlock lines={2} />}
+          <button className="v3-primary" disabled={adminBusy}>{adminBusy ? '正在登录…' : '登录管理后台'}</button>
+        </form>
+      </AnimatedPresenceSheet>
     </>
   )
 }

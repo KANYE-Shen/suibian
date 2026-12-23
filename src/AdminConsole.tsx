@@ -1,12 +1,11 @@
 import { useMemo, useState } from 'react'
 import { Activity, Check, Copy, Plus, Save, Search, Shield, UserRound } from 'lucide-react'
-import { activePass, createAccount, dayMs, money, type PlanId } from './commerce.ts'
+import { activePass, createAccount, money, type PlanId } from './commerce.ts'
 import type { ApiClient } from './apiClient.ts'
 import {
   addAudit,
   grantBeans,
   grantMembership,
-  loadAdminConfig,
   saveAdminConfig,
   setAdminPrice,
   setScienceEnabled,
@@ -15,6 +14,8 @@ import {
   type CuratedLink,
   type V3AdminConfig,
 } from './v3AdminData.ts'
+import { Heading } from './ui.tsx'
+import { SkeletonBlock } from './v3MotionUI.tsx'
 import { games, type GameId } from './v3Training.ts'
 import { groups, titles, type TaskId } from './v3Tasks.ts'
 
@@ -56,7 +57,147 @@ function titleForPlan(plan: Exclude<PlanId, 'single'>) {
   return plan === 'weekly' ? '周卡' : plan === 'quarterly' ? '季卡' : '年卡'
 }
 
-export function AdminConsole({ api, sync }: { api: ApiClient; sync: () => void }) {
+export interface AdminSandboxActions {
+  onGenerateReport: () => void
+  onSwitchIdentity: (id: 'visitor' | 'single' | 'weekly') => void
+  onGiveBeans: () => void
+  onReconnectApi: (baseUrl: string) => Promise<void> | void
+  onExitAdmin: () => void
+  apiMode: string
+  apiBase: string
+}
+
+const adminStyles = `
+  main.wrap.v3-page.v3-admin {
+    max-width: 1080px;
+    margin: 0 auto;
+  }
+
+  .v3-admin :is(.v3-admin-panel, .v3-sandbox) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+    background: var(--base);
+    box-shadow: var(--raised);
+  }
+
+  .v3-admin .v3-sandbox-actions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+    gap: 16px;
+  }
+
+  .v3-sandbox form, .v3-sandbox label {
+    display: grid;
+    width: 100%;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    color: var(--ink);
+    font-size: 15px;
+  }
+
+  .v3-admin .v3-sandbox input[type=url] {
+    width: 100%;
+    min-height: 48px;
+    box-shadow: var(--inset);
+  }
+
+  .v3-admin .v3-sandbox button {
+    padding: 10px 14px;
+    color: var(--accent);
+    box-shadow: var(--near);
+  }
+
+  .v3-sandbox form button {
+    justify-self: start;
+  }
+
+  .v3-admin .v3-admin-tabs {
+    grid-area: auto;
+    gap: 12px;
+  }
+
+  .v3-admin .v3-admin-tabs button {
+    height: auto;
+    font-size: 14px;
+  }
+`
+
+function AdminSandbox({ actions }: { actions: AdminSandboxActions }) {
+  const [base, setBase] = useState(actions.apiBase)
+  const [busy, setBusy] = useState(false)
+  const [status, setStatus] = useState('')
+  const local = actions.apiMode === 'demo'
+
+  async function reconnect(event: React.FormEvent) {
+    event.preventDefault()
+    setBusy(true)
+    setStatus('')
+    try {
+      await actions.onReconnectApi(base.trim())
+      setStatus(base.trim() ? '已连接到新地址。' : '已恢复默认连接。')
+    } catch (reason) {
+      setStatus(reason instanceof Error ? reason.message : '连接失败，请检查地址。')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="v3-sandbox border-trace" aria-labelledby="sandbox-title">
+      <h2 id="sandbox-title">测试与演示沙盒（仅管理员可见）</h2>
+      <div className="v3-sandbox-actions">
+        <button onClick={actions.onGenerateReport}>生成 15 选 6 记录并打开报告</button>
+        <button disabled={!local} onClick={() => actions.onSwitchIdentity('visitor')}>未付费新访客</button>
+        <button disabled={!local} onClick={() => actions.onSwitchIdentity('single')}>已付 3 元 · 看补差价</button>
+        <button disabled={!local} onClick={() => actions.onSwitchIdentity('weekly')}>已开周卡</button>
+        <button disabled={!local} onClick={actions.onGiveBeans}>送 500 颗能量豆</button>
+        <button onClick={actions.onExitAdmin}>退出管理模式</button>
+      </div>
+      {!local && <p>已连接服务器。切换身份和赠送体验豆仅在本机演示时可用。</p>}
+      <form onSubmit={reconnect}>
+        <label>
+          后端服务器地址
+          <input
+            type="url"
+            placeholder="https://api.example.com"
+            value={base}
+            disabled={busy}
+            onChange={event => setBase(event.target.value)}
+          />
+        </label>
+        <button disabled={busy}>{busy ? '正在连接…' : '保存并重新连接'}</button>
+        {busy && <SkeletonBlock lines={2} />}
+        {status && <p role="status">{status}</p>}
+      </form>
+    </section>
+  )
+}
+
+type AdminProps = {
+  api: ApiClient
+  sync: () => void
+  sandbox?: AdminSandboxActions
+}
+
+export function AdminConsole(props: AdminProps) {
+  return (
+    <main className="wrap v3-page v3-admin">
+      <style>{adminStyles}</style>
+      {props.api.mode === 'loading' ? (
+        <>
+          <Heading>管理后台</Heading>
+          <SkeletonBlock />
+        </>
+      ) : (
+        <AdminPanels key={props.api.base} {...props} />
+      )}
+    </main>
+  )
+}
+
+function AdminPanels({ api, sync, sandbox }: AdminProps) {
   const [panel, setPanel] = useState(0)
   const [config, setConfig] = useState(() => api.adminConfig)
   const [query, setQuery] = useState('')
@@ -213,21 +354,22 @@ export function AdminConsole({ api, sync }: { api: ApiClient; sync: () => void }
   }
 
   return (
-    <main className="v3 v3-admin">
+    <>
       <header className="v3-admin-heading">
-        <div><span>管理后台</span><h1>一刻专注 · 运营设置</h1></div>
-        {api.mode === 'live' && <button className="v3-secondary" onClick={() => {
+        <Heading>管理后台</Heading>
+        {!sandbox && api.mode === 'live' && <button className="v3-secondary" onClick={() => {
           api.adminLogout().then(() => window.location.reload())
             .catch(error => setNotice(error instanceof Error ? error.message : '退出没成功，请重试。'))
         }}><Shield/>退出管理后台</button>}
         <div className="v3-admin-summary"><b>{config.funnel.visits.toLocaleString('zh-CN')}</b><span>{api.mode === 'live' ? '账号' : '样例用户'}</span><b>{api.account.assessments.length}</b><span>{api.mode === 'live' ? '当前账号测试' : '本机测试记录'}</span></div>
       </header>
+      {sandbox && <AdminSandbox actions={sandbox} />}
       <nav className="v3-admin-tabs" aria-label="管理后台面板">
         {panels.map((name, index) => <button key={name} aria-current={panel === index ? 'page' : undefined} onClick={() => setPanel(index)}>{name}</button>)}
       </nav>
       {notice && <p className="v3-admin-notice" role="status">{notice}</p>}
 
-      {panel === 0 && <section className="v3-admin-panel">
+      {panel === 0 && <section className="v3-admin-panel border-trace">
         <h2>转化漏斗与套餐价格</h2>
         <p className="v3-admin-note">{api.mode === 'live' ? '统计来自服务器保存的账号、订单和训练记录。' : '以下数字是样例统计，用于检查页面展示。'}</p>
         <div className="v3-funnel">
@@ -246,7 +388,7 @@ export function AdminConsole({ api, sync }: { api: ApiClient; sync: () => void }
         <p className="v3-admin-note">单次报告按实际付款金额抵扣；周卡调价后，补差价会随新周价重算。</p>
       </section>}
 
-      {panel === 1 && <section className="v3-admin-panel">
+      {panel === 1 && <section className="v3-admin-panel border-trace">
         <h2>{api.mode === 'live' ? '账号与练习情况' : '样例用户画像'}</h2>
         <div className="v3-portrait-grid">
           <section><h3>基本情况</h3><p>{api.mode === 'live' ? `保存了 ${config.funnel.visits} 个账号；用户只显示账号名和编号。` : '样例 1,860 人，主要来自在校学生、上班族和自由职业者。体验用户只用编号显示。'}</p></section>
@@ -254,13 +396,13 @@ export function AdminConsole({ api, sync }: { api: ApiClient; sync: () => void }
           <section><h3>当前账号</h3><p>{current.name} · {current.behavior} · {current.cohort}</p></section>
         </div>
         <div className="v3-cohort-list">
-          {config.cohorts.map(item => <article key={item.name}><b>{item.name}</b><strong>{item.count}</strong><p>{item.note}</p></article>)}
+          {config.cohorts.map(item => <article className="border-trace" key={item.name}><b>{item.name}</b><strong>{item.count}</strong><p>{item.note}</p></article>)}
         </div>
         <div className="v3-insight-list"><p>单次用户可在付款后 72 小时内补差；周卡用户可把已付金额计入季卡或年卡。</p><p>先展示免费结果，再让用户决定是否继续查看付费内容。</p></div>
         <button className="v3-secondary" onClick={copyPost}><Copy />一键复制小红书科普帖文案</button>
       </section>}
 
-      {panel === 2 && <section className="v3-admin-panel">
+      {panel === 2 && <section className="v3-admin-panel border-trace">
         <h2>题库、小训练、文章和首页精选</h2>
         <p className="v3-admin-note">每组至少留一道题；小训练至少留四款。关得太多时，会按原目录补足。</p>
         <div className="v3-switch-columns">
@@ -288,7 +430,7 @@ export function AdminConsole({ api, sync }: { api: ApiClient; sync: () => void }
             ))}
           </section>
           <section>
-            <h3>10 款小训练</h3>
+            <h3>小训练</h3>
             {games.map(game => (
               <label className="v3-admin-toggle" key={game.id}>
                 <input
@@ -332,7 +474,7 @@ export function AdminConsole({ api, sync }: { api: ApiClient; sync: () => void }
         <ul className="v3-admin-items">{config.links.map(link => <li key={link.id}><span>{link.title} · {link.clicks} 次打开</span><button onClick={() => commit(setScienceEnabled(config, link.id, !link.enabled))}>{link.enabled ? '停用' : '启用'}</button></li>)}</ul>
       </section>}
 
-      {panel === 3 && <section className="v3-admin-panel">
+      {panel === 3 && <section className="v3-admin-panel border-trace">
         <h2>查找用户与手动处理</h2>
         <label className="v3-admin-search"><Search/><input placeholder="搜索姓名、编号或人群" value={query} onChange={event => setQuery(event.target.value)}/></label>
         <div className="v3-user-layout">
@@ -349,9 +491,9 @@ export function AdminConsole({ api, sync }: { api: ApiClient; sync: () => void }
         <div className="v3-audit-table"><div className="v3-audit-head"><span>时间</span><span>用户</span><span>操作</span><span>说明</span></div>{config.audit.map(entry => <div key={entry.id}><span>{new Date(entry.at).toLocaleString('zh-CN')}</span><span>{users.find(user => user.id === entry.targetUserId)?.name ?? entry.targetUserId}</span><span>{entry.action}</span><span>{entry.detail}</span></div>)}</div>
       </section>}
 
-      {panel === 4 && <section className="v3-admin-panel">
+      {panel === 4 && <section className="v3-admin-panel border-trace">
         <h2>AI 每日用量与支付通道</h2>
-        <div className="v3-ai-usage"><article><span>{api.mode === 'live' ? '今天的调用' : '样例调用'}</span><b>{api.mode === 'live' ? config.callsToday ?? 0 : 104} 次</b></article><article><span>{api.mode === 'live' ? '今天的估算花费' : '样例花费'}</span><b>¥{config.spentTodayCny.toFixed(2)}</b></article><article><span>{api.mode === 'live' ? '已付订单金额' : '收入估算'}</span><b>{api.mode === 'live' ? money(config.revenueCents ?? 0) : money(Math.round(config.funnel.paid * (config.prices.singleCents * 0.45 + config.prices.weeklyCents * 0.55)))}</b></article></div>
+        <div className="v3-ai-usage"><article className="border-trace"><span>{api.mode === 'live' ? '今天的调用' : '样例调用'}</span><b>{api.mode === 'live' ? config.callsToday ?? 0 : 104} 次</b></article><article className="border-trace"><span>{api.mode === 'live' ? '今天的估算花费' : '样例花费'}</span><b>¥{config.spentTodayCny.toFixed(2)}</b></article><article className="border-trace"><span>{api.mode === 'live' ? '已付订单金额' : '收入估算'}</span><b>{api.mode === 'live' ? money(config.revenueCents ?? 0) : money(Math.round(config.funnel.paid * (config.prices.singleCents * 0.45 + config.prices.weeklyCents * 0.55)))}</b></article></div>
         <label>每天最多花费（元）<input type="number" min="1" step="1" value={config.dailyBudgetCny} onChange={event => commit({ ...config, dailyBudgetCny: Math.max(1, Number(event.target.value)) })}/></label>
         <label className="v3-admin-cap"><input type="checkbox" checked={config.simulateCap} onChange={event => commit({ ...config, simulateCap: event.target.checked })}/>模拟达到上限，测试普通文字备用内容</label>
         <p className="v3-admin-note">{config.simulateCap || config.spentTodayCny >= config.dailyBudgetCny ? '达到上限时停止新的 AI 请求，改用本机已有内容。' : `离每日上限还剩 ¥${Math.max(0, config.dailyBudgetCny - config.spentTodayCny).toFixed(2)}。`}</p>
@@ -359,10 +501,10 @@ export function AdminConsole({ api, sync }: { api: ApiClient; sync: () => void }
         {Object.entries(config.prompts).map(([key, prompt], index) => <label className="v3-admin-prompt" key={key}>{[
           `${money(config.prices.singleCents)} 单次报告`, `${money(config.prices.weeklyCents)} 报告和 7 天计划`, '原速看干货 20 秒抓漏', '每周练习折线小结',
         ][index]}<textarea rows={4} value={prompt} onChange={event => commit({ ...config, prompts: { ...config.prompts, [key]: event.target.value } })}/></label>)}
-        <div className="v3-gateway-list">{Object.values(config.gateways).map(gateway => <article key={gateway.name}><Activity/><div><b>{gateway.name}</b><span>{gateway.enabled ? '已配置' : '尚未接入'}</span><small>{gateway.note}</small></div></article>)}</div>
+        <div className="v3-gateway-list">{Object.values(config.gateways).map(gateway => <article className="border-trace" key={gateway.name}><Activity/><div><b>{gateway.name}</b><span>{gateway.enabled ? '已配置' : '尚未接入'}</span><small>{gateway.note}</small></div></article>)}</div>
         <p className="v3-admin-note">支付通道状态只显示配置进度；真实收款仍由服务端确认。</p>
       </section>}
       <footer className="v3-admin-footer"><span><Check/>{api.mode === 'live' ? '设置保存在服务器' : '设置保存在本机'}</span><span>{config.audit.length} 条手动操作记录</span></footer>
-    </main>
+    </>
   )
 }

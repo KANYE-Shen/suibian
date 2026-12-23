@@ -3,6 +3,104 @@ import { ArrowLeft, Bell, Check, RotateCcw, Timer } from 'lucide-react'
 import type { ApiClient } from './apiClient.ts'
 import type { GameCard, GameId, InputMode } from './v3Training.ts'
 import { pickDailyMiniGames } from './v3Training.ts'
+import { Artwork } from './ui.tsx'
+
+const gameArt: Record<GameId, number> = {
+  breath: 0,
+  stars: 1,
+  proof: 2,
+  last: 3,
+  grid: 3,
+  lanes: 4,
+  stop: 4,
+  bell: 4,
+  urgent: 5,
+  notice: 5,
+}
+
+const gameStyles = `
+  .v3-training-home .v3-game-grid {
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 32px;
+  }
+
+  .v3-training-home .v3-game-grid .v3-game-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(96px, 32%);
+    grid-template-rows: 1fr auto;
+    gap: 16px;
+    align-items: center;
+    padding: clamp(20px, 2.4vw, 30px);
+  }
+
+  .v3-game-grid .v3-game-card .art-slot {
+    grid-area: 1 / 2 / 3 / 3;
+    justify-self: center;
+  }
+
+  .v3-game-card .art-slot img {
+    width: 100%;
+    height: auto;
+  }
+
+  .v3-game-grid .v3-game-card h3 {
+    font-size: 19px;
+  }
+
+  .v3-game-grid .v3-game-card p {
+    margin-top: 8px;
+    color: var(--muted);
+    font-size: 15px;
+  }
+
+  .v3-game-grid .v3-game-card > button {
+    width: fit-content;
+    padding-inline: 20px;
+  }
+
+  .v3-round .v3-game-play {
+    max-width: none;
+    background: var(--base);
+    box-shadow: var(--inset);
+    border: 0;
+    border-radius: 18px;
+  }
+
+  @media (max-width: 800px) {
+    main.v3-training-home .v3-game-grid .v3-game-card {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto 1fr auto;
+      align-items: start;
+      justify-items: center;
+      gap: 12px;
+      padding: 18px 12px;
+      text-align: center;
+    }
+
+    .v3-game-grid .v3-game-card .art-slot {
+      grid-area: 1 / 1;
+      width: min(100%, 104px);
+    }
+
+    .v3-game-grid .v3-game-card h3 {
+      font-size: 16px;
+      text-wrap: balance;
+    }
+
+    .v3-game-grid .v3-game-card p {
+      font-size: 14px;
+      line-height: 1.55;
+    }
+
+    .v3-game-grid .v3-game-card > button {
+      grid-row: 3;
+      width: 100%;
+      padding: 8px 4px;
+      font-size: 14px;
+    }
+  }
+`
 
 const workflow = ['核对名单', '检查附件', '填写日期', '盖章确认', '归档发送']
 const notices = [
@@ -55,7 +153,7 @@ function challengeFor(id: GameId, index: number): Challenge {
     return { prompt: '哪一行混进了不同的字？', options: ['甲行', '乙行', '丙行', '丁行'], correct: target, rows: rows.map((_, i) => i === target ? '己 已 巳 己' : rows[i]) }
   }
   const paired = index % 3 !== 1
-  return { prompt: paired ? '★　●' : '●　★', options: ['找到搭子', '沒有搭子'], correct: Number(!paired) }
+  return { prompt: paired ? '★　●' : '●　★', options: ['找到搭子', '没有搭子'], correct: Number(!paired) }
 }
 
 export function MiniGames({
@@ -68,29 +166,42 @@ export function MiniGames({
   refresh: () => void
   gameSettings?: Partial<Record<GameId, { enabled?: boolean; weight?: number }>>
 }) {
-  const [dayOffset, setDayOffset] = useState(0)
   const [selected, setSelected] = useState<GameCard>()
-  const demo = api.mode === 'demo' && new URLSearchParams(location.search).get('admin') === '1'
-  const cards = useMemo(() => pickDailyMiniGames(todayKey(), weakestGroups, dayOffset, gameSettings), [weakestGroups, dayOffset, gameSettings])
+  const day = todayKey()
+  const cards = useMemo(
+    () => pickDailyMiniGames(day, weakestGroups, 0, gameSettings),
+    [day, weakestGroups, gameSettings],
+  )
+
   return (
     <section className="v3-training-section" aria-labelledby="games-title">
+      <style>{gameStyles}</style>
       <header className="v3-training-heading">
-        <div><p className="v3-eyebrow">每天都不一样</p><h2 id="games-title">今日换新小训练（每局 2–3 分钟）</h2></div>
-        {demo && <button className="v3-secondary" onClick={() => setDayOffset(value => value + 1)}>换一天的组合看看（演示用）</button>}
+        <h2 id="games-title">今日小训练</h2>
+        <span>每局 2–3 分钟</span>
       </header>
-      {!selected ? (
-        <div className="v3-game-grid">
-          {cards.map((card, index) => (
-            <article className="v3-game-card" key={card.id}>
-              <span className="v3-game-mark">0{index + 1}</span>
-              <h3>{card.name}</h3>
-              <p>{card.hint}</p>
-              <button onClick={() => canPlay ? setSelected(card) : onUpgrade()}>{canPlay ? '开始这局' : '解锁下一局'}</button>
+      {selected ? (
+        <GameRound
+          api={api}
+          game={selected}
+          onExit={() => setSelected(undefined)}
+          onSaved={refresh}
+        />
+      ) : (
+        <div className="v3-game-grid elastic-scale">
+          {cards.map(card => (
+            <article className="v3-game-card border-trace" key={card.id}>
+              <div>
+                <h3>{card.name}</h3>
+                <p>{card.hint}</p>
+              </div>
+              <Artwork id={gameArt[card.id]} training />
+              <button className="v3-primary" onClick={() => canPlay ? setSelected(card) : onUpgrade()}>
+                {canPlay ? '开始这局' : '解锁下一局'}
+              </button>
             </article>
           ))}
         </div>
-      ) : (
-        <GameRound api={api} game={selected} onExit={() => setSelected(undefined)} onSaved={refresh} />
       )}
     </section>
   )
@@ -282,7 +393,7 @@ function GameRound({ api, game, onExit, onSaved }: {
 
   const notice = notices[noticeIndex]
   return (
-    <article className="v3-round">
+    <article key={phase} className="v3-round elastic-scale">
       <header className="v3-round-heading">
         <button className="v3-icon-button" aria-label="返回今日组合" title="返回今日组合" onClick={onExit}><ArrowLeft /></button>
         <div><h3>{game.name}</h3><p><Timer size={15} /> 已练 {Math.floor(elapsed / 60)} 分 {elapsed % 60} 秒</p></div>
@@ -294,7 +405,7 @@ function GameRound({ api, game, onExit, onSaved }: {
       </div>
 
       {game.id === 'urgent' && phase !== 'done' && (
-        <div className="v3-game-play">
+        <div key={urgentPhase} className="v3-game-play elastic-scale">
           <p className="v3-game-count">第 {urgentIndex + 1} 步 · 主流程</p>
           {urgentPhase === 'work' && <>
             <p className="v3-game-prompt">你现在做到：{workflow[urgentIndex % workflow.length]}。下一步是什么？</p>

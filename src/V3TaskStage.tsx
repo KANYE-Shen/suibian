@@ -755,9 +755,11 @@ export function V3TaskStage(props: StageProps) {
     }
   }
 
+  // 每题都会重新挂载，只在进入试做或正式阶段时播放一次入场动画。
+  const stageClass = props.index === 0 ? 'v3-stage elastic-scale' : 'v3-stage'
   return (
     <div className="v3-trial">
-      <div className="v3-stage" inert={!!feedback}>
+      <div className={stageClass} inert={!!feedback}>
         <Stimulus {...props} onAnswer={submit} />
       </div>
       {practice && (

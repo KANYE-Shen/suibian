@@ -28,10 +28,23 @@ const html=`<!doctype html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23236f60'/%3E%3Ccircle cx='32' cy='32' r='9' fill='%23f4efde'/%3E%3C/svg%3E">
-<meta name="theme-color" content="#f4efde">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23e0e5ec'/%3E%3Cpath d='M14 25v-5q0-6 6-6h5m14 0h5q6 0 6 6v5m0 14v5q0 6-6 6h-5m-14 0h-5q-6 0-6-6v-5' fill='none' stroke='%236d5dfc' stroke-width='5' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='32' r='8' fill='%234ecdc4'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#e0e5ec">
 <title>一刻专注 · 注意力小测试与日常定力练习</title>
-<script>try{document.documentElement.dataset.theme=localStorage.getItem('suibian.theme')||'cream'}catch{}if(new URLSearchParams(location.search).get('mode')==='miniapp')document.documentElement.dataset.miniapp='true'</script>
+<script>
+  try {
+    document.documentElement.dataset.theme = localStorage.getItem('suibian.theme') || 'mist'
+    // 账户页也读取这个设置，首次打开时沿用启动页的雾蓝色。
+    if (localStorage.getItem('suibian.theme') === null) {
+      localStorage.setItem('suibian.theme', 'mist')
+    }
+  } catch {
+    document.documentElement.dataset.theme = 'mist'
+  }
+  if (new URLSearchParams(location.search).get('mode') === 'miniapp') {
+    document.documentElement.dataset.miniapp = 'true'
+  }
+</script>
 <style>${css.code}</style>
 <noscript><style>.boot{display:none}</style></noscript>
 </head>

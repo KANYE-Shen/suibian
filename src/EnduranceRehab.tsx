@@ -1,10 +1,100 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Check, LockKeyhole, Mic, Pause, Play, Volume2, VolumeX } from 'lucide-react'
+import { Artwork } from './ui.tsx'
+import { Breath } from './Breath.tsx'
 import type { ApiClient } from './apiClient.ts'
 import type { Account } from './commerce.ts'
 import { mergeEnduranceLessons, type AdminLesson } from './v3AdminData.ts'
 import { articles, bonusTitles, isPack, levels, topics, videos, type Article, type Drawing, type Topic, type Video } from './enduranceCorpus.ts'
 import { clampVideoSeek, type RecallFeedback, type Rewind } from './v3Training.ts'
+
+const preparationStyles = `
+  .v3-training-home .v3-prepare-panel {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+    gap: 24px;
+    text-align: center;
+  }
+
+  .v3-prepare-copy, .v3-focus-practice {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    align-content: center;
+    gap: 14px;
+    min-width: 0;
+  }
+
+  .v3-prepare-copy .v3-step-label {
+    color: var(--ink);
+    font-size: 19px;
+    font-weight: 600;
+  }
+
+  .v3-prepare-copy .v3-prepare-tabs {
+    width: min(100%, 300px);
+  }
+
+  .v3-focus-practice .breath {
+    position: relative;
+    width: min(100%, 264px);
+  }
+
+  .v3-focus-target, .v3-focus-target::before, .v3-focus-target::after {
+    grid-area: 1 / 1;
+    display: grid;
+    place-items: center;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: var(--base);
+    box-shadow: var(--inset);
+  }
+
+  .v3-focus-target {
+    width: min(100%, 226px);
+    margin: 19px 0;
+  }
+
+  .v3-focus-target::before {
+    content: '';
+    width: 68%;
+    box-shadow: var(--raised);
+  }
+
+  .v3-focus-target::after {
+    content: '';
+    width: 13%;
+    background: radial-gradient(circle at 32% 25%, var(--shine), var(--primary) 48%, var(--accent));
+    box-shadow: var(--near);
+  }
+
+  .v3-focus-practice .v3-countdown {
+    color: var(--muted);
+    font-size: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  @media (max-width: 640px) {
+    .v3-training-home .v3-prepare-panel {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 16px;
+    }
+
+    .v3-prepare-copy .art-slot img {
+      width: 90px;
+      height: auto;
+    }
+
+    .v3-focus-practice .breath {
+      width: min(100%, 200px);
+    }
+
+    .v3-focus-target {
+      width: 162px;
+    }
+  }
+`
 
 type Recorder = {
   lang: string
@@ -104,18 +194,27 @@ export function EnduranceRehab({
   const customFilm = selectedCustom ? videoFromLesson(selectedCustom) : undefined
   return (
     <section className="v3-training-section" aria-labelledby="endurance-title">
+      <style>{preparationStyles}</style>
       <header className="v3-training-heading">
-        <div><p className="v3-eyebrow">慢慢把专注接回来</p><h2 id="endurance-title">原速看干货练习</h2></div>
-        <span className="v3-speed-label">1.0×</span>
+        <h2 id="endurance-title">原速看干货练习</h2>
       </header>
       <div className="v3-format-tabs" role="group" aria-label="选择练习形式">
-        <button aria-pressed={format === 'article'} onClick={() => setFormat('article')}>读科普长文章</button>
-        <button aria-pressed={format === 'video'} onClick={() => setFormat('video')}>看科普长视频（小动画 / 真人讲解）</button>
+        <button className="border-trace" aria-pressed={!customId && format === 'article'} onClick={() => {
+          setCustomId('')
+          setFormat('article')
+        }}>读科普长文章</button>
+        <button className="border-trace" aria-pressed={!customId && format === 'video'} onClick={() => {
+          setCustomId('')
+          setFormat('video')
+        }}>看科普长视频（小动画 / 真人讲解）</button>
       </div>
       <div className="v3-topic-row" aria-label="选择主题">
         {(Object.entries(topics) as [Topic, string][]).map(([key, label]) => {
           const locked = isPack(key) && !account.packs.includes(key)
-          return <button key={key} className="v3-topic-pill" aria-pressed={topic === key} onClick={() => setTopic(key)}>
+          return <button key={key} className="v3-topic-pill border-trace" aria-pressed={!customId && topic === key} onClick={() => {
+            setCustomId('')
+            setTopic(key)
+          }}>
             {locked && <LockKeyhole size={14} />}{label}
           </button>
         })}
@@ -125,9 +224,9 @@ export function EnduranceRehab({
       </div>
       {custom.length > 0 && <section className="v3-custom-lessons" aria-label="新添加的训练内容">
         <h3>新添加的内容</h3>
-        <div>{custom.map(item => <button key={item.id} aria-pressed={customId === item.id} onClick={() => setCustomId(customId === item.id ? '' : item.id)}>{item.kind === 'video' ? '视频' : '文章'} · {item.title}</button>)}</div>
+        <div>{custom.map(item => <button className="border-trace" key={item.id} aria-pressed={customId === item.id} onClick={() => setCustomId(customId === item.id ? '' : item.id)}>{item.kind === 'video' ? '视频' : '文章'} · {item.title}</button>)}</div>
       </section>}
-      {packLocked && <div className="v3-pack-lock"><p>{bonusTitles[topic as 'exam' | 'afternoon']} · 用专注能量豆解锁</p><button onClick={onShop}>打开能量豆小屋</button></div>}
+      {!selectedCustom && packLocked && <div className="v3-pack-lock"><p>{bonusTitles[topic as 'exam' | 'afternoon']} · 用专注能量豆解锁</p><button onClick={onShop}>打开能量豆小屋</button></div>}
       {selectedCustom && customArticle && customFilm && <LessonFlow
         key={`custom-${selectedCustom.id}`}
         api={api} article={customArticle} film={customFilm} format={selectedCustom.kind}
@@ -212,9 +311,15 @@ function LessonFlow({ api, article, film, format, canPlay, onUpgrade, refresh }:
   useEffect(() => {
     if (stage !== 'prepare') return
     const timer = window.setInterval(() => setPrepSeconds(value => Math.max(0, value - 1)), 1000)
-    const finish = window.setTimeout(() => setStage('lesson'), 45000)
-    return () => { window.clearInterval(timer); window.clearTimeout(finish) }
-  }, [stage])
+    const finish = window.setTimeout(() => {
+      window.clearInterval(timer)
+      if (canPlay) startLesson()
+    }, 45000)
+    return () => {
+      window.clearInterval(timer)
+      window.clearTimeout(finish)
+    }
+  }, [stage, breathingStyle, canPlay])
   useEffect(() => {
     if (stage !== 'lesson' || format !== 'video' || source || !playing) return
     filmStartedAt.current = performance.now()
@@ -326,7 +431,7 @@ function LessonFlow({ api, article, film, format, canPlay, onUpgrade, refresh }:
     const fromSec = currentSec
     const toSec = clampVideoSeek(target, maxWatchedSec)
     if (target > maxWatchedSec) setTip('还没看到的地方不能快进跳过，已经看过的部分可以随时往回拉着重听。')
-    else setTip('')
+    else if (maxWatchedSec - toSec > 0.05) setTip('')
     if (Math.abs(fromSec - toSec) > 0.05) setRewinds(events => [...events, { fromSec, toSec }])
     previousSecond.current = toSec
     setCurrentSec(toSec)
@@ -430,24 +535,45 @@ function LessonFlow({ api, article, film, format, canPlay, onUpgrade, refresh }:
 
   const articleElapsed = stage === 'lesson' && format === 'article' ? Math.max(0, Math.floor((performance.now() - paragraphStartedAt.current) / 1000)) : 0
   const lessonElapsed = stage === 'lesson' ? Math.max(0, Math.floor((Date.now() - lessonStartedAt.current) / 1000)) : 0
-  const currentText = format === 'article' ? article.paragraphs[paragraph] : ''
   const maxPercent = Math.max(0, Math.min(100, maxWatchedSec / Math.max(1, duration) * 100))
   const currentPercent = Math.max(0, Math.min(maxPercent, currentSec / Math.max(1, duration) * 100))
   const progressStyle = { '--played': `${currentPercent}%`, '--watched': `${maxPercent}%` } as CSSProperties
   const reminderElapsed = format === 'article' ? lessonElapsed : Math.floor(currentSec)
 
   return (
-    <div className="v3-endurance-flow">
+    <div key={stage} className="v3-endurance-flow elastic-scale">
       {stage === 'prepare' && <div className="v3-prepare-panel">
-        <p className="v3-step-label">第一步 · 开始前先静心 45 秒</p>
-        <div className="v3-prepare-tabs" role="group" aria-label="静心方式">
-          <button aria-pressed={breathingStyle === 'dot'} onClick={() => setBreathingStyle('dot')}>看着圆点</button>
-          <button aria-pressed={breathingStyle === 'breath'} onClick={() => setBreathingStyle('breath')}>跟着呼吸</button>
+        <div className="v3-prepare-copy">
+          <Artwork id={0} training />
+          <h3 className="v3-step-label">第一步 · 开始前先静心 45 秒</h3>
+          <div className="v3-prepare-tabs" role="group" aria-label="静心方式">
+            {(['dot', 'breath'] as const).map(style => (
+              <button
+                key={style}
+                aria-pressed={breathingStyle === style}
+                onClick={() => {
+                  if (style === breathingStyle) return
+                  setPrepSeconds(45)
+                  setBreathingStyle(style)
+                }}
+              >
+                {style === 'dot' ? '看着圆点' : '跟着呼吸'}
+              </button>
+            ))}
+          </div>
+          <p>{breathingStyle === 'dot' ? '看着圆心，走神了就把目光移回来。' : '跟着圆球的起伏，慢慢吸气、呼气。'}</p>
+          {(!canPlay || prepSeconds <= 35) && (
+            <button className="v3-secondary" onClick={startLesson}>
+              {canPlay ? '心静下来了，直接开始' : '解锁下一段练习'}
+            </button>
+          )}
         </div>
-        <div className={`v3-focus-dot ${breathingStyle === 'breath' ? 'v3-breathing' : ''}`} />
-        <p>{breathingStyle === 'dot' ? '盯着圆点看，收收心。' : '鼻子吸满 → 再补吸一小口 → 嘴巴慢呼气。'}</p>
-        <strong className="v3-countdown">{prepSeconds} 秒</strong>
-        {prepSeconds <= 35 && <button className="v3-secondary" onClick={() => setStage('lesson')}>心静下来了，直接开始</button>}
+        <div key={breathingStyle} className="v3-focus-practice elastic-scale">
+          {breathingStyle === 'breath' ? <Breath seconds={45} /> : <>
+            <div className="v3-focus-target" aria-hidden="true" />
+            <strong className="v3-countdown">本轮剩余 {prepSeconds} 秒</strong>
+          </>}
+        </div>
       </div>}
 
       {stage === 'lesson' && <div className="v3-lesson-panel">
@@ -498,7 +624,7 @@ function LessonFlow({ api, article, film, format, canPlay, onUpgrade, refresh }:
             </label>
             <span className="v3-video-time">{Math.floor(currentSec)} / {Math.floor(duration)} 秒</span>
           </div>
-          <p className="v3-video-tip">能往回看、不能往后跳。</p>
+          <p className="v3-video-tip">已看过的部分可以拖动回看，没看过的部分不能快进。</p>
           {tip && <p className="v3-inline-tip" role="status">{tip}</p>}
           <label className="v3-upload-control">添加设备上的 mp4 / webm
             <input type="file" accept="video/mp4,video/webm,.mp4,.webm" onChange={event => uploadVideo(event.target.files?.[0])} />
@@ -523,11 +649,23 @@ function LessonFlow({ api, article, film, format, canPlay, onUpgrade, refresh }:
       </div>}
 
       {stage === 'result' && feedback && <div className="v3-recall-result" role="status">
-        <Check size={24} /><p className="v3-bean-award">+45 专注能量豆</p>
-        <p><strong>你抓住了：</strong>{feedback.caught_well}</p>
+        <p className="v3-bean-award"><Check size={24} /> +45 专注能量豆</p>
+        <p>{feedback.caught_well}</p>
         <p><strong>条件与例外：</strong>{feedback.missed_condition}</p>
         <p><strong>下次留意：</strong>{feedback.next_cue}</p>
-        <button className="v3-secondary" onClick={() => { setStage('prepare'); setPrepSeconds(45); setParagraph(0); setCurrentSec(0); setMaxWatchedSec(0); setRewinds([]); setBlurCount(0); setFeedback(undefined); setClaimAnswer(''); setConditionAnswer('') }}>再练一段</button>
+        <button className="v3-secondary" onClick={() => {
+          setStage('prepare')
+          setPrepSeconds(45)
+          setParagraph(0)
+          setCurrentSec(0)
+          setMaxWatchedSec(0)
+          setRewinds([])
+          setBlurCount(0)
+          setTip('')
+          setFeedback(undefined)
+          setClaimAnswer('')
+          setConditionAnswer('')
+        }}>再练一段</button>
       </div>}
       {error && stage !== 'recall' && <p className="v3-inline-error" role="alert">{error}</p>}
     </div>

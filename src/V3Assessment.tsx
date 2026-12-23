@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   ArrowRight,
   BookOpen,
@@ -32,6 +32,8 @@ import {
   type V3SessionRecord,
 } from './v3Scoring.ts'
 import { speakChinese } from './v3Playback.ts'
+import { Artwork, Heading } from './ui.tsx'
+import { Annotate } from './v3MotionUI.tsx'
 import { V3TaskStage, DotWarmup, WordRecall } from './V3TaskStage.tsx'
 
 export interface V3AssessmentProps {
@@ -165,6 +167,59 @@ export function Landscape() {
   )
 }
 
+const introStyles = `
+  .v3-intro .v3-landscape {
+    max-width: 190px;
+  }
+
+  .v3-intro .v3-group-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 32px;
+  }
+
+  .v3-group-card p {
+    text-wrap: balance;
+  }
+
+  @media (max-width: 940px) {
+    .v3-intro .v3-group-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 680px) {
+    .v3-intro {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .v3-intro .v3-group-grid {
+      order: 1;
+      grid-template-columns: minmax(0, 1fr);
+      margin-bottom: 0;
+    }
+  }
+`
+
+function GroupOverview() {
+  return (
+    <ol className="v3-group-grid" aria-label="六组测试内容">
+      {groups.map((group, idx) => (
+        <li
+          key={group.name}
+          className="v3-group-card hover-lift border-trace elastic-scale"
+          style={{ '--sk-delay': `${idx * 40}ms` } as CSSProperties}
+        >
+          <Artwork id={idx} />
+          <h2>{group.name}</h2>
+          <p>{group.ids.map(id => titles[id]).join(' · ')}</p>
+          <small className="v3-badge">随机抽 1 项</small>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
 function Intro({
   initialMuted,
   onStart,
@@ -179,68 +234,63 @@ function Intro({
   const [muted, setMuted] = useState(initialMuted)
   const [answers, setAnswers] = useState<Record<string, string>>({})
   return (
-    <section className="v3-card v3-intro">
+    <section className="v3-intro">
+      <style>{introStyles}</style>
       <header className="v3-hero">
         <Landscape />
-        <div className="v3-brand">
-          <span className="mark" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-            <i />
-            <b />
-          </span>
-          一刻专注
-        </div>
-        <h1>六项日常注意力小测试</h1>
+        <Heading>六项日常注意力小测试</Heading>
         <p>
-          每组随机抽 1 项（共 6 项，约 6 分钟），做完直接看免费基础结果，不把不同题目硬凑成一个总分。
+          每组随机抽 1 项，共 6 项，约 6 分钟。做完就能免费看每项表现，
+          <Annotate note="逐项实话实说">不硬凑假总分</Annotate>
         </p>
       </header>
       {tools}
-      <div className="v3-survey">
-        <div className="v3-row">
-          <h2>先选选最近的情况</h2>
-          <span className="v3-time">
-            <Clock3 />约 15 秒
-          </span>
+      <GroupOverview />
+      <div className="v3-card v3-setup">
+        <div className="v3-survey">
+          <div className="v3-row">
+            <h2>先选选最近的情况</h2>
+            <span className="v3-time">
+              <Clock3 />约 15 秒
+            </span>
+          </div>
+          {habits.map(({ key, label, options, icon: Icon }) => (
+            <fieldset key={key}>
+              <legend>
+                <Icon aria-hidden="true" />
+                {label}
+              </legend>
+              <div className="v3-picks">
+                {options.map((option) => (
+                  <label key={option}>
+                    <input
+                      type="radio"
+                      name={key}
+                      value={option}
+                      checked={answers[key] === option}
+                      onChange={() => setAnswers({ ...answers, [key]: option })}
+                    />
+                    <span>{option}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          ))}
         </div>
-        {habits.map(({ key, label, options, icon: Icon }) => (
-          <fieldset key={key}>
-            <legend>
-              <Icon aria-hidden="true" />
-              {label}
-            </legend>
-            <div className="v3-picks">
-              {options.map((option) => (
-                <label key={option}>
-                  <input
-                    type="radio"
-                    name={key}
-                    value={option}
-                    checked={answers[key] === option}
-                    onChange={() => setAnswers({ ...answers, [key]: option })}
-                  />
-                  <span>{option}</span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
-        ))}
-      </div>
-      <label className="v3-mute">
-        <input type="checkbox" checked={muted} onChange={(e) => setMuted(e.target.checked)} />
-        <span>当前不方便听声音（最后一项自动换成文字阅读题）</span>
-      </label>
-      <button className="v3-primary" onClick={() => onStart(muted, answers)}>
-        开始抽题并测试
-        <ArrowRight aria-hidden="true" />
-      </button>
-      {onExit && (
-        <button className="v3-link" onClick={onExit}>
-          返回首页
+        <label className="v3-mute">
+          <input type="checkbox" checked={muted} onChange={(e) => setMuted(e.target.checked)} />
+          <span>当前不方便听声音（最后一项自动换成文字阅读题）</span>
+        </label>
+        <button className="v3-primary" onClick={() => onStart(muted, answers)}>
+          开始抽题并测试
+          <ArrowRight aria-hidden="true" />
         </button>
-      )}
+        {onExit && (
+          <button className="v3-link" onClick={onExit}>
+            返回首页
+          </button>
+        )}
+      </div>
     </section>
   )
 }
@@ -274,6 +324,21 @@ function SoundCheck({ onSwap }: { onSwap: () => void }) {
 
 type Phase = 'instructions' | 'practice' | 'ready' | 'warmup' | 'formal' | 'recall'
 type InputMethod = V3SessionRecord['inputMethod']
+
+const stageStyles = `
+  .v3-page[data-task] .v3-stage {
+    padding: 0;
+    box-shadow: none;
+  }
+
+  .v3-page[data-task] .v3-stage.elastic-scale {
+    animation-duration: 150ms;
+  }
+
+  .v3-round-head h1:focus {
+    outline: none;
+  }
+`
 
 function TaskRound({
   id,
@@ -321,7 +386,8 @@ function TaskRound({
   }
 
   return (
-    <main className="v3" data-task={id} data-phase={phase}>
+    <main className="wrap v3 v3-page" data-task={id} data-phase={phase}>
+      <style>{stageStyles}</style>
       <section className="v3-card v3-round">
         <header className="v3-round-head">
           <div className="v3-steps" aria-hidden="true">
@@ -344,7 +410,7 @@ function TaskRound({
           </div>
         </header>
         {(phase === 'instructions' || phase === 'ready') && (
-          <div className="v3-guide">
+          <div className="v3-guide elastic-scale">
             <div className="v3-guide-title">
               {phase === 'ready' ? <Check /> : <GuideIcon />}
               <h2>{phase === 'ready' ? '试做结束，准备好就开始吧' : '这项怎么做'}</h2>
@@ -498,7 +564,7 @@ export function V3Assessment({
   if (session) {
     if (onComplete) return null
     return (
-      <main className="v3">
+      <main className="wrap v3 v3-page">
         <FreeSummary
           session={session}
           onExit={onExit}
@@ -512,7 +578,7 @@ export function V3Assessment({
   }
   if (!draw.length) {
     return (
-      <main className="v3">
+      <main className="wrap v3 v3-page">
         <Intro initialMuted={initialMuted} onStart={start} onExit={onExit} tools={tools} />
         {afterIntro}
       </main>

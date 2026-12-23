@@ -3,9 +3,37 @@ import { ArrowRight, CalendarDays, Keyboard, Share2, Smartphone } from 'lucide-r
 import { activePass, dayMs, localDay, money, plans, quotePlan, reportTier, type PlanId } from './commerce.ts'
 import { generateGroundedAiReport, type ApiClient } from './apiClient.ts'
 import { basicSummary, type DetailedReport } from './v3Analysis.ts'
-import { titles, type TaskId } from './v3Tasks.ts'
+import { groups, titles, type TaskId } from './v3Tasks.ts'
 import type { Result, V3SessionRecord } from './v3Scoring.ts'
-import { Landscape } from './V3Assessment.tsx'
+import { Artwork, Heading } from './ui.tsx'
+import { Annotate, SkeletonBlock } from './v3MotionUI.tsx'
+
+const reportStyles = `
+  .v3-report .v3-style-tag {
+    margin: 20px 0 8px;
+    font-size: 24px;
+  }
+
+  .v3-report .v3-results {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 32px;
+  }
+
+  .v3-result-card .bar-track {
+    height: 14px;
+    padding: 3px;
+  }
+
+  .v3-report .v3-lock {
+    backdrop-filter: blur(8px);
+  }
+
+  @media (max-width: 800px) {
+    .v3-report .v3-results {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+`
 
 type OfferProps = {
   api: ApiClient
@@ -39,12 +67,12 @@ function Offers(props: OfferProps) {
     <div className="v3-lock">
       <h2>🔒 你的详细原因分析与 7 天练习安排已备好</h2>
       <div className="v3-offers">
-        <button onClick={() => props.buy('single')}>
+        <button className="border-trace" onClick={() => props.buy('single')}>
           <b>{plans.single.name}</b>
           <strong>{money(props.api.priceFor('single'))} <small>/ 次</small></strong>
           <span>只解开这次报告的毛玻璃看原因和注意方向，不含每日带练课表</span>
         </button>
-        <button className="v3-featured" onClick={() => props.buy('weekly')}>
+        <button className="v3-featured border-trace" onClick={() => props.buy('weekly')}>
           <b>{plans.weekly.name}</b>
           <strong>{money(props.api.weeklyPriceCents)} <small>/ 7天</small></strong>
           <span>含本次完整 AI 分析 + 排好 7 天练习表 + 开放全部换新小训练与原速看干货</span>
@@ -56,11 +84,15 @@ function Offers(props: OfferProps) {
 }
 
 function TaskCard({ result: r, index }: { result: Result; index: number }) {
+  const groupIndex = groups.findIndex(group => group.ids.includes(r.id))
   return (
-    <li>
-      <div className="v3-row">
-        <h3><span>0{index + 1}</span>{titles[r.id]}</h3>
-        <b>{r.skipped ? '已跳过' : `答对 ${r.hits} / ${r.total}`}</b>
+    <li className="v3-result-card border-trace">
+      <div className="v3-result-head">
+        <Artwork id={groupIndex} />
+        <div className="v3-row">
+          <h3><span>0{index + 1}</span>{titles[r.id]}</h3>
+          <b>{r.skipped ? '已跳过' : `答对 ${r.hits} / ${r.total}`}</b>
+        </div>
       </div>
       {r.conditions?.map(c => {
         const counts = `答对 ${c.hits}，答错 ${c.errors}，超时 ${c.timeouts}`
@@ -72,7 +104,7 @@ function TaskCard({ result: r, index }: { result: Result; index: number }) {
           <div key={c.kind}>
             <div className="v3-condition" title={counts}>
               <span>{c.label}</span>
-              <div className="v3-bar" role="img" aria-label={counts}>
+              <div className="v3-bar bar-track" role="img" aria-label={counts}>
                 <i style={{ flex: c.hits }} />
                 <i style={{ flex: c.errors }} />
                 <i style={{ flex: c.timeouts }} />
@@ -194,14 +226,14 @@ function PaidSection({ api, session, buy, start, share, now }: ReportProps) {
   if (error) return (
     <button onClick={() => setRetry(retry + 1)}>没有读到详细报告，点这里重新加载</button>
   )
-  if (!data) return <p role="status">正在打开你的报告…</p>
+  if (!data) return <SkeletonBlock lines={4} />
   const weekly = quotePlan(api.account, 'weekly', id, api.weeklyPriceCents, now, api.prices)
   const pass = activePass(api.account, now)
   const first = Math.max(pass?.paidAt ?? 0, session.completedAt)
   const elapsed = Math.min(localDay(now) - localDay(first), Math.floor((now - first) / dayMs) + 1)
   return (
     <>
-      <div className="v3-detail">
+      <div className="v3-detail elastic-scale">
         {api.mode === 'demo' && <small>本机演示 · 以下内容按这轮的实际记录整理</small>}
         <Analysis report={data} />
         <button className="v3-link" onClick={share}><Share2 />保存专注分享长图</button>
@@ -210,16 +242,22 @@ function PaidSection({ api, session, buy, start, share, now }: ReportProps) {
         <div className="v3-upgrade">
           <h2>🔒 7 天练习安排</h2>
           <LockedSchedule session={session} />
-          <p>{weekly.upgradeFromOrderId
-            ? `觉得说得挺准？72 小时内补差价 +${money(weekly.amountCents)}（原价 ${money(weekly.priceCents)}）即可直接拿到 7 天练习安排并开放全部日常训练`
-            : '单次分析已解锁。开通周卡可以查看 7 天练习安排，练习不限次。'}</p>
+          {weekly.upgradeFromOrderId ? (
+            <p>
+              觉得说得挺准？72 小时内补差价{' '}
+              <Annotate note="72小时内直抵">{`+${money(weekly.amountCents)}`}</Annotate>
+              （原价 {money(weekly.priceCents)}）即可直接拿到 7 天练习安排并开放全部日常训练
+            </p>
+          ) : (
+            <p>单次分析已解锁。开通周卡可以查看 7 天练习安排，练习不限次。</p>
+          )}
           <button className="v3-primary" onClick={() => buy('weekly')}>
             {weekly.upgradeFromOrderId ? '补差价升级 +' : '开通周卡 '}{money(weekly.amountCents)}
           </button>
           <LongerPlans {...offer} />
         </div>
       ) : (
-        <div className="v3-detail">
+        <div className="v3-detail elastic-scale">
           <Schedule report={data} today={Math.max(0, elapsed) % 7 + 1} start={start} />
           {tier === 'weekly' && (
             <div className="v3-upgrade">
@@ -250,15 +288,22 @@ export function V3ReportView(props: ReportProps) {
   const touch = session.inputMethod === 'touch'
   const tier = reportTier(api.account, session.id, now)
   return (
-    <main className="v3 v3-report">
-      <section className="v3-card">
+    <main className="wrap v3 v3-page v3-report">
+      <style>{reportStyles}</style>
+      <section className="v3-report-summary">
         <header className="v3-hero">
-          <Landscape />
-          <span className="v3-badge">免费基础结果</span>
-          <h1>已完成 {done} / 6 项</h1>
-          <div className="v3-badge">
-            {touch ? <Smartphone /> : <Keyboard />}{touch ? '触屏记录' : '键盘记录'}
+          <Heading>本次测试报告</Heading>
+          <div className="v3-report-badges">
+            <span className="v3-badge">免费基础结果</span>
+            <span className="v3-badge">已完成 {done} / 6 项</span>
+            <span className="v3-badge">
+              {touch ? <Smartphone /> : <Keyboard />}
+              {touch ? '触屏记录' : '键盘记录'}
+            </span>
           </div>
+          <h2 className="v3-style-tag">
+            <Annotate note="按本轮实测生成">{session.styleTag}</Annotate>
+          </h2>
           <p>触屏和键盘的答对用时分开记录。</p>
         </header>
         {tools}
