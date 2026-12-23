@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ArrowRight, CircleHelp, ClipboardList, Download, FileChartColumn,
   LockKeyhole, LogOut, Shield, Sprout, Sun, UserRound,
@@ -17,7 +17,7 @@ import { V3TrainingView } from './V3TrainingView.tsx'
 import { titles, generateTrials, type TaskId } from './v3Tasks.ts'
 import { createSessionRecord, scoreV3Task, type V3SessionRecord } from './v3Scoring.ts'
 import { AdminConsole } from './AdminConsole.tsx'
-import { V3HomepageSections } from './V3CuratedLinks.tsx'
+import { V3CheckInStrip, V3ScienceShelf } from './V3CuratedLinks.tsx'
 import { V3DemoSwitcher } from './V3DemoSwitcher.tsx'
 
 declare global {
@@ -34,6 +34,8 @@ declare global {
     __SUIBIAN_PROD__?: boolean
   }
 }
+
+const guideSeenKey = 'suibian.v3.guideSeen'
 
 const shellStyles = `
   .topbar .top-inner:has(nav[aria-label="主要页面"]) {
@@ -88,7 +90,56 @@ const shellStyles = `
   .v3-sheet-card.v3-help-sheet {
     display: grid;
     gap: 16px;
-    width: min(100%, 520px);
+    width: min(100%, 660px);
+  }
+
+  .v3-help-sheet h2 {
+    font-size: clamp(20px, 4vw, 24px);
+    text-wrap: balance;
+  }
+
+  .v3-help-sheet :is(h2, h3) > span {
+    display: inline-block;
+  }
+
+  .v3-help-sheet .v3-guide-steps {
+    display: grid;
+    gap: 14px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .v3-guide-steps > li {
+    position: relative;
+    padding: 14px;
+    border-radius: 18px;
+    box-shadow: var(--pressed);
+  }
+
+  .v3-guide-steps > li::before {
+    content: counter(list-item);
+    position: absolute;
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: var(--base);
+    box-shadow: var(--near);
+    font-weight: 700;
+  }
+
+  .v3-guide-steps h3 {
+    margin: 0 0 6px 38px;
+    font-size: 16px;
+    line-height: 1.75;
+  }
+
+  .v3-guide-steps p {
+    margin: 4px 0 0;
+    font-size: 15px;
+    line-height: 1.65;
   }
 
   @media (min-width: 761px) and (max-width: 860px) {
@@ -391,6 +442,7 @@ export function V3App() {
   const { api, ready, error, refresh, configureBase } = useApi()
   const [sessionId, setSessionId] = useState('')
   const [helpOpen, setHelpOpen] = useState(false)
+  const guideChecked = useRef(false)
   const [mist, setMist] = useState(() => localStorage.getItem('suibian.theme') === 'mist')
   const [changingSkin, setChangingSkin] = useState(false)
   const [shopOpen, setShopOpen] = useState(false)
@@ -437,6 +489,17 @@ export function V3App() {
     else delete document.documentElement.dataset.miniapp
     document.documentElement.dataset.inputMethod = miniApp ? 'touch' : 'keyboard'
   }, [miniApp])
+  useEffect(() => {
+    if (!ready || guideChecked.current) return
+    guideChecked.current = true
+    if (!adminUnlocked && localStorage.getItem(guideSeenKey) !== '1') setHelpOpen(true)
+  }, [ready, adminUnlocked])
+
+  function dismissHelp() {
+    localStorage.setItem(guideSeenKey, '1')
+    setHelpOpen(false)
+  }
+
   const theme = api.account.theme === 'cream' && mist ? 'mist' : api.account.theme
   const nextTheme = theme === 'mist' ? 'cream' : 'mist'
   const nextThemeName = nextTheme === 'mist' ? '浅灰蓝' : '浅米黄'
@@ -788,7 +851,9 @@ export function V3App() {
           beforeStart={canStart} onComplete={completed}
           onExit={() => { setReportSession(undefined); setSessionId('') }} tools={tools}
           taskSettings={api.adminConfig.tasks}
-          afterIntro={<V3HomepageSections api={api} refresh={sync} openShop={() => setShopOpen(true)} />} />
+          checkInBar={<V3CheckInStrip api={api} refresh={sync} openShop={() => setShopOpen(true)} />}
+          afterIntro={<V3ScienceShelf api={api} />}
+        />
         {api.account.assessments.length > 0 && showSaved && (
           <aside className="v3-saved"><h2>以前的测试结果</h2>
             {api.account.assessments.slice(0, 5).map(record => (
@@ -843,11 +908,32 @@ export function V3App() {
       {window.__SUIBIAN_PROD__ !== true && (
         <V3DemoSwitcher miniApp={miniApp} onToggleView={() => setMiniOverride(!miniApp)} />
       )}
-      <AnimatedPresenceSheet open={helpOpen} onClose={() => setHelpOpen(false)} label="使用说明" className="v3-help-sheet">
-        <h2>使用说明</h2>
-        <p><strong>注意力测试：</strong>找个安静的地方，按平时的节奏完成六项小测试。每项开始前都可以先试做。</p>
-        <p><strong>每日训练：</strong>先看圆点或跟着呼吸，再读一段文章或看一段原速视频。看完后，试着说出结论和适用条件。</p>
-        <p><strong>测试报告：</strong>完成测试后，在这里查看各项表现。点右上角的能量豆可以签到和兑换。</p>
+      <AnimatedPresenceSheet open={helpOpen} onClose={dismissHelp} label="使用说明" className="v3-help-sheet">
+        <h2>新朋友上手指南 · <span>四步找回专注定力</span></h2>
+        <p>第一次来不用注册，按下面 4 步走一遍就能摸清状态、开始恢复练习：</p>
+        <ol className="v3-guide-steps">
+          <li>
+            <h3><span>先花 6 分钟测一轮</span><span>「注意力测试」</span></h3>
+            <p>选好昨晚的睡眠情况和平时的倍速习惯，做完 6 道小测试。每题都能先试做。</p>
+            <p>不用凑总分，分项看就知道：是手快容易误按，被打断后接不上，还是读长文容易漏看条件？</p>
+          </li>
+          <li>
+            <h3><span>去「测试报告」看</span><span>卡点与 7 天练习表</span></h3>
+            <p>先免费看小结和每题对错，找出最容易卡住的一两个场景，优先练这几处。</p>
+            <p>想细看原因和 7 天练习安排，可以解锁 AI 详解。先买单次，72 小时内还能补差价升级。</p>
+          </li>
+          <li>
+            <h3><span>每天玩两局「换新小训练」</span><span>（每局 2–3 分钟）</span></h3>
+            <p>在「每日训练」里挑一两局今天更新的小游戏，练习应对临时消息、双线来回切或忙中记事。</p>
+            <p>练的是回完消息、切回窗口后，还记得下一步该做什么。</p>
+          </li>
+          <li>
+            <h3><span>练一段「1.0x 原速看干货」，</span><span>攒豆换好物</span></h3>
+            <p>静心 45 秒，读篇科普或看段短片。倍速锁在 1.0x，看过的能回拉，没看的不能快进。</p>
+            <p>盖住内容，用 20 秒说出结论和成立条件。习惯了倍速也别急，慢慢练到能专心读 7–10 分钟。</p>
+            <p>签到和练习都能攒能量豆，点右上角就能换补签卡、重测券和护眼皮肤。</p>
+          </li>
+        </ol>
         {api.account.skins.length > 0 && (
           <div className="tools" role="group" aria-label="已兑换的皮肤">
             {api.account.skins.map(skin => (
@@ -857,6 +943,7 @@ export function V3App() {
             ))}
           </div>
         )}
+        <button className="v3-primary" onClick={dismissHelp}>我知道了，开始体验</button>
       </AnimatedPresenceSheet>
       {message && <p className="v3-app-message" role="status">{message}</p>}
       {shopOpen && <BeanShopModal api={api} sync={sync} close={() => setShopOpen(false)} />}

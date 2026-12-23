@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type JSX } from 'react'
 import { ArrowUpRight, BookOpen, CalendarCheck, Coins } from 'lucide-react'
 import { localDay } from './commerce.ts'
 import { enabledScienceLinks, recordScienceClick, saveAdminConfig } from './v3AdminData.ts'
@@ -10,7 +10,7 @@ const shelfStyles = `
   }
 `
 
-interface HomepageProps {
+export interface HomepageProps {
   api: ApiClient
   refresh: () => void
   openShop: () => void
@@ -105,12 +105,24 @@ function CheckInStrip({ api, refresh, openShop }: HomepageProps) {
   )
 }
 
-export function V3HomepageSections(props: HomepageProps) {
+export function V3CheckInStrip(props: HomepageProps): JSX.Element {
+  return <CheckInStrip {...props} />
+}
+
+export function V3ScienceShelf({ api }: { api: ApiClient }): JSX.Element {
+  return (
+    <>
+      <style>{shelfStyles}</style>
+      <ScienceShelf api={api} />
+    </>
+  )
+}
+
+export function V3HomepageSections(props: HomepageProps): JSX.Element {
   return (
     <div className="v3-home-sections">
-      <style>{shelfStyles}</style>
-      <CheckInStrip {...props} />
-      <ScienceShelf api={props.api} />
+      <V3CheckInStrip {...props} />
+      <V3ScienceShelf api={props.api} />
     </div>
   )
 }

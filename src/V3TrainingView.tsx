@@ -87,9 +87,17 @@ export function V3TrainingView({ api, sync, upgrade, onShop, now }: {
     <main className="wrap v3-page v3-training-home">
       <style>{trainingStyles}</style>
       <header className="v3-training-heading">
-        <Heading>日常定力与原速训练</Heading>
-        <Annotate note="已看可回拉 · 未看禁快进">1.0x 原速复健</Annotate>
+        <Heading>每日小训练与原速复健</Heading>
+        <Annotate note="先练反应 · 再练耐心">每天 10 分钟</Annotate>
       </header>
+      <MiniGames
+        api={api}
+        weakestGroups={account.assessments[0]?.weakestGroups ?? []}
+        canPlay={member || !used('game')}
+        onUpgrade={upgrade}
+        refresh={sync}
+        gameSettings={adminConfig.games}
+      />
       <EnduranceRehab
         api={api}
         account={account}
@@ -98,14 +106,6 @@ export function V3TrainingView({ api, sync, upgrade, onShop, now }: {
         onShop={onShop}
         refresh={sync}
         customLessons={adminConfig.lessons}
-      />
-      <MiniGames
-        api={api}
-        weakestGroups={account.assessments[0]?.weakestGroups ?? []}
-        canPlay={member || !used('game')}
-        onUpgrade={upgrade}
-        refresh={sync}
-        gameSettings={adminConfig.games}
       />
       <WeeklyChart account={account} api={api} />
     </main>

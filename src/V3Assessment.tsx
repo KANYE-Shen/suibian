@@ -43,6 +43,7 @@ export interface V3AssessmentProps {
   onExit?: () => void
   beforeStart?: () => boolean
   tools?: ReactNode
+  checkInBar?: ReactNode
   afterIntro?: ReactNode
   taskSettings?: Partial<Record<TaskId, { enabled?: boolean; weight?: number }>>
 }
@@ -174,7 +175,6 @@ const introStyles = `
 
   .v3-intro .v3-group-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 32px;
   }
 
   .v3-group-card p {
@@ -188,15 +188,8 @@ const introStyles = `
   }
 
   @media (max-width: 680px) {
-    .v3-intro {
-      display: flex;
-      flex-direction: column;
-    }
-
     .v3-intro .v3-group-grid {
-      order: 1;
       grid-template-columns: minmax(0, 1fr);
-      margin-bottom: 0;
     }
   }
 `
@@ -213,7 +206,6 @@ function GroupOverview() {
           <Artwork id={idx} />
           <h2>{group.name}</h2>
           <p>{group.ids.map(id => titles[id]).join(' · ')}</p>
-          <small className="v3-badge">随机抽 1 项</small>
         </li>
       ))}
     </ol>
@@ -223,13 +215,13 @@ function GroupOverview() {
 function Intro({
   initialMuted,
   onStart,
-  onExit,
   tools,
+  checkInBar,
 }: {
   initialMuted: boolean
   onStart: (muted: boolean, answers: Record<string, string>) => void
-  onExit?: () => void
   tools?: ReactNode
+  checkInBar?: ReactNode
 }) {
   const [muted, setMuted] = useState(initialMuted)
   const [answers, setAnswers] = useState<Record<string, string>>({})
@@ -245,7 +237,7 @@ function Intro({
         </p>
       </header>
       {tools}
-      <GroupOverview />
+      {checkInBar}
       <div className="v3-card v3-setup">
         <div className="v3-survey">
           <div className="v3-row">
@@ -285,12 +277,8 @@ function Intro({
           开始抽题并测试
           <ArrowRight aria-hidden="true" />
         </button>
-        {onExit && (
-          <button className="v3-link" onClick={onExit}>
-            返回首页
-          </button>
-        )}
       </div>
+      <GroupOverview />
     </section>
   )
 }
@@ -515,6 +503,7 @@ export function V3Assessment({
   onExit,
   beforeStart,
   tools,
+  checkInBar,
   afterIntro,
   taskSettings,
 }: V3AssessmentProps = {}) {
@@ -579,7 +568,12 @@ export function V3Assessment({
   if (!draw.length) {
     return (
       <main className="wrap v3 v3-page">
-        <Intro initialMuted={initialMuted} onStart={start} onExit={onExit} tools={tools} />
+        <Intro
+          initialMuted={initialMuted}
+          onStart={start}
+          tools={tools}
+          checkInBar={checkInBar}
+        />
         {afterIntro}
       </main>
     )

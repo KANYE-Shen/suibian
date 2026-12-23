@@ -290,27 +290,28 @@ export function V3ReportView(props: ReportProps) {
   return (
     <main className="wrap v3 v3-page v3-report">
       <style>{reportStyles}</style>
-      <section className="v3-report-summary">
-        <header className="v3-hero">
-          <Heading>本次测试报告</Heading>
-          <div className="v3-report-badges">
-            <span className="v3-badge">免费基础结果</span>
-            <span className="v3-badge">已完成 {done} / 6 项</span>
-            <span className="v3-badge">
-              {touch ? <Smartphone /> : <Keyboard />}
-              {touch ? '触屏记录' : '键盘记录'}
-            </span>
-          </div>
-          <h2 className="v3-style-tag">
-            <Annotate note="按本轮实测生成">{session.styleTag}</Annotate>
-          </h2>
-          <p>触屏和键盘的答对用时分开记录。</p>
-        </header>
-        {tools}
-        <section className="v3-overview">
-          <h2>基础表现小结</h2>
-          <p>{basicSummary(session)}</p>
-        </section>
+      <header className="v3-hero">
+        <Heading>本次测试报告</Heading>
+        <div className="v3-report-badges">
+          <span className="v3-badge">免费基础结果</span>
+          <span className="v3-badge">已完成 {done} / 6 项</span>
+          <span className="v3-badge">
+            {touch ? <Smartphone /> : <Keyboard />}
+            {touch ? '触屏记录' : '键盘记录'}
+          </span>
+        </div>
+        <h2 className="v3-style-tag">
+          <Annotate note="按本轮实测生成">{session.styleTag}</Annotate>
+        </h2>
+        <p>触屏和键盘的答对用时分开记录。</p>
+      </header>
+      {tools}
+      <section className="v3-overview">
+        <h2>基础表现小结</h2>
+        <p>{basicSummary(session)}</p>
+      </section>
+      <PaidSection key={session.id + tier + api.account.id} {...props} />
+      <section className="v3-report-breakdown">
         <div className="v3-legend">
           <h2>逐项看结果</h2>
           <span><i />答对</span><span><i />答错</span><span><i />超时</span>
@@ -319,7 +320,6 @@ export function V3ReportView(props: ReportProps) {
           {session.results.map((r, i) => <TaskCard key={r.id} result={r} index={i} />)}
         </ol>
       </section>
-      <PaidSection key={session.id + tier + api.account.id} {...props} />
       <button className="v3-link" onClick={restart}>再测一轮</button>
     </main>
   )

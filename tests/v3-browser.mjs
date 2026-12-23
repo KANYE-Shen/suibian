@@ -64,6 +64,19 @@ async function repeatKey(key, n) {
 
 async function standalone() {
   await page.goto(url + '?mode=miniapp')
+  const guide = page.locator('.v3-help-sheet')
+  const begin = button('我知道了，开始体验')
+  if (await page.evaluate(() => localStorage.getItem('suibian.v3.guideSeen') !== '1')) {
+    await begin.waitFor({ state: 'visible' })
+  }
+  if (await begin.isVisible()) {
+    await see('新朋友上手指南 · 四步找回专注定力')
+    assert.equal(await guide.locator('.v3-guide-steps > li').count(), 4)
+    await begin.click()
+    await run(350)
+    await guide.waitFor({ state: 'hidden' })
+    assert.equal(await page.evaluate(() => localStorage.getItem('suibian.v3.guideSeen')), '1')
+  }
   await see('六项日常注意力小测试')
   await checkWidth()
   await snap('intro-mobile')

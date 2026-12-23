@@ -18,39 +18,64 @@ function useMedia(query: string) {
   return matches
 }
 
+const trailLength = 8
+
 export function CursorAura(): JSX.Element | null {
-  const ref = useRef<HTMLDivElement>(null)
+  const dots = useRef<(HTMLSpanElement | null)[]>([])
   const fine = useMedia('(hover: hover) and (pointer: fine)')
   const reduced = useMedia('(prefers-reduced-motion: reduce)')
 
   useEffect(() => {
-    const aura = ref.current
-    if (!aura || !fine || reduced) return
+    if (!fine || reduced) return
 
-    let frame = 0
-    let x = 0
-    let y = 0
-    let target: EventTarget | null = null
+    const points = dots.current.map((dot, i) => ({
+      dot,
+      x: 0,
+      y: 0,
+      scale: (1 - i * 0.09).toFixed(2),
+      opacity: ((1 - i / trailLength) * 0.72).toFixed(2),
+    }))
+    let mouseX = 0
+    let mouseY = 0
+    let visible = false
+    let frame: number | null = null
 
-    const move = (event: PointerEvent) => {
-      if (event.pointerType === 'touch') return
-      x = event.clientX
-      y = event.clientY
-      target = event.target
-      if (frame) return
-      frame = requestAnimationFrame(() => {
-        frame = 0
-        const active = target instanceof Element && target.closest('h1,h2,h3,h4,h5,h6,p,button,.border-trace')
-        aura.style.transform = `translate3d(${x}px, ${y}px, 0)`
-        aura.style.opacity = active ? '1' : '0.48'
+    function draw() {
+      points.forEach((point, i) => {
+        const previous = points[i - 1]
+        if (!visible || i === 0) {
+          point.x = mouseX
+          point.y = mouseY
+        } else {
+          point.x += (previous.x - point.x) * 0.38
+          point.y += (previous.y - point.y) * 0.38
+        }
+        if (!point.dot) return
+        point.dot.style.transform = `translate3d(${point.x}px, ${point.y}px, 0) scale(${point.scale})`
+        if (!visible) point.dot.style.opacity = point.opacity
       })
+      visible = true
+      // 鼠标快速折返时，尾点可能比中间的点先回到光标处。
+      const settled = points.every(point => Math.hypot(mouseX - point.x, mouseY - point.y) < 0.3)
+      frame = settled ? null : requestAnimationFrame(draw)
     }
 
-    const hide = () => {
-      cancelAnimationFrame(frame)
-      frame = 0
-      aura.style.opacity = '0'
+    function move(event: PointerEvent) {
+      if (event.pointerType === 'touch') return
+      mouseX = event.clientX
+      mouseY = event.clientY
+      if (frame === null) frame = requestAnimationFrame(draw)
     }
+
+    function hide() {
+      if (frame !== null) cancelAnimationFrame(frame)
+      frame = null
+      visible = false
+      for (const { dot } of points) {
+        if (dot) dot.style.opacity = '0'
+      }
+    }
+
     window.addEventListener('pointermove', move, { passive: true })
     document.documentElement.addEventListener('pointerleave', hide)
     window.addEventListener('blur', hide)
@@ -63,7 +88,18 @@ export function CursorAura(): JSX.Element | null {
   }, [fine, reduced])
 
   if (!fine || reduced) return null
-  return <div ref={ref} className="cursor-aura" aria-hidden="true" />
+  return (
+    <div aria-hidden="true" style={{ color: 'var(--primary)', pointerEvents: 'none' }}>
+      {Array.from({ length: trailLength }, (_, i) => (
+        <span
+          key={i}
+          ref={dot => { dots.current[i] = dot }}
+          className="trail-dot"
+          style={{ opacity: 0 }}
+        />
+      ))}
+    </div>
+  )
 }
 
 export function Annotate({ note, children, arrow = true }: {

@@ -356,6 +356,9 @@ main.wrap.v3 {
 }
 
 .v3-intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--card-gap);
   width: 100%;
   max-width: var(--page-max-width);
   margin-inline: auto;
@@ -380,13 +383,13 @@ main.wrap.v3 {
 }
 
 .v3-group-grid {
-  margin-block: var(--card-gap);
+  margin: 0;
   list-style: none;
 }
 
 .v3-group-card {
   display: grid;
-  grid-template-rows: auto auto 1fr auto;
+  grid-template-rows: auto auto 1fr;
   justify-items: center;
   gap: 10px;
   text-align: center;
@@ -404,8 +407,7 @@ main.wrap.v3 {
   object-fit: contain;
 }
 
-.v3-group-card p,
-.v3-group-card .v3-badge {
+.v3-group-card p {
   font-size: var(--text-body);
 }
 
@@ -1055,7 +1057,6 @@ main.wrap.v3 {
   margin-bottom: 3px;
 }
 
-.v3-setup > .v3-link,
 .v3-summary > .v3-link {
   margin-top: 7px;
 }
@@ -1519,8 +1520,16 @@ button.v3-icon-button,
 }
 
 /* 报告与解锁方案 */
+.v3-report {
+  gap: 32px;
+}
+
 .v3-report .v3-hero {
-  padding-right: 0;
+  padding: 0;
+}
+
+.v3-report > :is(.v3-glass, .v3-detail, .v3-upgrade, .v3-skeleton) {
+  max-width: var(--page-max-width);
 }
 
 .v3-report-badges,
@@ -1541,13 +1550,13 @@ button.v3-icon-button,
 }
 
 .v3-style-tag,
-.v3-overview,
 .v3-detail > .v3-upgrade {
   margin-top: var(--card-gap);
 }
 
-.v3-legend {
-  margin-block: var(--card-gap);
+.v3-report-breakdown {
+  display: grid;
+  gap: 32px;
 }
 
 .v3-legend h2 {
@@ -1793,6 +1802,11 @@ html[data-miniapp='true'] .topbar .top-inner.wrap:has(nav[aria-label='主要页�
 
 .v3-account-tools {
   margin-block: 12px var(--card-gap);
+}
+
+.v3-intro > .v3-account-tools,
+.v3-report > .v3-account-tools {
+  margin-block: 0;
 }
 
 .v3-checkin-strip > div {
@@ -2317,8 +2331,8 @@ dialog.v3-sheet-scrim:not([open]) {
 /* 同页嵌入的小组件沿用页面的圆角、间距和焦点反馈。 */
 .v3-page .v3-intro .v3-group-card,
 .v3-page .v3-results > .v3-result-card,
-.v3-page .v3-home-sections .v3-checkin-strip,
-.v3-page .v3-home-sections .v3-science-grid > a,
+.v3-page .v3-checkin-strip,
+.v3-page .v3-science-grid > a,
 .v3-page.v3-report .v3-offers > button,
 .v3-sheet-scrim > section.v3-sheet-card,
 .v3-page.v3-training-home .v3-game-grid .v3-game-card,
@@ -2327,8 +2341,7 @@ main.v3-page[data-task] > .v3-round {
   border-radius: var(--radius-cards);
 }
 
-.v3-page .v3-setup,
-.v3-report-summary {
+.v3-page .v3-setup {
   width: 100%;
   max-width: var(--page-max-width);
   margin-inline: auto;
@@ -2651,20 +2664,18 @@ main.v3-page[data-task] > .v3-round {
   to { transform: translateY(0) rotate(-3deg); opacity: 1; }
 }
 
-.cursor-aura {
+.trail-dot {
   position: fixed;
   left: 0;
   top: 0;
-  width: 34px;
-  height: 34px;
+  width: 8px;
+  height: 8px;
   border-radius: 999px;
-  translate: -50% -50%;
   pointer-events: none;
-  z-index: 9999;
-  background: radial-gradient(circle, color-mix(in srgb, var(--primary) 22%, rgba(255,255,255,0.65)), transparent 64%);
+  background: currentColor;
+  translate: -50% -50%;
   will-change: transform;
-  opacity: 0;
-  transition: opacity 200ms ease-out;
+  z-index: 9999;
 }
 
 .v3-skeleton {
@@ -2726,7 +2737,7 @@ main.v3-page[data-task] > .v3-round {
     transform: rotate(-3deg);
   }
 
-  .cursor-aura {
+  .trail-dot {
     display: none;
   }
 
