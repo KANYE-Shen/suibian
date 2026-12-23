@@ -334,8 +334,13 @@ test('免费内测用已保存的六项记录生成周报，补齐任务编号�
   const request = async (_url: string, init: RequestInit) => {
     payloads.push(JSON.parse(JSON.parse(String(init.body)).messages[1].content))
     const report = {
-      style_tag: '稳健', key_moment: '等灯亮', mechanism_explain: '留意提示', direction_advice: '放慢节奏',
-      week_plan: [undefined, '等灯亮', '无效'].map(task => ({ task, title: '练习', days: '两天', action: '试一轮' })),
+      analysis: {
+        style_tag: '稳健',
+        key_moment: { title: '等灯亮', condition: '出现提示时答对次数', correct_count: 7 },
+        mechanism_explain: ['留意提示', '节奏稳定'],
+        direction_advice: '放慢节奏',
+      },
+      week_plan: [['unravel'], '等灯亮', '无效'].map(task => ({ task, title: '练习', days: '两天', action: '试一轮' })),
       scene_micro_actions: ['工作', '学习', '日常'].map(scene => ({ scene, action: '暂停片刻' })),
     }
     return Response.json({ choices: [{ message: { content: JSON.stringify(report) } }] })
@@ -345,7 +350,7 @@ test('免费内测用已保存的六项记录生成周报，补齐任务编号�
   assert.equal(account.orders[0].id, 'order_beta_free')
   assert.equal(account.orders[0].paidCents, 0)
   assert.ok(account.orders[0].expiresAt > Date.now())
-  const ids = ['sart', 'flanker', 'search', 'two_back', 'switch', 'pvt']
+  const ids = ['sart', 'flanker', 'search', 'two_back', 'unravel', 'pvt']
   const record = {
     ...session, preSurvey: { sleep: '一般' }, focusLosses: 2,
     results: ids.map(id => ({
@@ -357,6 +362,11 @@ test('免费内测用已保存的六项记录生成周报，补齐任务编号�
   const input = { sessionId: session.id, tier: 'single' }
   const report = await call('reports', input)
   assert.equal(report.fallback, false)
+  assert.equal(report.style_tag, '稳健')
+  assert.equal(report.key_moment, '等灯亮，出现提示时答对次数：7。')
+  assert.equal(report.mechanism_explain, '留意提示，节奏稳定。')
+  assert.equal(report.direction_advice, '放慢节奏')
+  assert.equal(report.week_plan[0].task, 'unravel')
   assert.equal(report.week_plan[1].task, 'pvt')
   for (const stage of report.week_plan) assert.ok(ids.includes(stage.task))
   assert.deepEqual(await call('ai/analyze', input), report)

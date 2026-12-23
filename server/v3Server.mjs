@@ -123,6 +123,22 @@ export function createV3Handler(options = {}) {
     return result
   }
 
+  function reportText(value) {
+    if (!value || typeof value !== 'object') return value
+    let text = ''
+    for (const part of Object.values(value)) {
+      if (typeof part !== 'string' && typeof part !== 'number') continue
+      const fragment = String(part).trim()
+      if (!fragment) continue
+      if (text && !/[，。！？；：、]$/.test(text)) {
+        text += typeof part === 'number' ? '：' : '，'
+      }
+      text += fragment
+    }
+    if (!text) return undefined
+    return /[。！？]$/.test(text) ? text : text + '。'
+  }
+
   async function generateReport(db, session, selected, now) {
     const local = () => ({ ...generateGroundedAiReport(session, selected), fallback: true })
     const estimate = 5
@@ -134,18 +150,29 @@ export function createV3Handler(options = {}) {
         session,
         validTaskIds: session.draw?.length ? session.draw : session.results.map(row => row.id),
       }
-      const result = await aiRequest(aiPayload, db.config.prompts[selected])
+      const systemPrompt = db.config.prompts[selected] +
+        '\n顶层必须直接包含字符串字段 style_tag、key_moment、mechanism_explain、direction_advice（不要套在 analysis 里，task 填单个题目编号字符串）。'
+      const result = await aiRequest(aiPayload, systemPrompt)
+      const fields = ['style_tag', 'key_moment', 'mechanism_explain', 'direction_advice']
+      for (const field of fields) {
+        if (result.analysis && typeof result.analysis === 'object') {
+          result[field] ??= result.analysis[field]
+        }
+        result[field] = reportText(result[field])
+      }
+      delete result.analysis
       if (selected === 'single') {
         delete result.week_plan
         delete result.scene_micro_actions
       } else check(result.week_plan?.length === 3 && result.scene_micro_actions?.length === 3,
         '这份练习安排还没写完整。', 502)
-      for (const field of ['style_tag', 'key_moment', 'mechanism_explain', 'direction_advice']) {
+      for (const field of fields) {
         check(typeof result[field] === 'string' && result[field].length <= 5000, '这份分析还没写完整。', 502)
       }
       if (selected !== 'single') {
         const ids = session.results.map(row => row.id)
         for (const [index, stage] of result.week_plan.entries()) {
+          if (Array.isArray(stage.task)) stage.task = stage.task[0]
           stage.task = ids.find(id => id === stage.task || titles[id] === stage.task) ?? ids[index % ids.length]
           check(typeof stage.title === 'string' && typeof stage.days === 'string' &&
             typeof stage.action === 'string', '这份练习安排还没写完整。', 502)
