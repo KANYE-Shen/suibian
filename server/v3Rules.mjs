@@ -443,9 +443,22 @@ var tips = {
 function ranked(results) {
   return results.filter((r) => !r.skipped && r.total).sort((a, b) => b.friction - a.friction);
 }
+function resultText(result, text = result.line) {
+  return result.id === "unravel" ? text.replace("安静等 5 秒", "安静等 3 秒") : text;
+}
+function taskComparison(rows) {
+  const scores = (items) => items.map((r) => `「${titles[r.id]}」${r.hits}/${r.total}`).join("、");
+  const correct = rows.filter((r) => r.hits === r.total);
+  const missed = rows.filter((r) => r.hits < r.total);
+  return [
+    correct.length && `主任务全对：${scores(correct)}。`,
+    missed.length && `有答错或超时：${scores(missed)}。`
+  ].filter(Boolean).join("\n");
+}
 function observations(result) {
   const rows = (result.conditions ?? []).map((c) => ({
     ...c,
+    label: resultText(result, c.label),
     total: c.hits + c.errors + c.timeouts
   })).sort((a, b) => a.hits / a.total - b.hits / b.total || b.total - a.total);
   const worst = rows[0];
@@ -461,7 +474,7 @@ function observations(result) {
       const byMethod = speeds(condition);
       return byMethod.length ? [condition.label + "时，" + byMethod.join("；")] : [];
     });
-    return name + "：" + result.line + (timing2.length ? "分开来看，" + timing2.join("；") + "。" : "");
+    return name + "：" + resultText(result) + (timing2.length ? "分开来看，" + timing2.join("；") + "。" : "");
   }
   const best = rows.at(-1);
   let text = `${name}里，${worst.label}时，${worst.total} 次答对 ${worst.hits} 次`;
@@ -475,46 +488,66 @@ function observations(result) {
 function generateGroundedAiReport(session, tier) {
   const rows = ranked(session.results);
   const target = rows[0];
-  const second = rows[1] ?? target;
   const { styleTag } = summarizeSession(rows, session.inputMethod, session.preSurvey);
   const { sleep, speed, shortVideo } = session.preSurvey;
-  const context = [
-    sleep && "昨晚睡得" + sleep.replace(/^睡得/, ""),
-    shortVideo && "短视频：" + shortVideo,
-    speed && "看视频或听课：" + speed
+  const habits = [
+    sleep && "昨晚睡眠「" + sleep + "」",
+    shortVideo && "刷短视频「" + shortVideo + "」",
+    speed && "看视频或听课「" + speed + "」"
   ].filter(Boolean);
+  const method = session.inputMethod === "touch" ? "触屏" : "键盘";
   const [reason, tip] = tips[target.id];
-  const focus = session.focusLosses ? `这轮离开页面 ${session.focusLosses} 次，下次可以关掉通知再比一比。` : "";
-  const smooth = !target.friction;
-  const group = groups.find((g) => g.ids.includes(target.id));
+  const moments = [observations(target)];
+  if (rows[1]?.friction) moments.push(observations(rows[1]));
+  if (session.focusLosses) {
+    moments.push(`这轮离开页面 ${session.focusLosses} 次。下次可以先关掉通知，看看漏答的次数有没有变化。`);
+  }
+  let explanation = `做「${titles[target.id]}」时，${reason}。`;
+  if (!target.friction) {
+    explanation = "这轮没有明显失误。下次换一组题，看看能不能继续用同样的办法答对。";
+  } else if (target.id === "unravel" && target.hits === target.total) {
+    explanation = "你每次都接对了装箱步骤，失分在插播小题。下次先默念要接的那一步，再看清小题问的是不是单数。";
+  } else if (target.id === "unravel" && !target.metrics.repeatedPrevStep) {
+    explanation = target.metrics.skippedStep ? `这轮跳步 ${target.metrics.skippedStep} 次。记住最后做完的步骤后，只往前数一格。比如停在「4 贴签」，下一步就是「1 取盒」。` : "这轮有题没来得及选。停下时先想好下一步的编号，回来后再按循环顺序核对一次。";
+  }
+  if (habits.length) {
+    explanation += `
+测试前的自评：${habits.join("，")}。复测时也记下当天的情况，看看哪些失误会反复出现。`;
+  }
   const detail = {
-    style_tag: smooth ? "稳稳作答型" : styleTag,
-    key_moment: observations(target) + focus,
-    mechanism_explain: (smooth ? "这次没看到明显失误。换一组题后，也可以留意自己是怎么做对的。" : `一个可能的原因是，${reason}。`) + (context.length ? "你开始前选了“" + context.join("；") + "”。下次挑个不同的时段，看看结果会不会变。" : ""),
-    direction_advice: `${tip}。下次也用${session.inputMethod === "touch" ? "触屏" : "键盘"}，先比答对的次数，再看快慢。`
+    style_tag: `${styleTag}
+${taskComparison(rows)}`,
+    key_moment: moments.join("\n\n"),
+    mechanism_explain: explanation,
+    direction_advice: `再做「${titles[target.id]}」时，${tip}。
+下次仍用${method}做这一项，先比答对的比例，再比同类题答对时花了多久。触屏和键盘的用时分开看。`
   };
   if (tier === "single") return detail;
-  const other = group.ids.find((id) => id !== target.id) ?? second.id;
+  const group = groups.find((g) => g.ids.includes(target.id));
+  const other = group.ids.find((id) => id !== target.id) ?? target.id;
   return {
     ...detail,
     week_plan: [
       {
-        title: "前两天先适应",
+        title: "先记下平时的表现",
         days: "第 1–2 天",
         task: target.id,
-        action: `每天做一轮「${titles[target.id]}」。${tip}，记下答对几次。`
+        action: `第 1 天用${method}做一轮「${titles[target.id]}」，记下试做时在哪一步犹豫了。
+第 2 天再做一轮。试试这个办法：${tip}。留意昨天拿不准的地方，今天能不能顺利做完。`
       },
       {
-        title: "中间三天稳住",
+        title: "换一项练习，试着用上提示",
         days: "第 3–5 天",
         task: other,
-        action: `换成「${titles[other]}」。${tips[other][1]}。做完想想，哪一步最容易忘？`
+        action: `第 3 天换成「${titles[other]}」。${tips[other][1]}。
+第 4 天挑一道拿不准的题，说说自己是怎么判断的。第 5 天不看提示再做一轮，看看能不能记住这个办法。`
       },
       {
-        title: "最后两天检验",
+        title: "回到原题型，看看变化",
         days: "第 6–7 天",
         task: target.id,
-        action: `再做「${titles[target.id]}」，和头两天比一比。第七天试着把同样的办法用在「${titles[second.id]}」。`
+        action: `第 6 天用${method}再做「${titles[target.id]}」，试做时留意第 1 天犹豫的地方，这次能不能一次做对。
+第 7 天在相近的时段再做一轮。做完写下一条最管用的提醒，明天在学习或工作中试一次。`
       }
     ],
     scene_micro_actions: [
