@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowRight, CalendarDays, Keyboard, Share2, Smartphone } from 'lucide-react'
 import { activePass, dayMs, localDay, money, plans, quotePlan, reportTier, type PlanId } from './commerce.ts'
 import { generateGroundedAiReport, type ApiClient } from './apiClient.ts'
-import { basicSummary, type DetailedReport } from './v3Analysis.ts'
+import { basicSummary, resultText, type DetailedReport } from './v3Analysis.ts'
 import { groups, titles, type TaskId } from './v3Tasks.ts'
 import type { Result, V3SessionRecord } from './v3Scoring.ts'
 import { Artwork, Heading } from './ui.tsx'
@@ -103,7 +103,7 @@ function TaskCard({ result: r, index }: { result: Result; index: number }) {
         return (
           <div key={c.kind}>
             <div className="v3-condition" title={counts}>
-              <span>{c.label}</span>
+              <span>{resultText(r, c.label)}</span>
               <div className="v3-bar bar-track" role="img" aria-label={counts}>
                 <i style={{ flex: c.hits }} />
                 <i style={{ flex: c.errors }} />
@@ -115,9 +115,14 @@ function TaskCard({ result: r, index }: { result: Result; index: number }) {
           </div>
         )
       })}
-      <p>{r.line}</p>
+      <p>{resultText(r)}</p>
     </li>
   )
+}
+
+function ReportParagraphs({ text }: { text: string }) {
+  const paragraphs = text.split(/\n+/).map(line => line.trim()).filter(Boolean)
+  return paragraphs.map((paragraph, i) => <p key={i}>{paragraph}</p>)
 }
 
 function Analysis({ report }: { report: DetailedReport }) {
@@ -132,7 +137,7 @@ function Analysis({ report }: { report: DetailedReport }) {
       ]).map(([title, text]) => (
         <div key={title}>
           <h3>{title}</h3>
-          <p>{text}</p>
+          <ReportParagraphs text={text} />
         </div>
       ))}
     </section>
@@ -153,7 +158,7 @@ function Schedule({ report, today, start }: {
           <b>{stage.days}</b>
           <div>
             <h3>{stage.title}</h3>
-            <p>{stage.action}</p>
+            <ReportParagraphs text={stage.action} />
           </div>
         </div>
       ))}
@@ -192,7 +197,10 @@ function LockedSchedule({ session }: { session: V3SessionRecord }) {
         {plan.map(stage => (
           <div className="v3-phase" key={stage.days}>
             <b>{stage.days}</b>
-            <div><h3>{stage.title}</h3><p>{stage.action}</p></div>
+            <div>
+              <h3>{stage.title}</h3>
+              <ReportParagraphs text={stage.action} />
+            </div>
           </div>
         ))}
       </div>

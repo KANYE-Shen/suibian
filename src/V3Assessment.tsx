@@ -34,7 +34,8 @@ import {
 import { speakChinese } from './v3Playback.ts'
 import { Artwork, Heading } from './ui.tsx'
 import { Annotate } from './v3MotionUI.tsx'
-import { V3TaskStage, DotWarmup, WordRecall } from './V3TaskStage.tsx'
+import { resultText } from './v3Analysis.ts'
+import { V3TaskStage, DotWarmup, WordRecall, PackingLoop } from './V3TaskStage.tsx'
 
 export interface V3AssessmentProps {
   initialMuted?: boolean
@@ -119,8 +120,10 @@ export const instructions: Record<TaskId, { rule: string; keys: string }> = {
     keys: '点下方按钮，或按 ← 选动物、→ 选日常物品、空格选约定词。',
   },
   unravel: {
-    rule: '记住刚做完的步骤，等一会儿再选下一步。中间遇到小题就先回答它。',
-    keys: '点选答案，或按 ←、→ 回答小题，按数字键 1 到 4 选步骤。',
+    rule: '想象你在按固定顺序打包箱子：1 取盒 → 2 装入 → 3 封口 → 4 贴签（做完 4 贴签就回到 1 取盒重新开始）。' +
+      '每轮先记住最后做完的那一步。中间会安静等 3 秒，或弹出一道插播小题。回到装箱时，选紧接着该做的下一步。' +
+      '比如刚做完「2 装入 → 3 封口」，回来就选「4 贴签」。',
+    keys: '插播小题点“是 / 否”（或按 ← / →）；回到装箱后点选下一步（或按数字键 1–4）。',
   },
   reading: {
     rule: '每段话只能读一遍，收起后再答题。最后还会问到前面的细节和顺序。',
@@ -404,7 +407,9 @@ function TaskRound({
               <h2>{phase === 'ready' ? '试做结束，准备好就开始吧' : '这项怎么做'}</h2>
             </div>
             <p>{rule}</p>
-            {id === 'unravel' && <div className="v3-loop">取盒 → 装入 → 封口 → 贴签 → 取盒</div>}
+            {id === 'unravel' && (
+              <div className="v3-loop">固定循环顺序：<PackingLoop /></div>
+            )}
             <div className="v3-key-hint">
               <Keyboard />
               {keys}
@@ -478,7 +483,7 @@ function FreeSummary({
               <Icon aria-hidden="true" />
               <div>
                 <h2>{titles[result.id]}</h2>
-                <p>{result.line}</p>
+                <p>{resultText(result)}</p>
               </div>
             </li>
           )

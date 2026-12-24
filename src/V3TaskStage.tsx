@@ -529,6 +529,17 @@ export function WordRecall({ onChoose }: { onChoose: (word: string) => void }) {
   )
 }
 
+const packingSteps = steps.map((step, i) => digits[i] + ' ' + step)
+
+export function PackingLoop() {
+  return (
+    <>
+      {packingSteps.map(label => <span key={label}>{label} → </span>)}
+      <span>回到 {packingSteps[0]}</span>
+    </>
+  )
+}
+
 function Unravel({ trial, onAnswer, practice }: StageProps) {
   const [phase, setPhase] = useState<'history' | 'wait' | 'choose'>('history')
   const [quiz, setQuiz] = useState<string>()
@@ -537,10 +548,13 @@ function Unravel({ trial, onAnswer, practice }: StageProps) {
   if (phase === 'history') {
     return (
       <div className="v3-arena v3-history">
-        <h2>刚做完：</h2>
+        <p className="v3-unravel-hint">
+          <span>记住最后停在哪一步</span><span>（稍后接着往下做）</span>
+        </p>
+        <h2>装箱刚做到：</h2>
         <div>
-          {trial.text.split(' → ').map((step) => (
-            <span key={step}>{step}</span>
+          {trial.text.split(' → ').map(step => (
+            <span key={step}>{packingSteps[steps.indexOf(step)] ?? step}</span>
           ))}
         </div>
       </div>
@@ -551,6 +565,9 @@ function Unravel({ trial, onAnswer, practice }: StageProps) {
       <div className="v3-arena v3-wait">
         {trial.quiz ? (
           <div className="v3-quiz">
+            <p className="v3-unravel-hint">
+              <span>临时打断 · 先答这道小题，</span><span>别忘刚才做到哪步</span>
+            </p>
             <h2>⚡ {trial.quiz.text}</h2>
             <Choices
               selected={quiz}
@@ -570,7 +587,7 @@ function Unravel({ trial, onAnswer, practice }: StageProps) {
             )}
           </div>
         ) : (
-          <h2>稍等 3 秒…</h2>
+          <h2>安静等 3 秒，<wbr />心里记好下一步…</h2>
         )}
         <div className="v3-progress">
           <i style={{ animationDuration: '3s' }} />
@@ -580,9 +597,12 @@ function Unravel({ trial, onAnswer, practice }: StageProps) {
   }
   return (
     <>
-      <h2>回到装箱，下一步该做什么？</h2>
+      <h2>回到装箱，刚才停下后紧接着该做哪一步？</h2>
+      <p className="v3-unravel-hint">
+        固定循环：<PackingLoop /><span>（选刚才最后一步的下一项）</span>
+      </p>
       <Decision
-        choices={steps.map((step, i) => ({ value: digits[i], label: digits[i] + ' ' + step }))}
+        choices={packingSteps.map((label, i) => ({ value: digits[i], label }))}
         extra={{ quiz }}
         onAnswer={onAnswer}
       />

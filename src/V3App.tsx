@@ -151,10 +151,6 @@ const shellStyles = `
       flex-direction: column;
       align-items: start;
     }
-
-    .topbar .top-inner:has(.admin-badge) .brand svg {
-      width: 94px;
-    }
   }
 
   @media (min-width: 761px) and (max-width: 1000px) {
@@ -237,7 +233,7 @@ async function makeShareCard(name = '', age = '', role = '', mbti = '', session?
   ctx.fillStyle = '#26372f'
   ctx.textBaseline = 'top'
   ctx.font = '600 34px system-ui, sans-serif'
-  ctx.fillText('一刻专注 · 六项小测试', 132, 146)
+  ctx.fillText('随便Lab · 六项小测试', 132, 146)
   ctx.font = '600 48px system-ui, sans-serif'
   ctx.fillText('不拼总分，看看每一项', 132, 286)
   ctx.font = '400 34px system-ui, sans-serif'
@@ -264,7 +260,7 @@ async function makeShareCard(name = '', age = '', role = '', mbti = '', session?
   }
   ctx.fillStyle = '#236f60'
   ctx.font = '500 25px system-ui, sans-serif'
-  ctx.fillText('一刻专注', 132, 1260)
+  ctx.fillText('随便Lab', 132, 1260)
   return canvas.toDataURL('image/png')
 }
 
@@ -797,7 +793,7 @@ export function V3App() {
       <header className="topbar">
         <div className="wrap top-inner">
           <div className="identity">
-            <button aria-label="一刻专注首页" onClick={() => setTab('assessment')}><Brand /></button>
+            <button aria-label="随便Lab首页" onClick={() => setTab('assessment')}><Brand /></button>
             {adminUnlocked && <span className="admin-badge"><Shield />管理员</span>}
           </div>
           <nav aria-label="主要页面">

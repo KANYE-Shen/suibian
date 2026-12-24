@@ -1,5 +1,8 @@
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { parseEnv } from 'node:util'
+import { reportTaskGuide } from './prompts.mjs'
 import { loadEnvFile } from './env.mjs'
 import { createAggregatorOrder, createWechatOrder, getPaymentStatus, verifyAggregatorWebhook, verifyWechatWebhook } from './payment.mjs'
 import { applyRule, check, createStore, dailyUsage, grant, number, publicConfig, saveAssessments, saveStudy, string, updateConfig, updateLesson, accountById, adminState } from './v3Store.mjs'
@@ -7,6 +10,24 @@ import {
   activePass, createAccount, dayMs, evaluateRecall, generateGroundedAiReport, mergeGuest,
   payDemoOrder, quotePlan, redeem, reportTier, reviewWeek, signIn, titles,
 } from './v3Rules.mjs'
+
+// 启动时外部指定的值优先。之后只热读这两项，不改密钥、代理或其他进程配置。
+export async function loadServerEnv(file = new URL('../.env', import.meta.url)) {
+  const model = process.env.OPENAI_MODEL
+  const effort = process.env.OPENAI_REASONING_EFFORT
+  await loadEnvFile(file)
+  return async function readModelSettings() {
+    const text = await readFile(file, 'utf8').catch(error => {
+      if (error.code === 'ENOENT') return ''
+      throw error
+    })
+    const settings = parseEnv(text)
+    return {
+      OPENAI_MODEL: model ?? settings.OPENAI_MODEL,
+      OPENAI_REASONING_EFFORT: effort ?? settings.OPENAI_REASONING_EFFORT,
+    }
+  }
+}
 
 const capCents = env => Math.round(Math.max(0, Number(env.DAILY_AI_BUDGET_CNY ?? 50) || 0) * 100)
 const cookieParse = header => Object.fromEntries((header ?? '').split(';').flatMap(part => {
@@ -102,19 +123,26 @@ export function createV3Handler(options = {}) {
   }
   async function aiRequest(input, systemPrompt) {
     const base = (env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '')
+    const settings = options.readModelSettings ? await options.readModelSettings() : env
+    const model = settings.OPENAI_MODEL || 'gpt-6.3-astra'
+    const payload = Object.fromEntries(
+      Object.entries(input).filter(([key]) => key !== 'systemPrompt' && key !== 'prompt'),
+    )
+    const body = {
+      model,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: JSON.stringify(payload) },
+      ],
+    }
+    if (/^gpt-4/i.test(model)) body.temperature = 0.2
+    if (/^gpt-[56]/i.test(model)) body.reasoning_effort = settings.OPENAI_REASONING_EFFORT || 'low'
+
     const response = await requestProvider(base + '/chat/completions', {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(25000),
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(45000),
       headers: { Authorization: 'Bearer ' + env.OPENAI_API_KEY, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: env.OPENAI_MODEL || 'gpt-4o-mini', temperature: 0.2,
-        response_format: { type: 'json_object' },
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: JSON.stringify(Object.fromEntries(
-            Object.entries(input).filter(([key]) => key !== 'systemPrompt' && key !== 'prompt'),
-          )) },
-        ],
-      }),
+      body: JSON.stringify(body),
     })
     const data = await response.json()
     check(response.ok, '大模型这次没有返回内容。', 502)
@@ -150,39 +178,45 @@ export function createV3Handler(options = {}) {
         session,
         validTaskIds: session.draw?.length ? session.draw : session.results.map(row => row.id),
       }
-      const systemPrompt = db.config.prompts[selected] +
-        '\n顶层必须直接包含字符串字段 style_tag、key_moment、mechanism_explain、direction_advice（不要套在 analysis 里，task 填单个题目编号字符串）。'
+      const prompt = db.config.prompts[selected]
+      const systemPrompt = [
+        prompt,
+        // 旧版或自定义提示词可能没有题目对照表。
+        prompt.includes(reportTaskGuide) ? '' : reportTaskGuide,
+        'JSON 顶层直接写字符串字段 style_tag、key_moment、mechanism_explain、direction_advice，不套在 analysis 里。',
+        selected === 'weekly' ? '每段计划的 task 填 validTaskIds 中的单个编号字符串。' : '只返回上述四个字段。',
+      ].filter(Boolean).join('\n')
       const result = await aiRequest(aiPayload, systemPrompt)
-      const fields = ['style_tag', 'key_moment', 'mechanism_explain', 'direction_advice']
-      for (const field of fields) {
-        if (result.analysis && typeof result.analysis === 'object') {
-          result[field] ??= result.analysis[field]
-        }
-        result[field] = reportText(result[field])
+      const report = { fallback: false }
+      for (const field of ['style_tag', 'key_moment', 'mechanism_explain', 'direction_advice']) {
+        const text = reportText(result[field] ?? result.analysis?.[field])
+        check(typeof text === 'string' && text.trim() && text.length < 4500, '这份分析还没写完整。', 502)
+        report[field] = text
       }
-      delete result.analysis
-      if (selected === 'single') {
-        delete result.week_plan
-        delete result.scene_micro_actions
-      } else check(result.week_plan?.length === 3 && result.scene_micro_actions?.length === 3,
+      if (selected === 'single') return report
+
+      const days = ['第 1–2 天', '第 3–5 天', '第 6–7 天']
+      const scenes = ['工作', '学习', '日常']
+      check(Array.isArray(result.week_plan) && result.week_plan.length === days.length &&
+        Array.isArray(result.scene_micro_actions) && result.scene_micro_actions.length === scenes.length,
         '这份练习安排还没写完整。', 502)
-      for (const field of fields) {
-        check(typeof result[field] === 'string' && result[field].length <= 5000, '这份分析还没写完整。', 502)
-      }
-      if (selected !== 'single') {
-        const ids = session.results.map(row => row.id)
-        for (const [index, stage] of result.week_plan.entries()) {
-          if (Array.isArray(stage.task)) stage.task = stage.task[0]
-          stage.task = ids.find(id => id === stage.task || titles[id] === stage.task) ?? ids[index % ids.length]
-          check(typeof stage.title === 'string' && typeof stage.days === 'string' &&
-            typeof stage.action === 'string', '这份练习安排还没写完整。', 502)
-        }
-        for (const action of result.scene_micro_actions) {
-          check(['工作', '学习', '日常'].includes(action.scene) && typeof action.action === 'string',
-            '这份小动作还没写完整。', 502)
-        }
-      }
-      return { ...result, fallback: false }
+
+      // 兼容旧提示词返回的题名和数组。需要补全编号时优先用已做过的题。
+      const completed = session.results.filter(row => !row.skipped).map(row => row.id)
+      const ids = completed.length ? completed : aiPayload.validTaskIds
+      report.week_plan = result.week_plan.map((stage, index) => {
+        const requested = Array.isArray(stage.task) ? stage.task[0] : stage.task
+        const task = ids.find(id => id === requested || titles[id] === requested) ?? ids[index % ids.length]
+        check(typeof stage.title === 'string' && stage.title.trim() &&
+          typeof stage.action === 'string' && stage.action.trim(), '这份练习安排还没写完整。', 502)
+        return { days: days[index], title: stage.title, task, action: stage.action }
+      })
+      report.scene_micro_actions = scenes.map(scene => {
+        const item = result.scene_micro_actions.find(entry => entry.scene === scene)
+        check(typeof item?.action === 'string' && item.action.trim(), '这份小动作还没写完整。', 502)
+        return { scene, action: item.action }
+      })
+      return report
     } catch {
       return local()
     }
@@ -539,8 +573,13 @@ export function createV3Handler(options = {}) {
         return row
       })
       const descriptor = {
-        ...order, description: order.planId === 'single' ? '一刻专注单次报告'
-          : order.planId === 'weekly' ? '一刻专注周卡' : order.planId === 'quarterly' ? '一刻专注季卡' : '一刻专注年卡',
+        ...order,
+        description: {
+          single: '随便Lab单次报告',
+          weekly: '随便Lab周卡',
+          quarterly: '随便Lab季卡',
+          yearly: '随便Lab年卡',
+        }[order.planId],
       }
       let cashier
       try {
@@ -678,7 +717,7 @@ export function createV3Handler(options = {}) {
           dailyUsage(db, now).spentCents + estimate > Math.min(capCents(env), Math.round(db.config.dailyBudgetCny * 100))) return local()
       if (!await reserveAi(db, estimate)) return local()
       try {
-        const result = await aiRequest(input, db.config.prompts.weeklyReview)
+        const result = await aiRequest({ days }, db.config.prompts.weeklyReview)
         check(typeof result.highlight === 'string' && typeof result.next_tweak === 'string',
           '这份每周小结还没写完整。', 502)
         return { ...result, fallback: false }
@@ -750,9 +789,9 @@ export async function handleV3(req, res, options) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await loadEnvFile(new URL('../.env', import.meta.url))
+  const readModelSettings = await loadServerEnv()
   const { createServer } = await import('node:http')
-  const handler = createV3Handler()
+  const handler = createV3Handler({ readModelSettings })
   const server = createServer((req, res) => {
     if (!req.url.startsWith('/api/v3/')) {
       res.writeHead(404).end('没有找到这个页面。')

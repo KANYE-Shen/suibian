@@ -31,11 +31,18 @@ const sections = { home: '基线评估', train: '日常训练', report: '个人�
 export type Tab = keyof typeof sections
 export type Navigate = (tab: Tab) => void
 export function Brand() {
-  return <span className="brand"><span aria-hidden className="mark"><i/><i/><i/><i/><b/></span>
-    <svg className="handwriting" viewBox="0 0 160 40" role="img" aria-label="一刻专注">
-      <path pathLength="1" d="M4 22 Q21 19 33 20 M50 4L53 7 M41 12L62 10 M52 12L44 21L55 19 M59 15Q53 25 41 29 M61 22Q54 31 41 36 M54 29L61 34 M67 10L66 26 M75 4L74 32Q74 39 67 34"/>
-      <path pathLength="1" d="M86 10L109 8 M82 17L114 15 M98 4L90 24L108 22L99 31 M92 28Q100 30 106 36 M123 6L128 10 M120 16L125 19 M121 33L128 25 M140 4L144 8 M133 14L155 12 M143 14L142 33 M135 23L152 21 M130 35L157 33"/>
-    </svg></span>
+  return (
+    <span className="brand">
+      <span aria-hidden className="mark"><i /><i /><i /><i /><b /></span>
+      <span className="brand-word">
+        <span>随便Lab</span>
+        <svg className="handwriting brand-underline" viewBox="0 0 120 12" aria-hidden="true">
+          <path pathLength="1" d="M3 8 Q58 2 117 6" />
+          <path pathLength="1" d="M76 10 Q92 8 106 9" />
+        </svg>
+      </span>
+    </span>
+  )
 }
 export function Heading({children}:{children:React.ReactNode}){
   return <h1 className="page-title">{children}
@@ -82,7 +89,7 @@ export function TopBar({tab,go,admin,clearAdmin,wallet}:{tab:Tab;go:Navigate;adm
   const icons = {home: ClipboardList,train: Sprout,report: FileChartColumn}
   return <header className="topbar"><div className="wrap top-inner">
     <div className="identity">
-      <button aria-label="一刻专注首页" onClick={()=>go('home')}><Brand/></button>
+      <button aria-label="随便Lab首页" onClick={()=>go('home')}><Brand/></button>
       {admin&&<span className="admin-badge"><Shield/>管理员</span>}
     </div>
     <nav>{(Object.keys(sections) as Tab[]).map(t=>{
@@ -157,7 +164,7 @@ export function download(data: unknown,filename: string){
   setTimeout(()=>URL.revokeObjectURL(url), 3000)
 }
 export function Export({study}:{study:Study}){
-  return <button className="secondary" aria-label="导出记录" title="导出记录" onClick={()=>download(study,'一刻专注-个人记录')}><Download/>导出记录</button>
+  return <button className="secondary" aria-label="导出记录" title="导出记录" onClick={()=>download(study,'随便Lab-个人记录')}><Download/>导出记录</button>
 }
 export function Options({name,items,value,change}:{name:string;items:string[];value:string;change:(v:string)=>void}){
   return <div className="segments">{items.map(v=><label className="hover-lift" key={v}><input type="radio" name={name} value={v} checked={v===value} onChange={()=>change(v)}/><span>{v}</span></label>)}</div>

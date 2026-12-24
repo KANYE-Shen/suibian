@@ -427,6 +427,27 @@ main.wrap.v3 {
   margin: 10px 0 7px;
 }
 
+.brand-word {
+  position: relative;
+  display: inline-grid;
+  font-size: var(--text-subheading);
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.brand svg.brand-underline {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: 100%;
+  height: 8px;
+  color: var(--primary);
+  opacity: 0.7;
+}
+
 .v3-brand,
 .v3-time,
 .v3-badge,
@@ -599,6 +620,7 @@ main.wrap.v3 {
 }
 
 .v3-loop {
+  text-wrap: balance;
   text-align: center;
   font-weight: 600;
   color: var(--accent);
@@ -947,6 +969,21 @@ main.wrap.v3 {
   to { width: 100%; }
 }
 
+.v3-unravel-hint {
+  margin: 0;
+  font-size: var(--text-body);
+  color: var(--muted);
+  line-height: 1.6;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.v3-loop span,
+.v3-unravel-hint span {
+  display: inline-block;
+  white-space: pre;
+}
+
 .v3-history {
   gap: 22px;
 }
@@ -963,6 +1000,12 @@ main.wrap.v3 {
   border-radius: 10px;
   font-size: 18px;
   box-shadow: var(--near);
+}
+
+.v3-history > div span:last-child {
+  color: var(--primary);
+  font-weight: 600;
+  box-shadow: var(--pressed);
 }
 
 .v3-wait .v3-quiz {
@@ -1659,6 +1702,18 @@ button.v3-icon-button,
 .v3-locked-schedule {
   display: grid;
   gap: 20px;
+}
+
+.v3-analysis p,
+.v3-phase p,
+.v3-week > p {
+  line-height: 1.85;
+  white-space: pre-line;
+}
+
+.v3-analysis :is(h3, p) + p,
+.v3-phase :is(h3, p) + p {
+  margin-top: 0.5em;
 }
 
 .v3-phase {
@@ -2430,6 +2485,11 @@ main.v3-page[data-task] > .v3-round {
   .v3-arena {
     min-height: 200px;
     padding: 12px;
+  }
+
+  .v3-history > div span {
+    padding-inline: clamp(4px, 10vw - 28px, 14px);
+    font-size: clamp(14px, 4.3vw, 18px);
   }
 
   .v3-word,
