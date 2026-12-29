@@ -624,16 +624,47 @@ function AdminPanels({ api, sync, sandbox }: AdminProps) {
 
       {panel === 4 && <section className="v3-admin-panel border-trace">
         <h2>AI 每日用量与支付通道</h2>
-        <div className="v3-ai-usage"><article className="border-trace"><span>{api.mode === 'live' ? '今天的调用' : '样例调用'}</span><b>{api.mode === 'live' ? config.callsToday ?? 0 : 104} 次</b></article><article className="border-trace"><span>{api.mode === 'live' ? '今天的估算花费' : '样例花费'}</span><b>¥{config.spentTodayCny.toFixed(2)}</b></article><article className="border-trace"><span>{api.mode === 'live' ? '已付订单金额' : '收入估算'}</span><b>{api.mode === 'live' ? money(config.revenueCents ?? 0) : money(Math.round(config.funnel.paid * (config.prices.singleCents * 0.45 + config.prices.weeklyCents * 0.55)))}</b></article></div>
-        <label>每天最多花费（元）<input type="number" min="1" step="1" value={config.dailyBudgetCny} onChange={event => commit({ ...config, dailyBudgetCny: Math.max(1, Number(event.target.value)) })}/></label>
-        <label className="v3-admin-cap"><input type="checkbox" checked={config.simulateCap} onChange={event => commit({ ...config, simulateCap: event.target.checked })}/>模拟达到上限，测试普通文字备用内容</label>
-        <p className="v3-admin-note">{config.simulateCap || config.spentTodayCny >= config.dailyBudgetCny ? '达到上限时停止新的 AI 请求，改用本机已有内容。' : `离每日上限还剩 ¥${Math.max(0, config.dailyBudgetCny - config.spentTodayCny).toFixed(2)}。`}</p>
+        <div className="v3-ai-usage">
+          <article className="border-trace">
+            <span>今日 AI 调用次数</span>
+            <b>{config.callsToday ?? 0} 次</b>
+          </article>
+          <article className="border-trace">
+            <span>今日预估花费 / 每日封顶</span>
+            <b>¥{config.spentTodayCny.toFixed(2)} / ¥{config.dailyBudgetCny.toFixed(2)}</b>
+          </article>
+          <article className="border-trace">
+            <span>今日自动降级次数（切本地报告）</span>
+            <b>{config.fallbacksToday ?? 0} 次</b>
+          </article>
+        </div>
+        <form className="v3-admin-form" onSubmit={event => {
+          event.preventDefault()
+          const amount = new FormData(event.currentTarget).get('dailyBudgetCny')
+          commit({ ...config, dailyBudgetCny: Number(amount) }, '每日花费封顶已保存')
+        }}>
+          <label>每日 AI 花费封顶（元）
+            <input
+              key={`${config.revision}:${config.dailyBudgetCny}`}
+              name="dailyBudgetCny" type="number" min="0" step="0.01" required
+              defaultValue={config.dailyBudgetCny.toFixed(2)}
+            />
+          </label>
+          <button type="submit" className="v3-primary"><Save />保存封顶金额</button>
+        </form>
+        <label className="v3-admin-cap"><input type="checkbox" checked={config.simulateCap} onChange={event => commit({ ...config, simulateCap: event.target.checked })}/>模拟达到上限，切换到本地报告</label>
+        <p className="v3-admin-note">{config.simulateCap || config.spentTodayCny >= config.dailyBudgetCny ? '已达到上限，新的请求将使用本地报告。' : `离每日上限还剩 ¥${Math.max(0, config.dailyBudgetCny - config.spentTodayCny).toFixed(2)}。`}</p>
         <h3>四套系统提示词</h3>
         {Object.entries(config.prompts).map(([key, prompt], index) => <label className="v3-admin-prompt" key={key}>{[
           api.betaFree ? '单次报告' : `${money(config.prices.singleCents)} 单次报告`,
           api.betaFree ? '报告和 7 天计划' : `${money(config.prices.weeklyCents)} 报告和 7 天计划`,
           '原速看干货 20 秒抓漏', '每周练习折线小结',
         ][index]}<textarea rows={4} value={prompt} onChange={event => commit({ ...config, prompts: { ...config.prompts, [key]: event.target.value } })}/></label>)}
+        <h3>支付通道</h3>
+        <p className="v3-admin-note">{api.mode === 'live'
+          ? `已付订单金额：${money(config.revenueCents ?? 0)}`
+          : `样例收入估算：${money(Math.round(config.funnel.paid * (config.prices.singleCents * 0.45 + config.prices.weeklyCents * 0.55)))}`}
+        </p>
         <div className="v3-gateway-list">{Object.values(config.gateways).map(gateway => <article className="border-trace" key={gateway.name}><Activity/><div><b>{gateway.name}</b><span>{gateway.enabled ? '已配置' : '尚未接入'}</span><small>{gateway.note}</small></div></article>)}</div>
         <p className="v3-admin-note">支付通道状态只显示配置进度；真实收款仍由服务端确认。</p>
       </section>}

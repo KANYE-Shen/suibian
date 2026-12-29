@@ -170,6 +170,7 @@ export class ApiClient {
   }
 
   private async request<T>(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<T> {
+    const timeoutMs = path === 'reports' || path.startsWith('ai/') ? 100000 : 40000
     const res = await fetch(this.base + '/api/v3/' + path, {
       credentials: 'include',
       method,
@@ -178,7 +179,7 @@ export class ApiClient {
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(40000),
+      signal: AbortSignal.timeout(timeoutMs),
     })
     if (!res.ok) {
       const data = await res.json().catch(() => null)

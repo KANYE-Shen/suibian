@@ -207,6 +207,126 @@ test('后台验证身份、修改公开配置、上下架内容、手动开通�
   await call('admin/state', undefined, 401)
 })
 
+test('兼容接口首次失败后重试，解析代码框并只预留一次花费', async t => {
+  const attempts: { url: string; init: RequestInit }[] = []
+  const request = async (url: string, init: RequestInit) => {
+    attempts.push({ url, init })
+    if (attempts.length === 1) return new Response(null, { status: 502 })
+    const content = '```json\n{"highlight":"练了一天。","next_tweak":"明天再练。"}\n```'
+    return Response.json({ choices: [{ message: { content } }] })
+  }
+  const readModelSettings = () => ({
+    OPENAI_BASE_URL: ' https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions/// ',
+    OPENAI_API_KEY: 'test-key', OPENAI_MODEL: 'qwen-plus', OPENAI_TIMEOUT_MS: '1500',
+  })
+  const { call } = await start(t, { request, readModelSettings }, { OPENAI_API_KEY: '', DAILY_AI_BUDGET_CNY: '0.03' })
+  await call('session')
+  const result = await call('ai/weekly-review', { days: [{ rounds: 1 }] })
+  assert.equal(attempts.length, 2)
+  assert.notEqual(attempts[0].init.signal, attempts[1].init.signal)
+  for (const { url, init } of attempts) {
+    assert.equal(url, 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions')
+    assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer test-key')
+    const body = JSON.parse(String(init.body))
+    assert.equal(body.model, 'qwen-plus')
+    assert.equal(body.temperature, 0.2)
+    assert.ok(!('reasoning_effort' in body))
+    assert.deepEqual(body.response_format, { type: 'json_object' })
+  }
+  assert.equal(result.fallback, false)
+  assert.equal(result.highlight, '练了一天。')
+  await call('admin/login', manager)
+  const { config } = await call('admin/state')
+  assert.equal(config.callsToday, 1)
+  assert.equal(config.spentTodayCny, 0.03)
+  assert.equal(config.fallbacksToday, 0)
+})
+
+test('复述反馈每次独立超时，移除密钥和模拟封顶均直接降级', async t => {
+  const signals: AbortSignal[] = []
+  const bodies: Record<string, unknown>[] = []
+  const request = async (_url: string, init: RequestInit) => {
+    const signal = init.signal!
+    signals.push(signal)
+    bodies.push(JSON.parse(String(init.body)))
+    await once(signal, 'abort')
+    throw signal.reason
+  }
+  let key = '测试'
+  const readModelSettings = () => ({
+    OPENAI_API_KEY: key, OPENAI_TIMEOUT_MS: '10', OPENAI_MODEL: 'deepseek-reasoner',
+  })
+  const { call } = await start(t, { request, readModelSettings }, { OPENAI_API_KEY: '初始配置' })
+  await call('session')
+  await call('admin/login', manager)
+  const input = {
+    answer: '先预约', coreClaim: '先预约', keyConditions: ['周日除外'],
+    keywords: [['先预约'], ['周日']], paragraphMs: [2100], rewindCount: 0,
+  }
+  const feedback = await call('ai/endurance-check', input)
+  assert.equal(feedback.fallback, true)
+  assert.match(feedback.missed_condition, /周日除外/)
+  assert.equal(signals.length, 2)
+  assert.notEqual(signals[0], signals[1])
+  assert.ok(signals.every(signal => signal.aborted && signal.reason.name === 'TimeoutError'))
+  assert.ok(bodies.every(body => !('temperature' in body) && !('reasoning_effort' in body)))
+  key = ''
+  assert.equal((await call('ai/endurance-check', input)).fallback, true)
+  key = '新配置'
+  await call('admin/config', { simulateCap: true }, 200, 'PUT')
+  assert.equal((await call('ai/endurance-check', input)).fallback, true)
+  assert.equal(signals.length, 2)
+  const { config } = await call('admin/state')
+  assert.equal(config.callsToday, 1)
+  assert.equal(config.spentTodayCny, 0.02)
+  assert.equal(config.fallbacksToday, 3)
+})
+
+test('报告连续两次缺字段时返回完整本地周报，只记一次降级', async t => {
+  let calls = 0
+  const request = async () => {
+    calls++
+    return Response.json({ choices: [{ message: { content: '{"style_tag":"稳健"}' } }] })
+  }
+  const { call } = await start(t, { request }, { OPENAI_API_KEY: '测试' })
+  await call('session')
+  await call('assessments', { sessions: [session] })
+  const input = { sessionId: session.id }
+  await call('beta/unlock', input)
+  const report = await call('ai/analyze', input)
+  assert.equal(calls, 2)
+  assert.equal(report.fallback, true)
+  assert.ok(report.key_moment && report.mechanism_explain && report.direction_advice)
+  assert.equal(report.week_plan.length, 3)
+  await call('admin/login', manager)
+  assert.equal((await call('admin/state')).config.fallbacksToday, 1)
+})
+
+test('后台调低每日封顶后不再请求上游，后台可见降级次数', async t => {
+  let calls = 0
+  const request = async () => {
+    calls++
+    const content = JSON.stringify({ highlight: '练了一天。', next_tweak: '明天再练。' })
+    return Response.json({ choices: [{ message: { content } }] })
+  }
+  const { call } = await start(t, { request }, { OPENAI_API_KEY: '测试', DAILY_AI_BUDGET_CNY: '1' })
+  await call('session')
+  await call('admin/login', manager)
+  const input = { days: [{ rounds: 1 }] }
+  assert.equal((await call('ai/weekly-review', input)).fallback, false)
+  await call('admin/config', { dailyBudgetCny: 0.03 }, 200, 'PUT')
+  assert.equal((await call('ai/weekly-review', input)).fallback, true)
+  assert.equal(calls, 1)
+  const { config } = await call('admin/state')
+  assert.equal(config.dailyBudgetCny, 0.03)
+  assert.equal(config.fallbacksToday, 1)
+  assert.equal(config.spentTodayCny, 0.03)
+  for (const [amount, expected] of [[-1, 0], [2, 1]]) {
+    const saved = await call('admin/config', { dailyBudgetCny: amount }, 200, 'PUT')
+    assert.equal(saved.config.dailyBudgetCny, expected)
+  }
+})
+
 test('预算只够一次调用时并发不超支，停用后按原文和当周数据给出具体建议', async t => {
   let count = 0
   const request = async (_url: string, init: RequestInit) => {
@@ -237,6 +357,7 @@ test('预算只够一次调用时并发不超支，停用后按原文和当周�
   const { config } = await call('admin/state')
   assert.equal(config.callsToday, 1)
   assert.equal(config.spentTodayCny, 0.03)
+  assert.equal(config.fallbacksToday, 2)
 })
 
 test('虎皮椒和 PayJS 按各自规则签名，修改金额或漏签都会被拒绝', () => {
@@ -583,7 +704,7 @@ test('模型在练习建议中越界时，整份报告改用本地结果', async
   const body = { sessionId: session.id }
   await call('beta/unlock', body)
   const report = await call('reports', body)
-  assert.equal(calls, 1)
+  assert.equal(calls, 2)
   assert.equal(report.fallback, true)
   assert.ok(report.style_tag)
   assert.ok(!JSON.stringify(report).includes(unsafe))

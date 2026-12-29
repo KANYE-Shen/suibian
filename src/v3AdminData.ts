@@ -98,6 +98,7 @@ export type V3AdminConfig = {
   dailyBudgetCny: number
   spentTodayCny: number
   callsToday?: number
+  fallbacksToday?: number
   revenueCents?: number
   revision?: number
   simulateCap: boolean
@@ -188,6 +189,8 @@ export function createAdminConfig(): V3AdminConfig {
     audit: [],
     dailyBudgetCny: 50,
     spentTodayCny: 23.4,
+    callsToday: 104,
+    fallbacksToday: 0,
     simulateCap: false,
     prompts: { ...prompts },
     gateways: {

@@ -44,7 +44,7 @@ function emptyStore(cap) {
   }
   return {
     users: {}, guests: {}, sessions: {}, registrations: [], orders: {}, invites: {}, config, audit: [],
-    ai: { date: '', calls: 0, spentCents: 0 },
+    ai: { date: '', calls: 0, spentCents: 0, fallbacks: 0 },
   }
 }
 
@@ -98,7 +98,13 @@ export function createStore(file, cap, env = process.env) {
 
 export function dailyUsage(db, now) {
   const date = today(now)
-  return db.ai.date === date ? db.ai : { date, calls: 0, spentCents: 0 }
+  const current = db.ai.date === date ? db.ai : {}
+  return { date, calls: 0, spentCents: 0, ...current, fallbacks: current.fallbacks ?? 0 }
+}
+
+export function recordAiFallback(db, now) {
+  const usage = dailyUsage(db, now)
+  db.ai = { ...usage, fallbacks: usage.fallbacks + 1 }
 }
 
 export function publicConfig({ prices, links, tasks, games, lessons, revision }) {
@@ -154,7 +160,7 @@ export function adminState(db, status, now, limit, extra = {}) {
   const gateway = (name, channel) => ({ name, enabled: channel.configured, note: channel.note })
   return {
     ...db.config, ...extra, users, audit: db.audit, funnel, cohorts, invites: listInvites(db),
-    callsToday: usage.calls, spentTodayCny: usage.spentCents / 100,
+    callsToday: usage.calls, fallbacksToday: usage.fallbacks, spentTodayCny: usage.spentCents / 100,
     dailyBudgetCny: Math.min(db.config.dailyBudgetCny, limit),
     revenueCents: paid.reduce((sum, order) => sum + (order.mode === 'mock' ? 0 : order.amountCents), 0),
     gateways: {
@@ -224,11 +230,10 @@ export function updateConfig(config, patch, limit) {
       }
     })
   }
-  const cap = patch.dailyBudgetCny ?? patch.dailyAiCapCny
+  const cap = patch.dailyBudgetCny !== undefined ? patch.dailyBudgetCny : patch.dailyAiCapCny
   if (cap !== undefined) {
-    check(Number.isFinite(cap) && cap >= 0 && cap <= limit && cap <= 100000,
-      '请填写非负的每日金额，不能超过服务器设置的上限。')
-    config.dailyBudgetCny = Math.round(cap * 100) / 100
+    const amount = Math.max(0, Math.min(limit, Number(cap) || 0))
+    config.dailyBudgetCny = Math.round(amount * 100) / 100
   }
   config.revision++
 }
