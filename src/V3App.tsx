@@ -889,7 +889,7 @@ function V3Workspace({ api, ready, error, refresh, configureBase }: ReturnType<t
           <header><h2>专注分享长图</h2></header>
           <img alt="随便 Lab 专注分享长图" src={shareImage} />
           <p>微信内可长按上方图片直接保存或发朋友圈</p>
-          <a download="随便Lab-注意力画像.png" href={shareImage}><Download />保存图片</a>
+          <a download="随便 Lab-注意力画像.png" href={shareImage}><Download />保存图片</a>
           <button onClick={copyShareLink}>复制测试链接（suibian.fun/?from=share）</button>
           {copyHint && <p role="status">{copyHint}</p>}
         </AnimatedPresenceSheet>
