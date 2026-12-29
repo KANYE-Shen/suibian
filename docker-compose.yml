@@ -1,0 +1,31 @@
+services:
+  suibian-lab:
+    build:
+      context: .
+      args:
+        SUIBIAN_PROD: "${SUIBIAN_PROD:-true}"
+        SUIBIAN_API_BASE: "${SUIBIAN_API_BASE:-}"
+        BETA_FREE: "${BETA_FREE:-true}"
+        BETA_DAILY_REPORT_LIMIT: "${BETA_DAILY_REPORT_LIMIT:-1}"
+        ICP_BEIAN: "${ICP_BEIAN:-}"
+    container_name: suibian-lab
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8787"
+      TRUST_PROXY_IP: "172.29.87.1"
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - ./server/data:/app/server/data
+      - ./server/logs:/app/server/logs
+    mem_limit: 1536m
+    cpus: 2.0
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.29.87.0/24
+          gateway: 172.29.87.1

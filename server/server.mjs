@@ -1,3 +1,4 @@
+import { createLogger } from './logger.mjs'
 import {createServer} from 'node:http'
 import {readFile,stat} from 'node:fs/promises'
 import {pathToFileURL} from 'node:url'
@@ -17,6 +18,12 @@ export function app({html,apiKey,model,request,v3={}}){
     ...v3.env,
   }
   const publicBeta = v3Env.PUBLIC_BETA === 'true'
+  const pageHosts = new Set(['suibian.fun', 'www.suibian.fun', '127.0.0.1'])
+  for (const entry of [v3Env.SITE_DOMAIN, ...(v3Env.CORS_ORIGINS || '').split(',')]) {
+    if (!entry?.trim()) continue
+    const address = entry.includes('://') ? entry.trim() : 'https://' + entry.trim()
+    if (URL.canParse(address)) pageHosts.add(new URL(address).hostname)
+  }
   const v3Handler=createV3Handler({...v3,env:v3Env,request:v3.request??request??fetch})
   const server = createServer(async(req,res)=>{
     res.setHeader('Cache-Control','no-store')
@@ -29,14 +36,18 @@ export function app({html,apiKey,model,request,v3={}}){
     if(req.url?.startsWith('/api/v3/')){
       return v3Handler(req,res)
     }
-    if (publicBeta && (req.method === 'GET' || req.method === 'HEAD')) {
+    const host = req.headers.host?.toLowerCase().replace(/:\d+$/, '')
+    if ((publicBeta || pageHosts.has(host)) && (req.method === 'GET' || req.method === 'HEAD')) {
       if (!URL.canParse(req.url || '/', 'http://localhost')) return reply(400, { error: 'url' })
       const pathname = new URL(req.url || '/', 'http://localhost').pathname
       const page = pathname === '/' || pathname === '/index.html'
       if (page || pathname === '/invite-recovery.json') {
         const file = page ? pageFile : new URL('../invite-recovery.json', import.meta.url)
-        const content = (page ? html : undefined) ?? await readFile(file).catch(() => null)
+        let content = (page ? html : undefined) ?? await readFile(file, 'utf8').catch(() => null)
         if (!content) return reply(503, { error: 'offline' })
+        if (page && apiKey && !publicBeta && req.headers.host === '127.0.0.1:' + req.socket.localPort) {
+          content = content.replace('<html lang="zh-CN">', '<html lang="zh-CN" data-ai="available">')
+        }
         res.writeHead(200, {
           'Content-Type': page ? 'text/html; charset=utf-8' : 'application/json; charset=utf-8',
           'Content-Length': Buffer.byteLength(content),
@@ -46,13 +57,6 @@ export function app({html,apiKey,model,request,v3={}}){
     }
     const origin='http://127.0.0.1:'+req.socket.localPort
     if(req.headers.host!==origin.slice(7))return reply(403,{error:'origin'})
-    if(req.method==='GET'&&(req.url==='/'||req.url==='/index.html')){
-      const source=html??await readFile(pageFile,'utf8').catch(()=>null)
-      if(!source)return reply(503,{error:'offline'})
-      const page=apiKey?source.replace('<html lang="zh-CN">','<html lang="zh-CN" data-ai="available">'):source
-      res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'})
-      return res.end(page)
-    }
     if(req.method!=='POST'||req.url!=='/api/focus-report')return reply(404,{error:'unknown'})
     if(req.headers.origin!==origin||req.headers['content-type']!=='application/json')return reply(403,{error:'origin'})
     if(!apiKey)return reply(503,{error:'disabled'})
@@ -103,6 +107,10 @@ async function promptForKey(){
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   const readModelSettings = await loadServerEnv()
+  const logger = createLogger()
+  process.on('uncaughtExceptionMonitor', error => {
+    logger.error('未捕获异常', { message: error.name })
+  })
   const staged=process.argv.includes('--stage')
   if(staged){
     process.title = '随便 Lab · 新版报告服务'
@@ -113,7 +121,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   const options = {
     apiKey,
     model: process.env.OPENAI_MODEL || 'gpt-6.3-astra',
-    v3: { readModelSettings },
+    v3: { readModelSettings, logger },
   }
   const server=app(options)
   const port=Number(process.env.PORT||8787)
@@ -127,6 +135,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   }
   server.once('listening',()=>{
     preview?.close()
+    logger.info('服务启动', { message: `随便 Lab 端口 ${server.address().port}` })
     console.log(`随便 Lab  http://127.0.0.1:${server.address().port}`)
     console.log(apiKey?'已启用 OpenAI 报告服务，每次生成会使用 API 额度。':'未配置 OPENAI_API_KEY，使用本地预览')
     console.log('请在浏览器打开上面的地址，关闭此窗口可停止服务。')

@@ -23,18 +23,21 @@
 - **核心改动**：`OPENAI_BASE_URL`、`OPENAI_API_KEY`、`OPENAI_MODEL`、`OPENAI_TIMEOUT_MS` 全走 `.env` 并兼容通义千问兼容模式、DeepSeek、中转站与 OpenAI；45 秒超时 + 失败重试 1 次 + Markdown 代码框容错与 JSON 结构/红线校验 + 无感降级本地规则报告（HTTP 200）；每日花费封顶实时生效并在后台显示当日调用次数、预估花费、自动降级次数。
 - **验证结果**：`npm run build` 与 `npm test`（118/118 测试）全部通过。
 
-### ✅ 阶段五：手机端与引流闭环（已完成）
-- **核心改动**：
-  1. 落地页首屏 3 秒直达：首屏显眼展示「测什么（6 维日常注意力卡点）· 多久（约 5 分钟）· 免费免注册直测」三枚核心标签，移除首次进站全屏阻断式上手弹窗（保留右上角 `?` 随时查看），免注册直接开测；测完在报告页基础小结下方醒目引导访客一键注册保存成绩并合并记录。
-  2. 手机浏览器与微信内置浏览器特化：答题按钮触控防抖防误触（移动端触控目标高度 >= 52px、间距 >= 12px、`touch-action: manipulation`）；每做完一题实时持久化中途进度（6 小时内切后台、锁屏或微信刷新重新进入可自动从当前题说明页恢复，亦支持重新抽题）；针对微信 WebView `speechSynthesis` 挂起无回调问题增加 1800ms 看门狗自动切换同步字幕。
-  3. 零敏感信息六维雷达分享长图（新增 [src/v3ShareCard.ts](src/v3ShareCard.ts)）：生成 `1080 × 1440`（3:4 小红书/朋友圈竖图），包含六维雷达图（真实分项命中数与跳过标记，不伪造单总分）、本轮风格标签、一句结论及站点域名 `suibian.fun`，不再采集或绘制昵称、年龄、职业、MBTI 等个人信息，兼容低版本 WebView `roundRect` 降级并提示微信长按保存与一键复制 `suibian.fun/?from=share` 分享链接。
-  4. 全链路渠道归因与分渠道漏斗：`?from=xhs` / `?from=douyin` / `?from=share` 从进站持久化并全程透传至服务端 `db.attribution`（覆盖访问、开测、测完、解锁报告、注册账号五步），访客注册合并时自动去重迁移归因、排除预分配空访客干扰，并在管理后台漏斗面板支持按渠道切换查看与多渠道并排对比。
+### ✅ 阶段五：手机端与引流闭环（已完成 · Commit `28c21cd`）
+- **核心改动**：首屏 3 秒核心标签直达与测后注册合并引导；手机与微信内置浏览器触控防抖、6 小时切后台/刷新进度恢复、微信 `speechSynthesis` 1800ms 看门狗自动降级同步字幕；零敏感信息 `1080 × 1440` 六维雷达分享长图；`?from=xhs/douyin/share` 全链路五步渠道漏斗。
 - **验证结果**：`npm run build` 与 `npm test`（122/122 测试）全部通过。
+
+### ✅ 阶段六：部署包（已完成）
+- **核心改动**：
+  1. 双部署方案：提供 [Dockerfile](Dockerfile)、[.dockerignore](.dockerignore)、[docker-compose.yml](docker-compose.yml)（Node 22 非 root 运行、容器健康检查、数据与日志卷持久化、适配 4核4G 资源限制、网桥可信代理支持）以及免 Docker 的 [deploy/suibian.service](deploy/suibian.service)（`systemd` 独立账号、开机自启与权限加固）。
+  2. Nginx 反向代理：新增 [deploy/nginx-suibian.fun.conf](deploy/nginx-suibian.fun.conf)，覆盖 `suibian.fun` 与 `www.suibian.fun` HTTP->HTTPS 跳转、规范域名重定向、静态资源缓存、接口 `no-store` 反代与 `X-Real-IP` / `X-Forwarded-Proto` 透传；修复正式域名下无需开启 `PUBLIC_BETA` 即可正常访问首页及合规页路由。
+  3. 健康检查与日志轮换：`GET /api/v3/health` 新增 `version`、`releaseMode`（`beta`/`production`）、`modeLabel` 与 `store` 数据文件及备份状态；新增 [server/logger.mjs](server/logger.mjs) 按天轮换 `app-YYYY-MM-DD.log` 与独立 `error-YYYY-MM-DD.log`（自动脱敏密钥/密码/Cookie 并按保留天数清理）。
+  4. 配置汇总与上线指南：[.env.example](.env.example) 全量汇总所有配置项（带中文注释与假示例值）；新增 [DEPLOY.md](DEPLOY.md) 提供腾讯云上海 Ubuntu 服务器从零到 HTTPS 上线与验收的完整命令顺序。
+- **验证结果**：`npm run build` 与 `npm test`（126/126 测试）全部通过。
 
 ---
 
 ## 待完成阶段
-- [ ] 阶段六：部署包
 - [ ] 阶段七：测试与收尾
 
 ## 遗留问题 / BLOCKED 项

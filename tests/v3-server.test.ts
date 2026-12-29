@@ -1,11 +1,11 @@
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { get } from 'node:http'
+import { get, request as httpRequest } from 'node:http'
 import { once } from 'node:events'
 import { createCipheriv, generateKeyPairSync, randomUUID, sign, verify } from 'node:crypto'
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { app } from '../server/server.mjs'
 import { createStore } from '../server/v3Store.mjs'
 import {
@@ -868,6 +868,9 @@ test('小时和每日备份分别轮换，主文件损坏或丢失时跳过无�
     const saved = (await restarted.call('auth/login', login)).account
     assert.equal(saved.id, account.id)
     assert.equal(saved.assessments[0].id, session.id)
+    const health = await restarted.call('health')
+    assert.equal(health.store.status, 'recovered')
+    assert.match(health.store.recoveredFrom, /^v3-store-(hourly|daily)-[\d-]+\.json$/)
     restarted.server.close()
   }
   const files = await readdir(join(dataFile, '..'))
@@ -961,4 +964,97 @@ test('抖音和分享回流分别记录完整测试和免费解锁', async t => 
   assert.deepEqual(channelFunnels.douyin, unlocked)
   assert.deepEqual(channelFunnels.share, unlocked)
   assert.deepEqual(channelFunnels.all, { visits: 2, started: 2, completed: 2, unlocked: 2, registered: 0 })
+})
+
+
+test('健康检查区分内测和正式运行，报告实际文件和备份状态', async t => {
+  const version = JSON.parse(await readFile('package.json', 'utf8')).version
+  for (const betaFree of [true, false]) {
+    const { call, dataFile } = await start(t, {}, { BETA_FREE: String(betaFree) })
+    const initial = await call('health')
+    assert.equal(initial.store.status, 'uninitialized')
+    assert.equal(initial.store.exists, false)
+    await call('session')
+    const health = await call('health')
+    assert.equal(health.version, version)
+    assert.equal(health.mode, 'live')
+    assert.equal(health.releaseMode, betaFree ? 'beta' : 'production')
+    assert.equal(health.modeLabel, betaFree ? '免费内测' : '正式运行')
+    assert.equal(health.store.status, 'ok')
+    assert.equal(health.store.exists, true)
+    assert.equal(health.store.sizeBytes, (await readFile(dataFile)).length)
+    assert.ok(Date.parse(health.store.updatedAt))
+    assert.ok(health.store.backupCount >= 2)
+    assert.equal(health.store.recoveredFrom, null)
+    assert.ok(!JSON.stringify(health).includes(dirname(dataFile)))
+  }
+  const broken = await start(t)
+  await writeFile(broken.dataFile, '{')
+  const failed = await broken.call('health', undefined, 503)
+  assert.equal(failed.ok, false)
+  assert.equal(failed.store.status, 'error')
+})
+
+test('正式域名首页支持来源参数和隐私页，旧接口仍只允许本机', async t => {
+  const { base } = await start(t, {}, { CORS_ORIGINS: 'https://suibian.fun', PUBLIC_BETA: 'false' })
+  const head = httpRequest(new URL('/', base), { method: 'HEAD', headers: { Host: 'www.suibian.fun' } })
+  head.end()
+  const [response] = await once(head, 'response')
+  assert.equal(response.statusCode, 200)
+  assert.ok(Number(response.headers['content-length']) > 0)
+  response.resume()
+  for (const path of ['/?from=xhs', '/?legal=privacy', '/index.html', '/api/focus-report']) {
+    const req = get(new URL(path, base), { headers: { Host: 'suibian.fun' } })
+    const [res] = await once(req, 'response')
+    res.resume()
+    if (path.startsWith('/api/')) assert.equal(res.statusCode, 403)
+    else {
+      assert.equal(res.statusCode, 200)
+      assert.match(res.headers['content-type'], /^text\/html/)
+    }
+  }
+})
+
+test('请求按日记录，错误写入两份日志且不记录凭据', async t => {
+  const { base, dataFile } = await start(t)
+  const dir = join(dirname(dataFile), 'logs')
+  await fetch(base + 'health?token=hidden-query', {
+    headers: { Authorization: 'Bearer hidden-auth', Cookie: 'id=hidden-cookie' },
+  })
+  await fetch(base + 'admin/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'none', password: 'hidden-password' }),
+  })
+  const names = await readdir(dir)
+  for (const prefix of ['app', 'error']) {
+    const name = names.find(item => item.startsWith(prefix + '-'))!
+    assert.match(name, /-\d{4}-\d{2}-\d{2}\.log$/)
+    const text = await readFile(join(dir, name), 'utf8')
+    assert.doesNotMatch(text, /hidden-|authorization|password/i)
+    assert.match(text, /admin\/login/)
+    assert.equal(text.includes('/api/v3/health'), prefix === 'app')
+  }
+})
+
+test('轮换只清理过期日志，过滤嵌套凭据和消息中的密码', async t => {
+  const { createLogger } = await import('../server/logger.mjs')
+  const dir = await mkdtemp(join(tmpdir(), 'suibian-log-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  for (const name of ['app-2000-01-01.log', 'error-2000-01-01.log', 'other.log']) {
+    await writeFile(join(dir, name), '')
+  }
+  let now = new Date(2026, 11, 29, 23, 59).getTime()
+  t.mock.method(Date, 'now', () => now)
+  const logger = createLogger({ dir, retentionDays: 2, silent: true })
+  logger.error('测试', { headers: { Authorization: 'hidden-value' }, message: 'password=hidden-value' })
+  const names = await readdir(dir)
+  assert.ok(names.includes('other.log'))
+  assert.equal(names.length, 3)
+  for (const name of names) assert.doesNotMatch(await readFile(join(dir, name), 'utf8'), /hidden-value/)
+  now += 120_000
+  logger.info('跨日请求')
+  assert.match(await readFile(join(dir, 'app-2026-12-30.log'), 'utf8'), /跨日请求/)
+  now += 86400_000
+  logger.info('新一天')
+  assert.deepEqual((await readdir(dir)).sort(), ['app-2026-12-30.log', 'app-2026-12-31.log', 'other.log'])
 })

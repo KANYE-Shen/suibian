@@ -7,4 +7,5 @@ playwright-report/
 .env.*
 !.env.example
 server/data/
+server/logs/
 *.pem

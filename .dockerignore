@@ -1,0 +1,16 @@
+node_modules
+.git
+.env
+.env.*
+**/.env
+**/.env.*
+server/data
+server/logs
+test-results
+playwright-report
+*.pem
+**/*.pem
+**/*.key
+secrets
+index.html
+invite-recovery.json

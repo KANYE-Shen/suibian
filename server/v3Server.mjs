@@ -1,3 +1,6 @@
+import { dirname, join } from 'node:path'
+import { createLogger } from './logger.mjs'
+import manifest from '../package.json' with { type: 'json' }
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -41,7 +44,7 @@ const cookieLine = (name, value, maxAge, secure, sameSite = 'Lax') =>
 function requestPolicy(req, url, env) {
   const remote = req.socket.remoteAddress || 'unknown'
   const trustedProxy = env.TRUST_PROXY === 'true' &&
-    ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote)
+    ['127.0.0.1', '::1', '::ffff:127.0.0.1', env.TRUST_PROXY_IP].includes(remote)
   const first = value => String(value ?? '').split(',')[0].trim()
   const forwardedProto = trustedProxy ? first(req.headers['x-forwarded-proto']).toLowerCase() : ''
   const secure = forwardedProto === 'https' || url.protocol === 'https:'
@@ -117,7 +120,11 @@ function completePayment(db, payment, now) {
 export function createV3Handler(options = {}) {
   const env = options.env ?? process.env
   const file = options.dataFile ?? options.storeFile ?? env.V3_DATA_FILE ?? fileURLToPath(new URL('./data/v3-store.json', import.meta.url))
-  const store = createStore(file, capCents(env) / 100, env)
+  const logger = options.logger ?? createLogger({
+    dir: env.LOG_DIR || (options.dataFile || options.storeFile ? join(dirname(file), 'logs') : undefined),
+    retentionDays: env.LOG_RETENTION_DAYS,
+  })
+  const store = createStore(file, capCents(env) / 100, env, logger)
   const limits = createRateLimits(env, options.registrationLimit)
   const adminName = env.ADMIN_USERNAME || 'admin'
   const adminPassword = env.ADMIN_PASSWORD
@@ -182,7 +189,9 @@ export function createV3Handler(options = {}) {
 
   async function runAi({ input, prompt, estimate, validate, local }) {
     const settings = await modelSettings().catch(() => null)
+    let reason = settings?.apiKey ? '已达预算上限' : '接口未配置或配置不可读'
     if (settings?.apiKey && await reserveAi(estimate)) {
+      reason = '两次请求均未取得有效结果'
       // 按一次生成预留花费。上游失败也可能产生费用，重试不重复预留。
       const maxAttempts = 2
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -194,6 +203,7 @@ export function createV3Handler(options = {}) {
         }
       }
     }
+    logger.warn('改用本地报告', { message: reason })
     await store(draft => recordAiFallback(draft, Date.now()))
     return { ...local(), fallback: true }
   }
@@ -345,6 +355,19 @@ export function createV3Handler(options = {}) {
   async function route(req, res, url, policy) {
     const method = req.method
     const pathname = decodeURIComponent(url.pathname.slice('/api/v3/'.length).replace(/\/$/, ''))
+    if (pathname === 'health' && method === 'GET') {
+      const { info, budget } = await store.health()
+      const ok = info.status !== 'error'
+      if (!ok) res.statusCode = 503
+      return {
+        ok, version: manifest.version, mode: 'live',
+        releaseMode: betaFree ? 'beta' : 'production',
+        modeLabel: betaFree ? '免费内测' : '正式运行',
+        ...betaSettings, store: info, config: { icpBeian }, betaSkipPaywall: legacySkipPaywall,
+        aiConfigured: await modelSettings().then(settings => Boolean(settings.apiKey), () => false),
+        paymentStatus: getPaymentStatus(env), dailyAiCapCny: Math.min(capCents(env) / 100, budget),
+      }
+    }
     const channel = normalizeChannel(req.headers['x-channel'] || url.searchParams.get('from'))
     const isAdminRoute = pathname.startsWith('admin/')
     const cookies = cookieParse(req.headers.cookie)
@@ -380,13 +403,6 @@ export function createV3Handler(options = {}) {
     const authenticated = Boolean(userToken && current.isUser && current.record &&
       current.account === current.record.account)
 
-    if (pathname === 'health' && method === 'GET') {
-      return {
-        ok: true, mode: 'live', ...betaSettings, config: { icpBeian }, betaSkipPaywall: legacySkipPaywall, aiConfigured: await modelSettings().then(settings => Boolean(settings.apiKey), () => false),
-        paymentStatus: getPaymentStatus(env),
-        dailyAiCapCny: Math.min(capCents(env) / 100, await store(db => db.config.dailyBudgetCny, false)),
-      }
-    }
     const visiting = pathname === 'session' || pathname === 'account'
     if (!visiting && !authenticated && !current.account && !isAdminRoute && !pathname.startsWith('auth/') && pathname !== 'login') {
       await store(db => {
@@ -900,9 +916,22 @@ export function createV3Handler(options = {}) {
   }
 
   async function handle(req, res) {
+    const started = performance.now()
+    let ip = req.socket.remoteAddress
+    let path = '/api/v3/'
+    res.once('finish', () => {
+      const status = res.statusCode
+      const log = status >= 400 ? logger.error : logger.info
+      log('接口请求', {
+        method: req.method, path, status, ip,
+        ms: Math.round(performance.now() - started),
+      })
+    })
     try {
       const url = new URL(req.url, (req.socket.encrypted ? 'https://' : 'http://') + req.headers.host)
       const policy = requestPolicy(req, url, env)
+      ip = policy.ip
+      path = url.pathname.replace(/^(\/api\/v3\/orders\/).+$/, '$1:id')
       const origin = req.headers.origin
       if (origin) {
         const local = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
@@ -940,11 +969,12 @@ export function createV3Handler(options = {}) {
         return
       }
       if (!res.headersSent) {
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
+        res.writeHead(res.statusCode, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
       }
       if (!res.writableEnded) res.end(JSON.stringify(result ?? {}, (key, value) =>
         /^(password|passwordHash)$/i.test(key) ? undefined : value))
     } catch (error) {
+      if (!error.status) logger.error('接口异常', { path, message: error.name })
       if (req.url === '/api/v3/pay/webhook/wechat' && !res.headersSent) {
         res.writeHead(error.status ? 400 : 500, { 'Content-Type': 'application/json; charset=utf-8' })
         res.end(JSON.stringify({ code: 'FAIL', message: error.status ? '通知未通过核对' : '服务暂时无法处理' }))

@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
-import { atomicWrite, createRotation, loadStore, validateStoreData } from './backup.mjs'
+import { stat } from 'node:fs/promises'
+import { createLogger } from './logger.mjs'
+import { atomicWrite, createRotation, listBackups, loadStore, readStore, validateStoreData } from './backup.mjs'
 import {
   activePass, addAudit, completeAssessment, dayMs, defaultLinks, finishTraining, games,
   grantBeans, grantMembership, groups, summarizeSession, titles,
@@ -49,7 +51,10 @@ function emptyStore(cap) {
 }
 
 // 写操作串行执行。只有替换成功才更新内存，失败后下一笔仍从上一次成功的版本开始。
-export function createStore(file, cap, env = process.env) {
+export function createStore(file, cap, env = process.env, logger = createLogger({
+  dir: env.LOG_DIR || join(dirname(file), 'logs'), retentionDays: env.LOG_RETENTION_DAYS,
+})) {
+  let recoveredFrom = null
   const dir = env.V3_BACKUP_DIR || join(dirname(file), 'backups')
   const rotate = createRotation(dir)
   const interval = Number(env.V3_BACKUP_CHECK_MS)
@@ -69,20 +74,25 @@ export function createStore(file, cap, env = process.env) {
       await rotate(current, force)
     } catch (error) {
       // 主文件已经提交，不能让调用方因备份失败重复提交订单。
-      console.error('[随便 Lab][ERROR] 备份失败，请检查备份目录和磁盘空间。', error.code)
+      logger.error('备份失败', { message: error.code })
     }
+  }
+
+  async function initialize() {
+    if (current) return
+    const loaded = await loadStore(file, dir, () => emptyStore(cap), logger)
+    recoveredFrom = loaded.recoveredFrom
+    current = loaded.data
+    current.invites ??= {}
+    backfill(current)
+    await backup()
+    timer = setInterval(() => enqueue(() => backup(true)), period)
+    timer.unref()
   }
 
   function transact(change, write = true) {
     return enqueue(async () => {
-      if (!current) {
-        current = await loadStore(file, dir, () => emptyStore(cap))
-        current.invites ??= {}
-        backfill(current)
-        await backup()
-        timer = setInterval(() => enqueue(() => backup(true)), period)
-        timer.unref()
-      }
+      await initialize()
       if (!write) return change(current)
       const draft = structuredClone(current)
       const result = change(draft)
@@ -93,6 +103,49 @@ export function createStore(file, cap, env = process.env) {
       return result
     })
   }
+  transact.health = () => enqueue(async () => {
+    const info = {
+      status: 'uninitialized', exists: false, sizeBytes: 0, updatedAt: null,
+      backupCount: 0, recoveredFrom,
+    }
+    async function countBackups() {
+      try {
+        info.backupCount = (await listBackups(dir)).length
+      } catch {
+        logger.error('备份目录不可读')
+        // 有可读主文件时继续服务；缺少主文件时不能把未知的备份状态当成新库。
+        if (!info.exists) throw new Error('无法确认备份状态。')
+      }
+    }
+    async function inspect() {
+      const meta = await stat(file)
+      info.exists = true
+      info.sizeBytes = meta.size
+      info.updatedAt = meta.mtime.toISOString()
+    }
+    try {
+      try {
+        await inspect()
+      } catch (error) {
+        if (error.code !== 'ENOENT' || current) throw error
+      }
+      await countBackups()
+      if (!info.exists && !info.backupCount) return { info, budget: cap }
+      if (!current) {
+        await initialize()
+        await inspect()
+        await countBackups()
+      } else if (!await readStore(file)) {
+        throw new Error('主文件无法读取。')
+      }
+      info.recoveredFrom = recoveredFrom
+      info.status = recoveredFrom ? 'recovered' : 'ok'
+    } catch {
+      info.status = 'error'
+      logger.error('存档检查失败')
+    }
+    return { info, budget: current?.config.dailyBudgetCny ?? cap }
+  })
   transact.close = () => clearInterval(timer)
   return transact
 }

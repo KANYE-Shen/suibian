@@ -1,0 +1,22 @@
+[Unit]
+Description=随便 Lab 服务 (suibian.fun)
+After=network.target
+
+[Service]
+Type=simple
+User=suibian
+Group=suibian
+WorkingDirectory=/srv/suibian
+EnvironmentFile=/srv/suibian/.env
+ExecStart=/usr/bin/node /srv/suibian/server/server.mjs
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0027
+ReadWritePaths=/srv/suibian/server/data /srv/suibian/server/logs
+
+[Install]
+WantedBy=multi-user.target

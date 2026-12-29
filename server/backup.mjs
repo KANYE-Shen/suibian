@@ -42,7 +42,7 @@ export async function atomicWrite(file, text) {
 }
 
 // 读写权限等异常直接上报，不能把暂时读不到的数据当成损坏数据。
-async function readStore(file) {
+export async function readStore(file) {
   try {
     const data = JSON.parse(await readFile(file, 'utf8'))
     return validateStoreData(data) ? data : null
@@ -53,34 +53,39 @@ async function readStore(file) {
   }
 }
 
-export async function loadStore(file, dir, empty) {
-  const data = await readStore(file)
-  if (data) return data
-  if (data === null) {
-    await rename(file, file + '.corrupt-' + Date.now() + '.bak')
-    console.error('[随便 Lab][ERROR] 数据文件损坏，已隔离损坏文件并尝试从最近备份恢复...')
-  }
+export async function listBackups(dir) {
   const names = await readdir(dir).catch(error => {
     if (error.code === 'ENOENT') return []
     throw error
   })
-  const backups = await Promise.all(names.filter(name => hourly.test(name) || daily.test(name)).map(async name => ({
+  return names.filter(name => hourly.test(name) || daily.test(name))
+}
+
+export async function loadStore(file, dir, empty, logger) {
+  const data = await readStore(file)
+  if (data) return { data, recoveredFrom: null }
+  if (data === null) logger.error('主文件损坏')
+  const names = await listBackups(dir)
+  const backups = await Promise.all(names.map(async name => ({
     name, time: (await stat(join(dir, name))).mtimeMs,
   })))
   backups.sort((a, b) => b.time - a.time || b.name.localeCompare(a.name))
   for (const { name } of backups) {
     const saved = await readStore(join(dir, name))
     if (!saved) continue
+    if (data === null) await rename(file, file + '.corrupt-' + Date.now() + '.bak')
     await atomicWrite(file, JSON.stringify(saved))
-    console.warn('[随便 Lab][WARN] 已从最近有效备份 ' + name + ' 自动恢复数据。')
-    return saved
+    logger.warn('已从备份恢复', { message: name })
+    return { data: saved, recoveredFrom: name }
   }
+  // 不能把无法恢复的旧库当成首次部署，否则下次启动会误用空库。
   if (data === null || backups.length) {
-    console.error('[随便 Lab][ERROR] 未找到有效备份，已初始化空白数据存储。')
+    logger.error('没有有效备份，已停止初始化')
+    throw new Error('存档不可读。')
   }
   const initial = empty()
   await atomicWrite(file, JSON.stringify(initial))
-  return initial
+  return { data: initial, recoveredFrom: null }
 }
 
 export function createRotation(dir) {
