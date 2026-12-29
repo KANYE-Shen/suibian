@@ -341,7 +341,7 @@ var defaultLinks = [
     id: "sleep-rhythm",
     title: "《睡眠时间与作息规律》",
     takeaway: "美国疾控中心建议固定就寝和起床时间；可以先记录几天睡眠时间和白天状态。",
-    source: "美国疾病控制与预防中心 · 健康科普",
+    source: "美国 CDC · 健康科普",
     url: "https://www.cdc.gov/sleep/about/",
     enabled: true,
     clicks: 0

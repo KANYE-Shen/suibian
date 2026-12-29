@@ -2891,3 +2891,95 @@ main.v3-page[data-task] > .v3-round {
     transform: none;
   }
 }
+
+/* 政策正文保持单栏，窄屏时操作按钮自动换行。 */
+#app > footer.wrap.between:has(.v3-legal-links) {
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+
+.v3-legal-links,
+.v3-privacy-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.v3-legal-links a,
+.v3-icp-link,
+.v3-legal-back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.v3-consent a,
+.v3-legal-back,
+.v3-legal-links a:hover,
+.v3-icp-link:hover {
+  color: var(--accent);
+  text-underline-offset: 4px;
+  text-decoration: underline;
+}
+
+.v3-consent a {
+  white-space: nowrap;
+}
+
+.v3-legal {
+  width: min(740px, calc(100% - 32px));
+  margin: 20px auto 56px;
+  color: var(--ink);
+}
+
+.v3-legal article {
+  margin: 18px 0;
+  padding: clamp(20px, 5vw, 48px);
+  background: var(--base);
+  box-shadow: var(--raised);
+  border-radius: var(--radius-cards);
+}
+
+.v3-legal h1 {
+  font-size: clamp(26px, 5vw, 34px);
+}
+
+.v3-legal section {
+  margin-top: 32px;
+}
+
+.v3-legal h2 {
+  font-size: 20px;
+  line-height: 1.5;
+}
+
+.v3-legal p {
+  margin-top: 12px;
+  font-size: 16px;
+  line-height: 1.9;
+  overflow-wrap: anywhere;
+}
+
+.v3-legal strong {
+  color: var(--ink);
+}
+
+.v3-privacy-actions {
+  margin-top: 20px;
+  gap: 16px;
+}
+
+.v3-privacy-actions button {
+  background: var(--base);
+  color: var(--accent);
+  box-shadow: var(--near);
+  border-radius: var(--radius-buttons);
+  padding: 10px 16px;
+}
+
+.v3-privacy-actions button:active {
+  box-shadow: var(--pressed);
+}

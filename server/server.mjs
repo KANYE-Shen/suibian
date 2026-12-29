@@ -123,7 +123,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   const readModelSettings = await loadServerEnv()
   const staged=process.argv.includes('--stage')
   if(staged){
-    process.title = '随便Lab · 新版报告服务'
+    process.title = '随便 Lab · 新版报告服务'
     console.log('新版报告服务。请在此输入密钥，原内测窗口请先保持打开。')
   }
   const apiKey=process.env.OPENAI_API_KEY||(process.argv.includes('--prompt')?await promptForKey():undefined)
@@ -145,7 +145,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   }
   server.once('listening',()=>{
     preview?.close()
-    console.log(`随便Lab  http://127.0.0.1:${server.address().port}`)
+    console.log(`随便 Lab  http://127.0.0.1:${server.address().port}`)
     console.log(apiKey?'已启用 OpenAI 报告服务，每次生成会使用 API 额度。':'未配置 OPENAI_API_KEY，使用本地预览')
     console.log('请在浏览器打开上面的地址，关闭此窗口可停止服务。')
   })

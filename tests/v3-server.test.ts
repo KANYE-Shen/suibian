@@ -547,3 +547,57 @@ test('访客凭据失效后用新身份保存和解锁同一份记录', async t 
   assert.equal(unlocked.account.id, account.id)
   assert.equal((await call('session')).account.betaUnlocks.length, 1)
 })
+
+test('备案号默认留空，配置后在会话、账号和健康接口同步显示', async t => {
+  const example = '沪ICP备2026000000号-1'
+  for (const value of ['', example]) {
+    const { call } = await start(t, {}, value ? { ICP_BEIAN: ` ${value} ` } : {})
+    for (const path of ['session', 'account', 'health']) {
+      const snapshot = await call(path)
+      assert.equal(snapshot.icpBeian, value)
+      assert.equal(snapshot.config.icpBeian, value)
+    }
+  }
+})
+
+test('模型在练习建议中越界时，整份报告改用本地结果', async t => {
+  const unsafe = '\u8bca\u65ad'
+  let calls = 0
+  const request = async () => {
+    calls++
+    const report = {
+      style_tag: '稳健', key_moment: '答对七次。',
+      mechanism_explain: '留意提示。', direction_advice: '放慢节奏。',
+      week_plan: ['观察', '练习', '回顾'].map(title => ({ title, task: 'sart', action: '试一轮' })),
+      scene_micro_actions: ['工作', '学习', '日常'].map(scene => ({ scene, action: `建议${unsafe}` })),
+    }
+    return Response.json({ choices: [{ message: { content: JSON.stringify(report) } }] })
+  }
+  const { call } = await start(t, { request }, { OPENAI_API_KEY: '测试' })
+  await call('session')
+  await call('assessments', { sessions: [session] })
+  const body = { sessionId: session.id }
+  await call('beta/unlock', body)
+  const report = await call('reports', body)
+  assert.equal(calls, 1)
+  assert.equal(report.fallback, true)
+  assert.ok(report.style_tag)
+  assert.ok(!JSON.stringify(report).includes(unsafe))
+})
+
+test('删除申请只接受已登录账号，重复提交不重复登记，清除本机后保留服务器账号', async t => {
+  const { call, cookies, dataFile } = await start(t)
+  await call('session?from=xhs')
+  await call('account/deletion-request', {}, 401)
+  const { account } = await call('auth/register', login)
+  const request = await call('account/deletion-request', {})
+  assert.ok(request.requestedAt)
+  assert.deepEqual(await call('account/deletion-request', {}), request)
+  await call('logout?clear=1', {})
+  assert.equal(cookies.size, 0)
+  const db = JSON.parse(await readFile(dataFile, 'utf8'))
+  assert.equal(db.users[account.id].source, 'xhs')
+  assert.equal(db.users[account.id].deletionRequestedAt, request.requestedAt)
+  assert.equal(db.audit.filter((row: { action: string }) => row.action === '申请删除账号').length, 1)
+  assert.notEqual((await call('session')).account.id, account.id)
+})

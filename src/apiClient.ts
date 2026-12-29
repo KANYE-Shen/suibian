@@ -18,6 +18,7 @@ export { generateGroundedAiReport }
 
 declare global {
   interface Window {
+    __SUIBIAN_ICP_BEIAN__?: string
     __SUIBIAN_API_BASE__?: string
     __SUIBIAN_BETA_FREE__?: boolean
     __SUIBIAN_BETA_DAILY_LIMIT__?: number
@@ -58,11 +59,12 @@ export type Cashier = OrderRequest & {
 }
 
 type Snapshot = {
+  icpBeian?: string
   betaFree?: boolean
   betaDailyReportLimit?: number
   account: Account
   weeklyPriceCents?: number
-  config?: Partial<ReturnType<typeof loadAdminConfig>>
+  config?: Partial<ReturnType<typeof loadAdminConfig>> & { icpBeian?: string }
 }
 const prefix = 'suibian.v3.'
 const guestKey = 'suibian.guestId'
@@ -94,6 +96,7 @@ export class ApiClient {
   private guestId = localStorage.getItem(guestKey) || newId('guest')
   account = createAccount(this.guestId)
   mode: 'loading' | 'demo' | 'live' = 'loading'
+  icpBeian = window.__SUIBIAN_ICP_BEIAN__?.trim() ?? ''
   betaFree = window.__SUIBIAN_BETA_FREE__ ?? true
   betaDailyReportLimit = window.__SUIBIAN_BETA_DAILY_LIMIT__ ?? 1
   pending?: Cashier
@@ -203,7 +206,9 @@ export class ApiClient {
   async connect() {
     if (await this.hasBackend()) {
       this.mode = 'live'
-      const session = await this.request<Snapshot & { isAdmin: boolean }>('session')
+      const source = new URLSearchParams(location.search).get('from')
+      const channel = source && ['xhs', 'douyin', 'share'].includes(source) ? '?from=' + source : ''
+      const session = await this.request<Snapshot & { isAdmin: boolean }>('session' + channel)
       this.accept(session)
       if (session.account.id.startsWith('guest_')) this.guestId = session.account.id
       if (session.isAdmin) {
@@ -213,6 +218,7 @@ export class ApiClient {
       await this.syncSessions()
     } else {
       this.mode = 'demo'
+      this.icpBeian = window.__SUIBIAN_ICP_BEIAN__?.trim() ?? ''
       this.betaFree = window.__SUIBIAN_BETA_FREE__ ?? true
       this.betaDailyReportLimit = window.__SUIBIAN_BETA_DAILY_LIMIT__ ?? 1
       const id = localStorage.getItem(demoKey + 'current') || this.guestId
@@ -228,9 +234,10 @@ export class ApiClient {
     this.setAdminPrices({ weeklyCents: cents })
   }
 
-  private accept({ account, weeklyPriceCents, config, betaFree, betaDailyReportLimit }: Snapshot) {
+  private accept({ account, weeklyPriceCents, config, icpBeian, betaFree, betaDailyReportLimit }: Snapshot) {
     if (!account?.id) throw new Error('没有读到账号记录，请重新连接。')
     if (config) this.liveAdmin = { ...this.liveAdmin, ...config }
+    this.icpBeian = (icpBeian ?? config?.icpBeian ?? this.icpBeian).trim()
     this.betaFree = betaFree ?? config?.betaFree ?? this.betaFree
     this.betaDailyReportLimit = betaDailyReportLimit ?? config?.betaDailyReportLimit ?? this.betaDailyReportLimit
     if (this.mode === 'live' && weeklyPriceCents) {
@@ -377,6 +384,19 @@ export class ApiClient {
     write(key, { id, verifier })
     localStorage.setItem(demoKey + 'current', id)
     localStorage.removeItem(demoKey + this.guestId)
+  }
+
+  async requestDeletion() {
+    await this.request('account/deletion-request', {})
+  }
+
+  async clearLocalRecords() {
+    for (const storage of [localStorage, sessionStorage]) {
+      for (const key of Object.keys(storage)) {
+        if (key.startsWith('suibian.')) storage.removeItem(key)
+      }
+    }
+    if (this.mode === 'live') await this.request('logout?clear=1', {})
   }
 
   async logout() {

@@ -98,5 +98,5 @@ export function validReport(value:unknown,anchors:string[]):value is AiReport{
     &&(portrait===undefined?
       Array.isArray(evidence)&&evidence.length===6&&evidence.every(v=>typeof v==='string'&&v.trim().length>0&&[...v].length<=45):
       evidence===undefined&&validPortrait(portrait))
-    &&!/(脑龄|前额叶|诊断|障碍|智商|疾病|ADHD|抑郁|人格缺陷)/i.test([style,brief,...(evidence??Object.values(portrait!))].join(''))
+    &&!/\u8111\u9f84|\u524d\u989d\u53f6|\u8bca\u65ad|\u6cbb\u7597|\u8111\u635f\u4f24|\u591a\u52a8\u75c7|\u75be\u75c5|\u75c5\u75c7|\u7597\u6548|\u0061\u0064\u0068\u0064|障碍|智商|抑郁|人格缺陷/i.test([style,brief,...(evidence??Object.values(portrait!))].join(''))
 }

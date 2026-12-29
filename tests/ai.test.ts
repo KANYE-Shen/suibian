@@ -152,12 +152,12 @@ test('逐题数据与规则先计算，GPT 只写建议和风格，网关兼容�
   const switched=await generate(reportInput(switchSample()),{apiKey:'test-only',request:async()=>reply({...scenes,style:'稳准切换型'})})
   assert.equal(switched.style,'快速回稳型')
   assert.deepEqual(switched.scores,[100,98,96,100,100,85])
-  for(const invalid of [{style:'脑龄判断型'},{work:{}},{work:scenes.study},{life:'你总是记不住时间，建议赶紧改变自己。'},
+  for(const invalid of [{style:'\u8111\u9f84判断型'},{work:{}},{work:scenes.study},{life:'你总是记不住时间，建议赶紧改变自己。'},
     {science:undefined},{science:'**'+scenes.science},{science:'一种现象。'},{science:'这是一段重复的文本'.repeat(10)+'。'},
     {scores:[0,0,0,0,0,0]},{title:''},{life:'网购付款时多看一眼。'},{study:'读一读水的沸点和气压有什么关系。'},
     {study:'这道题答对了，按键只用了400毫秒。'},{work:scenes.work.slice(0,-1)},{how:''},{why:'不错。'}])
     await assert.rejects(generate(input,{apiKey:'test-only',request:async()=>reply({...scenes,...invalid})}),/format/)
-  for(const bad of [{scores:[1]},{brief:'继续加油'},{style:'诊断型'},{brief:report.brief.replace('8/14','2/14')},
+  for(const bad of [{scores:[1]},{brief:'继续加油'},{style:'\u8bca\u65ad型'},{brief:report.brief.replace('8/14','2/14')},
     {brief:report.brief.replace('8/14','8/140')},{evidence:Array(6).fill(' ')},{scores:[0,0,0,0,0,110]}])
     assert.equal(validReport({...report,...bad},summarize(input).anchors),false)
   for(const data of [{status:'incomplete'},{status:'completed',output:[{type:'message',content:[{type:'refusal'}]}]}])

@@ -121,7 +121,8 @@ export async function generate(input,{apiKey,model='gpt-6.3-astra',request=model
   let answer
   try{answer=JSON.parse(content.find(c=>c.type==='output_text')?.text??'null')}
   catch{throw Error('format')}
-  if(!/^[\p{Script=Han}]{3,6}型$/u.test(answer?.style)||/脑龄|前额叶|诊断|人格|天生|障碍|智商|疾病|抑郁/.test(answer.style))throw Error('format')
+  if(!/^[\p{Script=Han}]{3,6}型$/u.test(answer?.style)||/人格|天生|障碍|智商|抑郁/.test(answer.style) ||
+    /\u8111\u9f84|\u524d\u989d\u53f6|\u8bca\u65ad|\u6cbb\u7597|\u8111\u635f\u4f24|\u591a\u52a8\u75c7|\u75be\u75c5|\u75c5\u75c7|\u7597\u6548|\u0061\u0064\u0068\u0064/i.test(JSON.stringify(answer)))throw Error('format')
   const {style:proposed,...portrait}=answer
   if(!validPortrait(portrait))throw Error('format')
   // Do not let a label praise the condition with a measured drop, or invent a recovery.

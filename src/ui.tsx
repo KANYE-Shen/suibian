@@ -35,7 +35,7 @@ export function Brand() {
     <span className="brand">
       <span aria-hidden className="mark"><i /><i /><i /><i /><b /></span>
       <span className="brand-word">
-        <span>随便Lab</span>
+        <span>随便 Lab</span>
         <svg className="handwriting brand-underline" viewBox="0 0 120 12" aria-hidden="true">
           <path pathLength="1" d="M3 8 Q58 2 117 6" />
           <path pathLength="1" d="M76 10 Q92 8 106 9" />
@@ -89,7 +89,7 @@ export function TopBar({tab,go,admin,clearAdmin,wallet}:{tab:Tab;go:Navigate;adm
   const icons = {home: ClipboardList,train: Sprout,report: FileChartColumn}
   return <header className="topbar"><div className="wrap top-inner">
     <div className="identity">
-      <button aria-label="随便Lab首页" onClick={()=>go('home')}><Brand/></button>
+      <button aria-label="随便 Lab 首页" onClick={()=>go('home')}><Brand/></button>
       {admin&&<span className="admin-badge"><Shield/>管理员</span>}
     </div>
     <nav>{(Object.keys(sections) as Tab[]).map(t=>{
@@ -111,7 +111,7 @@ export function TopBar({tab,go,admin,clearAdmin,wallet}:{tab:Tab;go:Navigate;adm
       <p>尽量在相近时段使用同一台电脑、键盘和浏览器。练习可选，正式作答中请勿切出页面。</p>
       {admin?<p>模拟钱包可测试充值、消费和查看流水。也可直接开始评估，无需消费。</p>:
         <p>本人首次评估免费，访客报告单独保存。每天可在首页签到领 80 积分。</p>}
-      <p className="small">中文成人试用版 2.6.2。结果仅供个人参考，不用于医学诊断。</p>
+      <p className="small">中文成人试用版 2.6.2。结果仅供个人参考，仅反映本次作答表现。</p>
     </Modal>}
   </div></header>
 }
@@ -164,7 +164,7 @@ export function download(data: unknown,filename: string){
   setTimeout(()=>URL.revokeObjectURL(url), 3000)
 }
 export function Export({study}:{study:Study}){
-  return <button className="secondary" aria-label="导出记录" title="导出记录" onClick={()=>download(study,'随便Lab-个人记录')}><Download/>导出记录</button>
+  return <button className="secondary" aria-label="导出记录" title="导出记录" onClick={()=>download(study,'随便 Lab-个人记录')}><Download/>导出记录</button>
 }
 export function Options({name,items,value,change}:{name:string;items:string[];value:string;change:(v:string)=>void}){
   return <div className="segments">{items.map(v=><label className="hover-lift" key={v}><input type="radio" name={name} value={v} checked={v===value} onChange={()=>change(v)}/><span>{v}</span></label>)}</div>

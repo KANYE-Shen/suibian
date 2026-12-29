@@ -17,6 +17,7 @@ import { titles, generateTrials, type TaskId } from './v3Tasks.ts'
 import { createSessionRecord, scoreV3Task, type V3SessionRecord } from './v3Scoring.ts'
 import { AdminConsole } from './AdminConsole.tsx'
 import { V3CheckInStrip, V3ScienceShelf } from './V3CuratedLinks.tsx'
+import { currentLegalPage, LegalLinks, V3LegalPage } from './V3LegalPages.tsx'
 import { V3DemoSwitcher } from './V3DemoSwitcher.tsx'
 
 declare global {
@@ -369,6 +370,7 @@ function LoginSheet({ api, close, changed }: {
           </button>
         </form>
       )}
+      <LegalLinks consent />
       {message && <p role="alert">{message}</p>}
     </AnimatedPresenceSheet>
   )
@@ -434,7 +436,13 @@ function CheckoutSheet({ api, order, close, paid }: {
 }
 
 export function V3App() {
-  const { api, ready, error, refresh, configureBase } = useApi()
+  const connection = useApi()
+  const page = currentLegalPage()
+  if (page) return <V3LegalPage page={page} api={connection.api} connected={connection.ready && !connection.error} />
+  return <V3Workspace {...connection} />
+}
+
+function V3Workspace({ api, ready, error, refresh, configureBase }: ReturnType<typeof useApi>) {
   const [sessionId, setSessionId] = useState('')
   const [helpOpen, setHelpOpen] = useState(false)
   const guideChecked = useRef(false)
@@ -907,7 +915,11 @@ export function V3App() {
         />
       )}
       <footer className="wrap between">
-        <span><LockKeyhole />记录保存在本机浏览器 · 结果仅供个人日常参考</span>
+        <span><LockKeyhole />结果仅供个人日常参考</span>
+        <LegalLinks />
+        {api.icpBeian && (
+          <a className="v3-icp-link" href="https://beian.miit.gov.cn/" target="_blank" rel="noreferrer">{api.icpBeian}</a>
+        )}
         {adminUnlocked ? (
           <button className="access exit-admin" onClick={exitAdmin}><LogOut />退出管理模式</button>
         ) : (
@@ -932,7 +944,9 @@ export function V3App() {
             <h3><span>去「测试报告」看</span><span>卡点与 7 天练习表</span></h3>
             <p>先免费看小结和每题对错，找出最容易卡住的一两个场景，优先练这几处。</p>
             {api.betaFree ? (
-              <p>{api.betaDailyReportLimit > 0 ? '用今日免费额度或内测邀请码' : '用内测邀请码'}解锁 AI 详解和 7 天练习安排。</p>
+              <p>{api.betaDailyReportLimit > 0
+                ? '可用今日免费额度或内测邀请码解锁 AI 详解与 7 天练习安排。'
+                : '可用内测邀请码解锁 AI 详解与 7 天练习安排。'}</p>
             ) : (
               <p>想细看原因和 7 天练习安排，可以解锁 AI 详解。先买单次，72 小时内还能补差价升级。</p>
             )}
@@ -995,7 +1009,7 @@ export function V3App() {
         <AnimatedPresenceSheet open onClose={() => setShareImage('')} label="专注分享长图" className="v3-share-preview">
           <header><h2>专注分享长图</h2></header>
           <img alt="专注分享长图" src={shareImage} />
-          <a download="我的专注分享.png" href={shareImage}><Download />保存图片</a>
+          <a download="随便 Lab-我的专注分享.png" href={shareImage}><Download />保存图片</a>
         </AnimatedPresenceSheet>
       )}
       <AnimatedPresenceSheet open={adminGate && !adminUnlocked} onClose={closeAdminGate} label="管理员登录" className="v3-login-sheet">

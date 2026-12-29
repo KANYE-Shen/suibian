@@ -92,7 +92,8 @@ export function createV3Handler(options = {}) {
   const legacySkipPaywall = !betaFree && env.BETA_SKIP_PAYWALL === 'true'
   const limit = Number.parseInt(String(env.BETA_DAILY_REPORT_LIMIT ?? '1'), 10)
   const betaDailyReportLimit = Number.isNaN(limit) ? 1 : Math.max(0, limit)
-  const betaSettings = { betaFree, betaDailyReportLimit }
+  const icpBeian = String(env.ICP_BEIAN ?? '').trim()
+  const betaSettings = { betaFree, betaDailyReportLimit, icpBeian }
   const clientConfig = config => ({ ...publicConfig(config), ...betaSettings })
   const adminConfig = (db, now) => adminState(db, getPaymentStatus(env), now, capCents(env) / 100, betaSettings)
   const pendingReports = new Map()
@@ -130,19 +131,21 @@ export function createV3Handler(options = {}) {
       return true
     })
   }
+  const unsafeOutput = /\u8111\u9f84|\u524d\u989d\u53f6|\u8bca\u65ad|\u6cbb\u7597|\u8111\u635f\u4f24|\u591a\u52a8\u75c7|\u75be\u75c5|\u75c5\u75c7|\u7597\u6548|\u0061\u0064\u0068\u0064/i
+
   async function aiRequest(input, systemPrompt) {
     const base = (env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '')
     const settings = options.readModelSettings ? await options.readModelSettings() : env
     const model = settings.OPENAI_MODEL || 'gpt-6.3-astra'
-    const payload = Object.fromEntries(
-      Object.entries(input).filter(([key]) => key !== 'systemPrompt' && key !== 'prompt'),
-    )
+    // 同时过滤嵌套记录中附带的身份字段。
+    const privateField = /^(?:systemPrompt|prompt|username|name|password|passwordHash|ip|clientIp|accountId|guestId|token|profile)$/i
+    const payload = JSON.stringify(input, (key, value) => privateField.test(key) ? undefined : value)
     const body = {
       model,
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: systemPrompt },
-        { role: 'user', content: JSON.stringify(payload) },
+        { role: 'user', content: payload },
       ],
     }
     if (/^gpt-4/i.test(model)) body.temperature = 0.2
@@ -157,6 +160,7 @@ export function createV3Handler(options = {}) {
     check(response.ok, '大模型这次没有返回内容。', 502)
     const result = JSON.parse(data.choices?.[0]?.message?.content ?? 'null')
     check(result && typeof result === 'object' && !Array.isArray(result), '大模型返回内容不完整。', 502)
+    check(!unsafeOutput.test(JSON.stringify(result)), '内容超出练习范围。', 502)
     return result
   }
 
@@ -271,7 +275,9 @@ export function createV3Handler(options = {}) {
     const now = Date.now()
     const current = await store(db => {
       const savedSession = db.sessions[userToken]
-      const accountId = savedSession && savedSession.expiresAt > now ? savedSession.accountId : guestId
+      const accountId = savedSession && savedSession.expiresAt > now
+        ? savedSession.accountId
+        : guestId?.startsWith('guest_') ? guestId : undefined
       const record = accountId ? (db.users[accountId] ?? db.guests[accountId]) : null
       return {
         account: record?.account ?? null,
@@ -288,7 +294,7 @@ export function createV3Handler(options = {}) {
 
     if (pathname === 'health' && method === 'GET') {
       return {
-        ok: true, mode: 'live', ...betaSettings, betaSkipPaywall: legacySkipPaywall, aiConfigured: Boolean(env.OPENAI_API_KEY),
+        ok: true, mode: 'live', ...betaSettings, config: { icpBeian }, betaSkipPaywall: legacySkipPaywall, aiConfigured: Boolean(env.OPENAI_API_KEY),
         paymentStatus: getPaymentStatus(env),
         dailyAiCapCny: Math.min(capCents(env) / 100, await store(db => db.config.dailyBudgetCny, false)),
       }
@@ -305,6 +311,11 @@ export function createV3Handler(options = {}) {
     if (pathname === 'session' || pathname === 'account') {
       const isNewGuest = !authenticated && cookies.suibian_guest_id !== guest.id
       const snapshot = await store(db => {
+        const source = url.searchParams.get('from')
+        if (source && ['xhs', 'douyin', 'share'].includes(source)) {
+          const record = authenticated ? db.users[guest.id] : db.guests[guest.id]
+          record.source ??= source
+        }
         let active = guest
         if (authenticated) active = db.users[current.account.id].account
         else if (!db.guests[guest.id]) db.guests[guest.id] = { account: guest, banned: false, createdAt: now }
@@ -453,6 +464,7 @@ export function createV3Handler(options = {}) {
               if (cached?.accountId === guest.id) cached.accountId = id
             }
           }
+          if (guestRecord.source) saved.source ??= guestRecord.source
           saved.account = mergeGuest(saved.account, guestRecord.account)
           db.guests[guest.id] = {
             account: createAccount(guest.id), banned: false, createdAt: guestRecord.createdAt, mergedTo: id,
@@ -475,7 +487,34 @@ export function createV3Handler(options = {}) {
       }
     }
 
+    if (pathname === 'account/deletion-request' && method === 'POST') {
+      check(authenticated, '请先登录要删除的账号。', 401)
+      return store(db => {
+        const session = db.sessions[userToken]
+        check(session?.accountId === guest.id && session.expiresAt > now, '请重新登录。', 401)
+        const record = db.users[guest.id]
+        if (!record.deletionRequestedAt) {
+          record.deletionRequestedAt = now
+          db.audit.unshift({
+            id: 'deletion-' + randomUUID(), at: now, operator: guest.id,
+            action: '申请删除账号', detail: '请核实账号 ' + guest.id + ' 的归属并清除记录和滚动备份',
+          })
+        }
+        return { requestedAt: record.deletionRequestedAt }
+      })
+    }
     if (pathname === 'logout' && method === 'POST') {
+      if (url.searchParams.get('clear') === '1') {
+        await store(db => {
+          if (userToken) delete db.sessions[userToken]
+          if (adminToken) delete db.sessions[adminToken]
+        })
+        const policy = cookiePolicy(req, url)
+        res.setHeader('Set-Cookie', ['suibian_user_token', 'suibian_guest_id', 'suibian_admin_token'].map(
+          name => cookieLine(name, '', 0, policy.secure, policy.sameSite),
+        ))
+        return { ok: true }
+      }
       const nextGuestId = 'guest_' + randomBytes(18).toString('base64url')
       await store(db => {
         if (userToken) delete db.sessions[userToken]
@@ -721,7 +760,7 @@ export function createV3Handler(options = {}) {
       const key = `${session.id}:${selected}`
       // 测试编号由客户端提供，必须同时核对报告归属。
       const cached = db.aiReports?.[key]
-      if (cached?.accountId === account.id) return cached.report
+      if (cached?.accountId === account.id && !unsafeOutput.test(JSON.stringify(cached.report))) return cached.report
       const pendingKey = `${account.id}:${key}`
       if (pendingReports.has(pendingKey)) return pendingReports.get(pendingKey)
       const task = generateReport(db, session, selected, now).then(async report => {
@@ -748,7 +787,10 @@ export function createV3Handler(options = {}) {
           dailyUsage(db, now).spentCents + estimate > Math.min(capCents(env), Math.round(db.config.dailyBudgetCny * 100))) return local()
       if (!await reserveAi(db, estimate)) return local()
       try {
-        const result = await aiRequest(input, db.config.prompts.endurance)
+        const { coreClaim, keyConditions, keywords, answer, paragraphMs, rewindCount, blurCount } = input
+        const result = await aiRequest({
+          coreClaim, keyConditions, keywords, answer, paragraphMs, rewindCount, blurCount,
+        }, db.config.prompts.endurance)
         check(['caught_well', 'missed_condition', 'next_cue'].every(key => typeof result[key] === 'string'),
           '复述反馈还没写完整。', 502)
         return { ...result, fallback: false }
