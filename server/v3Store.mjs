@@ -78,6 +78,7 @@ export function createStore(file, cap, env = process.env) {
       if (!current) {
         current = await loadStore(file, dir, () => emptyStore(cap))
         current.invites ??= {}
+        backfill(current)
         await backup()
         timer = setInterval(() => enqueue(() => backup(true)), period)
         timer.unref()
@@ -135,6 +136,77 @@ export function listInvites(db) {
   return Object.values(db.invites ?? {}).sort((a, b) => b.createdAt - a.createdAt)
 }
 
+export function normalizeChannel(value) {
+  const channel = String(value ?? '').trim().toLowerCase()
+  return /^[a-z0-9_-]{1,24}$/.test(channel) ? channel : 'direct'
+}
+
+const milestones = {
+  visits: 'visitedAt', started: 'startedAt', completed: 'completedAt',
+  unlocked: 'unlockedAt', registered: 'registeredAt',
+}
+
+function firstTime(row, field, at) {
+  if (Number.isFinite(at)) row[field] = Math.min(row[field] ?? at, at)
+}
+
+export function track(db, record, channel, field, at) {
+  // 注册前已发出的请求可能迟到，只合并统计，不改变请求的账号权限。
+  const actor = record.mergedTo || record.account.id
+  const row = db.attribution[actor] ??= {}
+  const original = row.channel || record.channel || record.source
+  row.channel = normalizeChannel(original && original !== 'direct' ? original : channel)
+  record.channel = row.channel
+  delete record.reserved
+  firstTime(row, 'visitedAt', at)
+  if (field === 'completedAt') firstTime(row, 'startedAt', at)
+  firstTime(row, field, at)
+  return row
+}
+
+export function mergeAttribution(db, saved, guest, channel, now) {
+  const previous = db.attribution[guest.account.id]
+  const source = previous?.channel || guest.channel || guest.source
+  const row = track(db, saved, source && source !== 'direct' ? source : channel, 'visitedAt', now)
+  for (const field of Object.values(milestones)) firstTime(row, field, previous?.[field])
+  delete db.attribution[guest.account.id]
+}
+
+function backfill(db) {
+  db.attribution ??= {}
+  for (const record of [...Object.values(db.users), ...Object.values(db.guests)]) {
+    const { account, createdAt, source, channel } = record
+    if (record.mergedTo || db.attribution[account.id]) continue
+    const registered = Object.hasOwn(db.users, account.id)
+    // 登录和退出时预留的空游客身份，只有真正访问后才计数。
+    if (record.reserved && !account.assessments.length && !account.orders.length && !account.betaUnlocks?.length) continue
+    const origin = channel || source || account.assessments.at(-1)?.channel
+    track(db, record, origin, registered ? 'registeredAt' : 'visitedAt', createdAt)
+    for (const session of account.assessments) track(db, record, origin, 'completedAt', session.completedAt)
+    for (const unlock of account.betaUnlocks ?? []) track(db, record, origin, 'unlockedAt', unlock.unlockedAt)
+    for (const order of account.orders) {
+      if (order.paidAt && order.paidCents > 0) track(db, record, origin, 'unlockedAt', order.paidAt)
+    }
+  }
+}
+
+function channelFunnels(db) {
+  const counts = Object.create(null)
+  function bucket(key) {
+    return counts[key] ??= { visits: 0, started: 0, completed: 0, unlocked: 0, registered: 0 }
+  }
+  for (const key of ['all', 'xhs', 'douyin', 'share', 'direct']) bucket(key)
+  for (const row of Object.values(db.attribution)) {
+    const group = bucket(row.channel === 'all' ? 'from:all' : row.channel)
+    for (const [metric, field] of Object.entries(milestones)) {
+      if (row[field] == null) continue
+      counts.all[metric]++
+      group[metric]++
+    }
+  }
+  return counts
+}
+
 export function adminState(db, status, now, limit, extra = {}) {
   const accounts = Object.values(db.users)
   const users = accounts.map(record => adminUser(record, now)).sort((a, b) => b.lastActive - a.lastActive)
@@ -159,7 +231,7 @@ export function adminState(db, status, now, limit, extra = {}) {
   ].map(([name, count, note]) => ({ name, count, note }))
   const gateway = (name, channel) => ({ name, enabled: channel.configured, note: channel.note })
   return {
-    ...db.config, ...extra, users, audit: db.audit, funnel, cohorts, invites: listInvites(db),
+    ...db.config, ...extra, users, audit: db.audit, funnel, channelFunnels: channelFunnels(db), cohorts, invites: listInvites(db),
     callsToday: usage.calls, fallbacksToday: usage.fallbacks, spentTodayCny: usage.spentCents / 100,
     dailyBudgetCny: Math.min(db.config.dailyBudgetCny, limit),
     revenueCents: paid.reduce((sum, order) => sum + (order.mode === 'mock' ? 0 : order.amountCents), 0),
@@ -306,7 +378,7 @@ export function applyRule(fn) {
   }
 }
 
-export function saveAssessments(db, account, body, now) {
+export function saveAssessments(db, account, body, now, channel) {
   const rows = body.sessions ?? [body.session ?? body.assessment ?? body]
   check(Array.isArray(rows) && rows.length > 0 && rows.length <= 50)
   for (const item of [...rows].reverse()) {
@@ -329,7 +401,7 @@ export function saveAssessments(db, account, body, now) {
     check(typeof preSurvey === 'object' && Object.values(preSurvey).every(value => typeof value === 'string'))
     const summary = summarizeSession(results, item.inputMethod === 'touch' ? 'touch' : 'keyboard', preSurvey)
     const row = {
-      ...summary, id, completedAt, draw: results.map(result => result.id),
+      ...summary, id, completedAt, channel: normalizeChannel(item.channel || channel), draw: results.map(result => result.id),
       durationSec: number(item.durationSec ?? 0, 31536000), focusLosses: number(item.focusLosses ?? 0, 100000),
     }
     account = applyRule(() => completeAssessment(account, row))

@@ -1,6 +1,7 @@
 ﻿import { groups, titles, right, type TaskId, type Answer, type Trial } from './v3Tasks.ts'
 
 export interface V3SessionRecord {
+  channel?: string
   id: string
   completedAt: number
   draw: TaskId[]

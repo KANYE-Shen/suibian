@@ -33,7 +33,6 @@ import {
 } from './v3Scoring.ts'
 import { speakChinese } from './v3Playback.ts'
 import { Artwork, Heading } from './ui.tsx'
-import { Annotate } from './v3MotionUI.tsx'
 import { resultText } from './v3Analysis.ts'
 import { V3TaskStage, DotWarmup, WordRecall, PackingLoop } from './V3TaskStage.tsx'
 
@@ -42,6 +41,8 @@ export interface V3AssessmentProps {
   forceTouch?: boolean
   onComplete?: (session: V3SessionRecord) => void
   onExit?: () => void
+  owner?: string
+  onStart?: () => void
   beforeStart?: () => boolean
   tools?: ReactNode
   checkInBar?: ReactNode
@@ -234,17 +235,24 @@ function Intro({
       <header className="v3-hero">
         <Landscape />
         <Heading>六项日常注意力小测试</Heading>
-        <p>
-          每组随机抽 1 项，共 6 项，约 6 分钟。做完就能免费看每项表现，
-          <Annotate note="逐项实话实说">不硬凑假总分</Annotate>
-        </p>
+        <div className="v3-pitch">
+          <span>🎯 6 维日常注意力卡点</span>
+          <span>⏱ 约 5 分钟测完</span>
+          <span>🎁 免费 · 免注册直测</span>
+        </div>
+        <p>日常能盯住信号、抗住干扰吗？被打断能接回思路，原速听读能抓住条件吗？</p>
+        <p>6 项小测试 · 约 5–6 分钟 · 做完立刻看分项表现</p>
+        <button className="v3-primary" onClick={() => onStart(muted, answers)}>
+          开始抽题并测试
+          <ArrowRight aria-hidden="true" />
+        </button>
       </header>
       {tools}
       {checkInBar}
       <div className="v3-card v3-setup">
         <div className="v3-survey">
           <div className="v3-row">
-            <h2>先选选最近的情况</h2>
+            <h2>最近的情况（选填）</h2>
             <span className="v3-time">
               <Clock3 />约 15 秒
             </span>
@@ -277,8 +285,7 @@ function Intro({
           <span>当前不方便听声音（最后一项自动换成文字阅读题）</span>
         </label>
         <button className="v3-primary" onClick={() => onStart(muted, answers)}>
-          开始抽题并测试
-          <ArrowRight aria-hidden="true" />
+          按以上选择开测
         </button>
       </div>
       <GroupOverview />
@@ -337,12 +344,14 @@ function TaskRound({
   onFinish,
   onInput,
   onSwap,
+  onRestart,
 }: {
   id: TaskId
   position: number
   onFinish: (result: Result) => void
   onInput: (method: InputMethod) => void
   onSwap: () => void
+  onRestart?: () => void
 }) {
   const [phase, setPhase] = useState<Phase>('instructions')
   const [trials, setTrials] = useState<Trial[]>([])
@@ -379,6 +388,12 @@ function TaskRound({
   return (
     <main className="wrap v3 v3-page" data-task={id} data-phase={phase}>
       <style>{stageStyles}</style>
+      {onRestart && phase === 'instructions' && (
+        <div className="v3-resume" role="status">
+          已恢复进度，完成 {position} / 6 项
+          <button className="v3-link" onClick={onRestart}>重新抽题开始</button>
+        </div>
+      )}
       <section className="v3-card v3-round">
         <header className="v3-round-head">
           <div className="v3-steps" aria-hidden="true">
@@ -501,7 +516,48 @@ function FreeSummary({
   )
 }
 
+const progressKey = 'suibian.v3.activeAssessment'
+
+type Progress = {
+  draw: TaskId[]
+  results: Result[]
+  preSurvey: Record<string, string>
+  startedAt: number
+  focusLosses: number
+  input: { touch: number; keyboard: number }
+  updatedAt: number
+  owner?: string
+}
+
+function readProgress(owner?: string): Progress | undefined {
+  try {
+    const data: Progress = JSON.parse(localStorage.getItem(progressKey) || 'null')
+    if (!data || (data.owner && data.owner !== owner)) return
+    const age = Date.now() - data.updatedAt
+    if (!Number.isFinite(age) || age < 0 || age >= 6 * 3600_000) return
+    if (!Array.isArray(data.draw) || data.draw.length !== groups.length) return
+    if (!data.draw.every((id, i) => groups[i].ids.includes(id))) return
+    if (!Array.isArray(data.results) || data.results.length >= data.draw.length) return
+    if (!data.results.every((result, i) => result?.id === data.draw[i])) return
+    if (!Number.isFinite(data.startedAt) || !data.preSurvey || !data.input) return
+    return data
+  } catch {
+    // 浏览器禁用存储或记录损坏时仍可直接开测。
+  }
+}
+
+function saveProgress(data?: Progress) {
+  try {
+    if (data) localStorage.setItem(progressKey, JSON.stringify(data))
+    else localStorage.removeItem(progressKey)
+  } catch {
+    // 存储空间不足时继续本轮测试。
+  }
+}
+
 export function V3Assessment({
+  owner,
+  onStart,
   initialMuted = false,
   forceTouch = false,
   onComplete,
@@ -512,38 +568,60 @@ export function V3Assessment({
   afterIntro,
   taskSettings,
 }: V3AssessmentProps = {}) {
-  const [draw, setDraw] = useState<TaskId[]>([])
-  const [results, setResults] = useState<Result[]>([])
+  const [saved] = useState(() => readProgress(owner))
+  const [resumed, setResumed] = useState(Boolean(saved))
+  const [round, setRound] = useState(0)
+  const [draw, setDraw] = useState<TaskId[]>(saved?.draw ?? [])
+  const [results, setResults] = useState<Result[]>(saved?.results ?? [])
   const [session, setSession] = useState<V3SessionRecord>()
-  const [preSurvey, setPreSurvey] = useState<Record<string, string>>({})
-  const startedAt = useRef(0)
-  const input = useRef({ touch: 0, keyboard: 0 })
-  const focusLosses = useRef(0)
+  const [preSurvey, setPreSurvey] = useState<Record<string, string>>(saved?.preSurvey ?? {})
+  const startedAt = useRef(saved?.startedAt ?? 0)
+  const input = useRef(saved?.input ?? { touch: 0, keyboard: 0 })
+  const focusLosses = useRef(saved?.focusLosses ?? 0)
   const position = results.length
 
-  useEffect(() => {
+  function checkpoint(tasks: TaskId[], done: Result[], survey: Record<string, string>) {
+    saveProgress({
+      owner, draw: tasks, results: done, preSurvey: survey, startedAt: startedAt.current,
+      focusLosses: focusLosses.current, input: input.current, updatedAt: Date.now(),
+    })
+  }
+
+  useLayoutEffect(() => {
     if (!draw.length || session) return
     function onVisibility() {
-      if (document.hidden) focusLosses.current++
+      if (!document.hidden) return
+      focusLosses.current++
+      checkpoint(draw, results, preSurvey)
+      // 卸载正在计时的题目，回到前台时从本项说明重新开始。
+      setRound(value => value + 1)
+      setResumed(true)
     }
     document.addEventListener('visibilitychange', onVisibility)
     return () => document.removeEventListener('visibilitychange', onVisibility)
-  }, [draw, session])
+  }, [draw, results, preSurvey, session, owner])
 
   function start(muted: boolean, answers: Record<string, string>) {
     if (beforeStart && !beforeStart()) return
     focusLosses.current = 0
-    setDraw(drawSixTasks({ muted, settings: taskSettings }))
+    const tasks = drawSixTasks({ muted, settings: taskSettings })
+    setDraw(tasks)
+    setResumed(false)
+    setRound(value => value + 1)
     setPreSurvey(answers)
     setResults([])
     input.current = { touch: 0, keyboard: 0 }
     startedAt.current = Date.now()
+    checkpoint(tasks, [], answers)
+    onStart?.()
   }
 
   function finish(result: Result) {
     const next = [...results, result]
     setResults(next)
-    if (next.length < draw.length) return
+    setResumed(false)
+    if (next.length < draw.length) return checkpoint(draw, next, preSurvey)
+    saveProgress()
     const record = createSessionRecord({
       results: next,
       inputMethod: forceTouch || input.current.touch > input.current.keyboard ? 'touch' : 'keyboard',
@@ -585,14 +663,23 @@ export function V3Assessment({
   }
   return (
     <TaskRound
-      key={draw[position]}
+      key={round + draw[position]}
+      onRestart={resumed ? () => {
+        saveProgress()
+        start(initialMuted, preSurvey)
+      } : undefined}
       id={draw[position]}
       position={position}
       onFinish={finish}
       onInput={(method) => {
         input.current[method]++
       }}
-      onSwap={() => setDraw(draw.map((id, index) => (index === position ? 'reading' : id)))}
+      onSwap={() => {
+        const tasks = draw.slice()
+        tasks[position] = 'reading'
+        setDraw(tasks)
+        checkpoint(tasks, results, preSurvey)
+      }}
     />
   )
 }

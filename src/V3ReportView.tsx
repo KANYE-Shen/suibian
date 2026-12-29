@@ -268,7 +268,7 @@ function LockedSchedule({ session }: { session: V3SessionRecord }) {
   )
 }
 
-function PaidSection({ api, session, buy, start, share, now, tier }: ReportProps & { tier: Tier }) {
+function PaidSection({ api, session, buy, start, now, tier }: ReportProps & { tier: Tier }) {
   const id = session.id
   const [data, setData] = useState<DetailedReport>()
   const [error, setError] = useState(false)
@@ -305,7 +305,6 @@ function PaidSection({ api, session, buy, start, share, now, tier }: ReportProps
       <div className="v3-detail elastic-scale">
         {api.mode === 'demo' && <small>本机演示 · 以下内容按这轮的实际记录整理</small>}
         <Analysis report={data} />
-        <button className="v3-link" onClick={share}><Share2 />保存专注分享长图</button>
       </div>
       {weekly ? (
         <div className="v3-upgrade">
@@ -348,6 +347,7 @@ interface ReportProps {
   sync: () => void
   restart: () => void
   share: () => void
+  onSaveAccount: () => void
   buy: (plan: PlanId) => void
   start: (task: TaskId) => void
 }
@@ -381,7 +381,16 @@ export function V3ReportView(props: ReportProps) {
       <section className="v3-overview">
         <h2>基础表现小结</h2>
         <p>{basicSummary(session)}</p>
+        <button className="v3-link" onClick={props.share}><Share2 />保存专注分享长图</button>
       </section>
+      {api.account.id.startsWith('guest_') && (
+        <section className="v3-card v3-save-score">
+          <p>{api.mode === 'demo'
+            ? '💾 这次成绩暂存在当前浏览器，演示账号仅能在本机保存记录。'
+            : '💾 这次成绩暂存在当前浏览器 · 免费注册账号保存记录，换设备或在微信清理缓存也不丢'}</p>
+          <button className="v3-primary" onClick={props.onSaveAccount}>注册 / 登录并保存成绩</button>
+        </section>
+      )}
       {api.betaFree && tier === 'free' ? (
         <BetaLockedPreview key={session.id + api.account.id} {...props} />
       ) : (

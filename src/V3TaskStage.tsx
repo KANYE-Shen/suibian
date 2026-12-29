@@ -54,6 +54,7 @@ function Choices({
   selected?: string
   onPick: Select
 }) {
+  const [mountedAt] = useState(() => performance.now())
   useKeys(disabled ? [] : choices.map((option) => option.value), onPick)
   return (
     <div className="v3-answers" data-count={choices.length}>
@@ -62,7 +63,10 @@ function Choices({
           key={value}
           disabled={disabled}
           data-selected={value === selected}
-          onClick={(event) => onPick(value, event.detail ? 'touch' : 'keyboard')}
+          onClick={(event) => {
+            if (event.detail > 0 && navigator.maxTouchPoints > 0 && performance.now() - mountedAt < 120) return
+            onPick(value, event.detail ? 'touch' : 'keyboard')
+          }}
         >
           {label}
         </button>
@@ -127,6 +131,7 @@ function Boxes({ trial, cue, live }: { trial: Trial; cue: boolean; live: boolean
 }
 
 function PressStage({ task, trial, practice, onAnswer }: StageProps) {
+  const [mountedAt] = useState(() => performance.now())
   const digit = task === 'sart'
   const lamp = task === 'pvt'
   const [mask, setMask] = useState(false)
@@ -189,6 +194,7 @@ function PressStage({ task, trial, practice, onAnswer }: StageProps) {
         className="v3-primary v3-press"
         data-pressed={pressed}
         onPointerDown={(event) => {
+          if (!live && event.pointerType === 'touch' && performance.now() - mountedAt < 140) return
           if (event.button === 0 && event.isPrimary) press(' ', 'touch')
         }}
         onClick={(event) => {

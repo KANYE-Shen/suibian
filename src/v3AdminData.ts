@@ -82,7 +82,16 @@ export type InviteInput = {
   code?: string
 }
 
+export type ChannelFunnel = {
+  visits: number
+  started: number
+  completed: number
+  unlocked: number
+  registered: number
+}
+
 export type V3AdminConfig = {
+  channelFunnels?: Record<string, ChannelFunnel>
   invites?: InviteCode[]
   betaFree?: boolean
   betaDailyReportLimit?: number

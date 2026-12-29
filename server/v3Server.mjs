@@ -8,6 +8,7 @@ import { loadEnvFile } from './env.mjs'
 import { createAggregatorOrder, createWechatOrder, getPaymentStatus, verifyAggregatorWebhook, verifyWechatWebhook } from './payment.mjs'
 import {
   accountById, adminState, applyRule, check, createStore, dailyUsage, grant, listInvites,
+  mergeAttribution, normalizeChannel, track,
   number, publicConfig, recordAiFallback, saveAssessments, saveStudy, string, updateConfig, updateLesson,
 } from './v3Store.mjs'
 import {
@@ -108,6 +109,7 @@ function completePayment(db, payment, now) {
   })
   order.status = 'paid'
   order.paidAt = now
+  track(db, record, record.channel, 'unlockedAt', now)
   order.transactionId = payment.transaction
   return { ok: true }
 }
@@ -343,6 +345,7 @@ export function createV3Handler(options = {}) {
   async function route(req, res, url, policy) {
     const method = req.method
     const pathname = decodeURIComponent(url.pathname.slice('/api/v3/'.length).replace(/\/$/, ''))
+    const channel = normalizeChannel(req.headers['x-channel'] || url.searchParams.get('from'))
     const isAdminRoute = pathname.startsWith('admin/')
     const cookies = cookieParse(req.headers.cookie)
     const authorization = String(req.headers.authorization ?? '')
@@ -384,25 +387,25 @@ export function createV3Handler(options = {}) {
         dailyAiCapCny: Math.min(capCents(env) / 100, await store(db => db.config.dailyBudgetCny, false)),
       }
     }
-    if (!authenticated && !current.account && !isAdminRoute && !pathname.startsWith('auth/') && pathname !== 'login') {
+    const visiting = pathname === 'session' || pathname === 'account'
+    if (!visiting && !authenticated && !current.account && !isAdminRoute && !pathname.startsWith('auth/') && pathname !== 'login') {
       await store(db => {
-        if (!db.guests[guest.id]) db.guests[guest.id] = { account: guest, banned: false, createdAt: now }
+        if (!db.guests[guest.id]) {
+          db.guests[guest.id] = { account: guest, banned: false, createdAt: now, reserved: true }
+        }
       })
       res.setHeader('Set-Cookie', cookieLine('suibian_guest_id', guest.id, 31536000, policy.secure, policy.sameSite))
     }
-    if (pathname === 'session' || pathname === 'account') {
+    if (visiting) {
       const isNewGuest = !authenticated && cookies.suibian_guest_id !== guest.id
       const snapshot = await store(db => {
-        const source = url.searchParams.get('from')
-        if (source && ['xhs', 'douyin', 'share'].includes(source)) {
-          const record = authenticated ? db.users[guest.id] : db.guests[guest.id]
-          record.source ??= source
-        }
-        let active = guest
-        if (authenticated) active = db.users[current.account.id].account
-        else if (!db.guests[guest.id]) db.guests[guest.id] = { account: guest, banned: false, createdAt: now }
+        const record = authenticated ? db.users[guest.id] : (db.guests[guest.id] ??= {
+          account: guest, banned: false, createdAt: now,
+        })
+        if (channel !== 'direct') record.source ??= channel
+        track(db, record, channel, 'visitedAt', now)
         return {
-          account: active,
+          account: record.account,
           ...betaSettings,
           config: clientConfig(db.config),
           ...(pathname === 'account' ? { weeklyPriceCents: db.config.prices.weeklyCents } : {}),
@@ -535,7 +538,7 @@ export function createV3Handler(options = {}) {
         if (wxOpenid) saved.wechatOpenid = wxOpenid
         const id = saved.account.id
         const guestRecord = db.guests[guest.id]
-        if (guestRecord && guest.id.startsWith('guest_') && !saved.account.mergedGuests.includes(guest.id)) {
+        if (guestRecord && !guestRecord.mergedTo && guest.id.startsWith('guest_') && !saved.account.mergedGuests.includes(guest.id)) {
           for (const assessment of guestRecord.account.assessments) {
             for (const tier of ['single', 'weekly']) {
               const cached = db.aiReports?.[`${assessment.id}:${tier}`]
@@ -543,14 +546,16 @@ export function createV3Handler(options = {}) {
             }
           }
           if (guestRecord.source) saved.source ??= guestRecord.source
+          mergeAttribution(db, saved, guestRecord, channel, now)
           saved.account = mergeGuest(saved.account, guestRecord.account)
           db.guests[guest.id] = {
             account: createAccount(guest.id), banned: false, createdAt: guestRecord.createdAt, mergedTo: id,
           }
           for (const order of Object.values(db.orders)) if (order.accountId === guest.id) order.accountId = id
         }
+        track(db, saved, channel, 'registeredAt', saved.createdAt)
         const nextGuestId = 'guest_' + randomBytes(18).toString('base64url')
-        db.guests[nextGuestId] = { account: createAccount(nextGuestId), banned: false, createdAt: now }
+        db.guests[nextGuestId] = { account: createAccount(nextGuestId), banned: false, createdAt: now, reserved: true }
         db.sessions[key] = { accountId: id, expiresAt: now + 30 * dayMs }
         return { account: saved.account, nextGuestId, config: clientConfig(db.config) }
       })
@@ -594,7 +599,7 @@ export function createV3Handler(options = {}) {
       const nextGuestId = 'guest_' + randomBytes(18).toString('base64url')
       await store(db => {
         if (userToken) delete db.sessions[userToken]
-        db.guests[nextGuestId] = { account: createAccount(nextGuestId), banned: false, createdAt: now }
+        db.guests[nextGuestId] = { account: createAccount(nextGuestId), banned: false, createdAt: now, reserved: true }
       })
       res.setHeader('Set-Cookie', [
         cookieLine('suibian_user_token', '', 0, policy.secure, policy.sameSite),
@@ -602,12 +607,21 @@ export function createV3Handler(options = {}) {
       ])
       return { ok: true, guestId: nextGuestId }
     }
+    if (pathname === 'assessments/start' && method === 'POST') {
+      return store(db => {
+        const record = accountById(db, guest.id)
+        check(record && !record.banned, '请重新打开账号记录。', 401)
+        track(db, record, channel, 'startedAt', now)
+        return { ok: true }
+      })
+    }
     if (pathname === 'assessments' && method === 'POST') {
       const input = await body(req)
       return store(db => {
         const record = db.users[guest.id] ?? db.guests[guest.id]
         check(record && !record.banned, '请重新打开账号记录。', 401)
-        saveWithPass(record, now, account => saveAssessments(db, account, input, now))
+        const row = track(db, record, channel, 'completedAt', now)
+        saveWithPass(record, now, account => saveAssessments(db, account, input, now, row.channel))
         return { account: record.account, weeklyPriceCents: db.config.prices.weeklyCents }
       })
     }
@@ -679,6 +693,7 @@ export function createV3Handler(options = {}) {
         check(record, '请重新打开账号记录。', 401)
         const code = input.method === 'invite' ? input.code ?? '' : input.code
         unlockBetaSession(record.account, db.invites, input.sessionId, betaDailyReportLimit, now, code)
+        track(db, record, channel, 'unlockedAt', now)
         return { account: record.account, unlocked: true }
       })
     }
@@ -786,6 +801,7 @@ export function createV3Handler(options = {}) {
         ))
         order.status = 'paid'
         order.paidAt = now
+        track(db, record, channel, 'unlockedAt', now)
         return { account: record.account, status: 'paid' }
       })
     }
@@ -903,7 +919,7 @@ export function createV3Handler(options = {}) {
       if (req.method === 'OPTIONS') {
         res.writeHead(204, {
           'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type, X-Guest-Id, Authorization',
+          'Access-Control-Allow-Headers': 'Content-Type, X-Guest-Id, X-Channel, Authorization',
           'Access-Control-Max-Age': '600',
         })
         res.end()

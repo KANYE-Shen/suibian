@@ -13,6 +13,7 @@ import {
   type AdminUser,
   type CuratedLink,
   type InviteCode,
+  type ChannelFunnel,
   type V3AdminConfig,
 } from './v3AdminData.ts'
 import { Heading } from './ui.tsx'
@@ -314,6 +315,56 @@ export function AdminConsole(props: AdminProps) {
   )
 }
 
+const channelLabels = new Map([
+  ['all', '全部'], ['xhs', '小红书 (xhs)'], ['douyin', '抖音 (douyin)'],
+  ['share', '分享回流 (share)'], ['direct', '直接访问 (direct)'],
+])
+const stages = [
+  ['visits', '访问'], ['started', '开测'], ['completed', '测完'],
+  ['unlocked', '解锁报告'], ['registered', '注册账号'],
+] as const
+
+function ChannelOverview({ funnels }: { funnels: Record<string, ChannelFunnel> }) {
+  const [selected, setSelected] = useState('all')
+  const current = funnels[selected] ?? funnels.all
+  const channels = [...channelLabels.keys(), ...Object.keys(funnels).filter(key => !channelLabels.has(key))]
+  return (
+    <section className="v3-channels">
+      <h3>渠道转化人数</h3>
+      <p>按首次非直接来源归类，同一人每步只记一次。注册后合并游客记录。</p>
+      <div className="v3-channel-filters">
+        {channels.map(key => (
+          <button key={key} aria-pressed={key === selected} onClick={() => setSelected(key)}>
+            {channelLabels.get(key) ?? key}
+          </button>
+        ))}
+      </div>
+      <div className="v3-funnel">
+        {stages.map(([key, label]) => (
+          <div className="v3-funnel-row" key={key}>
+            <span>{label}</span>
+            <i><b style={{ width: (current[key] / Math.max(1, current.visits)) * 100 + '%' }} /></i>
+            <strong>{current[key]}</strong>
+          </div>
+        ))}
+      </div>
+      <div className="v3-channel-table">
+        <table aria-label="各渠道转化人数对比">
+          <thead><tr><th>渠道</th>{stages.map(([key, label]) => <th key={key}>{label}</th>)}</tr></thead>
+          <tbody>
+            {channels.map(key => (
+              <tr key={key} data-selected={selected === key}>
+                <th scope="row">{channelLabels.get(key) ?? key}</th>
+                {stages.map(([field]) => <td key={field}>{funnels[key][field]}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
+}
+
 function AdminPanels({ api, sync, sandbox }: AdminProps) {
   const [panel, setPanel] = useState(0)
   const [config, setConfig] = useState(() => api.adminConfig)
@@ -489,15 +540,17 @@ function AdminPanels({ api, sync, sandbox }: AdminProps) {
       {panel === 0 && <section className="v3-admin-panel border-trace">
         <h2>{api.betaFree ? '转化漏斗' : '转化漏斗与套餐价格'}</h2>
         <p className="v3-admin-note">{api.mode === 'live' ? '统计来自服务器保存的账号、订单和训练记录。' : '以下数字是样例统计，用于检查页面展示。'}</p>
+        {config.channelFunnels && <ChannelOverview funnels={config.channelFunnels} />}
+        <h3>正式账号与订单</h3>
         <div className="v3-funnel">
           {[
-            ['进站', config.funnel.visits], ['做完 6 道题', config.funnel.completed], ['报告停留超过 15 秒', config.funnel.reportStay],
+            ['正式账号', config.funnel.visits], ['有测试记录', config.funnel.completed], ['报告停留超过 15 秒', config.funnel.reportStay],
             ...(api.betaFree ? [] : [
               ['点单次报告', config.funnel.singleClicks], ['点周卡', config.funnel.weeklyClicks],
               ['付款成功', config.funnel.paid], ['单次补差升级', config.funnel.upgraded],
             ]),
           ].map(([label, count]) => <div className="v3-funnel-row" key={label}>
-            <span>{label}</span><i><b style={{ width: `${Math.max(4, Number(count) / config.funnel.visits * 100)}%` }} /></i><strong>{Number(count).toLocaleString('zh-CN')}</strong>
+            <span>{label}</span><i><b style={{ width: `${Math.min(100, Number(count) / Math.max(1, config.funnel.visits) * 100)}%` }} /></i><strong>{Number(count).toLocaleString('zh-CN')}</strong>
           </div>)}
         </div>
         {api.betaFree ? (

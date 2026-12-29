@@ -48,9 +48,20 @@ async function start(t: TestContext, options: Record<string, unknown> = {}, env 
   function cookie() {
     return Array.from(cookies, ([name, value]) => name + '=' + value).join('; ')
   }
-  async function call(path: string, body?: unknown, expected = 200, method = body ? 'POST' : 'GET') {
+  async function call(
+    path: string,
+    body?: unknown,
+    expected = 200,
+    method = body ? 'POST' : 'GET',
+    channel = '',
+  ) {
     const res = await fetch(base + path, {
-      method, headers: { Cookie: cookie(), 'Content-Type': 'application/json' },
+      method,
+      headers: {
+        Cookie: cookie(),
+        ...(channel ? { 'X-Channel': channel } : {}),
+        'Content-Type': 'application/json',
+      },
       body: JSON.stringify(body),
     })
     for (const header of res.headers.getSetCookie()) {
@@ -74,6 +85,7 @@ test('同一入口提供健康检查、跨站预检和有保护的访客凭据�
   assert.equal(health.paymentStatus.mock, true)
   const preflight = await fetch(base + 'admin/config', { method: 'OPTIONS', headers: { Origin: origin } })
   assert.equal(preflight.status, 204)
+  assert.match(preflight.headers.get('access-control-allow-headers')!, /X-Channel/i)
   assert.equal(preflight.headers.get('access-control-allow-origin'), origin)
   assert.equal(preflight.headers.get('access-control-allow-credentials'), 'true')
   assert.match(preflight.headers.get('access-control-allow-methods')!, /PUT/)
@@ -116,6 +128,7 @@ test('按真实付款补差，改价后重算，周卡升季卡抵扣两笔实�
   const first = await call('pay/upgrade-diff', upgrade)
   assert.equal(first.amountCents, 390)
   await call('admin/login', manager)
+  assert.equal((await call('admin/state')).config.channelFunnels.direct.unlocked, 1)
   await call('admin/config', { prices: { weeklyCents: 990 } }, 200, 'PUT')
   await call('pay/confirm-mock', { orderId: first.id }, 409)
   const second = await call('pay/create-order', upgrade)
@@ -861,4 +874,91 @@ test('小时和每日备份分别轮换，主文件损坏或丢失时跳过无�
   const bad = files.find(name => /^store.json\.corrupt-\d+\.bak$/.test(name))
   assert.ok(bad)
   assert.equal(await readFile(join(dataFile, '..', bad), 'utf8'), '{broken')
+})
+
+test('渠道按访客去重，保留中途退出和注册前的进度', async t => {
+  const { call, cookies } = await start(t, {}, { BETA_FREE: 'true' })
+  for (const channel of ['douyin', 'share', 'xhs']) {
+    cookies.clear()
+    const visit = () => call('session', undefined, 200, 'GET', channel)
+    await visit()
+    await visit()
+    if (channel === 'share') continue
+    await call('assessments/start', {}, 200, 'POST', channel)
+    await call('assessments/start', {}, 200, 'POST', channel)
+    if (channel === 'douyin') continue
+    const result = await call('assessments', { sessions: [session] }, 200, 'POST', channel)
+    assert.equal(result.account.assessments[0].channel, channel)
+    await call('beta/unlock', { sessionId: session.id }, 200, 'POST', channel)
+    await call('auth/register', login)
+    await call('account')
+  }
+  await call('admin/login', manager)
+  const { channelFunnels } = (await call('admin/state')).config
+  const full = { visits: 1, started: 1, completed: 1, unlocked: 1, registered: 1 }
+  const partial = { visits: 1, started: 1, completed: 0, unlocked: 0, registered: 0 }
+  assert.deepEqual(channelFunnels.xhs, full)
+  assert.deepEqual(channelFunnels.douyin, partial)
+  assert.deepEqual(channelFunnels.share, { ...partial, started: 0 })
+  assert.deepEqual(channelFunnels.direct, { ...partial, visits: 0, started: 0 })
+  assert.deepEqual(channelFunnels.all, { ...full, visits: 3, started: 2 })
+})
+
+test('直接访问可补记渠道，老账号再次登录保留原始来源并合并新进度', async t => {
+  const { call, cookies } = await start(t)
+  await call('session?from=bad%20source')
+  await call('account?from=Campus_01')
+  await call('auth/register', login)
+  cookies.clear()
+  await call('session?from=share')
+  await call('assessments', { sessions: [session] })
+  await call('auth/login', login)
+  await call('admin/login', manager)
+  const { channelFunnels } = (await call('admin/state')).config
+  assert.deepEqual(channelFunnels.campus_01, {
+    visits: 1, started: 1, completed: 1, unlocked: 0, registered: 1,
+  })
+  assert.deepEqual(channelFunnels.all, channelFunnels.campus_01)
+  assert.equal(channelFunnels.share.visits, 0)
+  assert.equal(channelFunnels.direct.visits, 0)
+})
+
+test('旧库补记渠道和解锁，不重复统计已合并或预留的游客身份', async t => {
+  const { call, dataFile } = await start(t, {}, { BETA_FREE: 'true' })
+  await call('session?from=xhs')
+  await call('assessments', { sessions: [session] })
+  await call('beta/unlock', { sessionId: session.id })
+  const { account } = await call('auth/register', login)
+  const db = JSON.parse(await readFile(dataFile, 'utf8'))
+  delete db.attribution
+  delete db.users[account.id].channel
+  delete db.users[account.id].account.assessments[0].channel
+  const legacyFile = join(dataFile, '..', 'legacy.json')
+  await writeFile(legacyFile, JSON.stringify(db))
+  const legacy = await start(t, { dataFile: legacyFile })
+  await legacy.call('admin/login', manager)
+  const { channelFunnels } = (await legacy.call('admin/state')).config
+  assert.deepEqual(channelFunnels.xhs, {
+    visits: 1, started: 1, completed: 1, unlocked: 1, registered: 1,
+  })
+  assert.deepEqual(channelFunnels.all, channelFunnels.xhs)
+})
+
+test('抖音和分享回流分别记录完整测试和免费解锁', async t => {
+  const { call, cookies } = await start(t, {}, { BETA_FREE: 'true' })
+  for (const channel of ['douyin', 'share']) {
+    cookies.clear()
+    await call('session', undefined, 200, 'GET', channel)
+    await call('assessments/start', {}, 200, 'POST', channel)
+    const record = { ...session, id: channel + '-test' }
+    const saved = await call('assessments', { sessions: [record] }, 200, 'POST', channel)
+    assert.equal(saved.account.assessments[0].channel, channel)
+    await call('beta/unlock', { sessionId: record.id }, 200, 'POST', channel)
+  }
+  await call('admin/login', manager)
+  const { channelFunnels } = (await call('admin/state')).config
+  const unlocked = { visits: 1, started: 1, completed: 1, unlocked: 1, registered: 0 }
+  assert.deepEqual(channelFunnels.douyin, unlocked)
+  assert.deepEqual(channelFunnels.share, unlocked)
+  assert.deepEqual(channelFunnels.all, { visits: 2, started: 2, completed: 2, unlocked: 2, registered: 0 })
 })

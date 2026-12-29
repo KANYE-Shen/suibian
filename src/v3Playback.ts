@@ -16,7 +16,13 @@ export function speakChinese(text: string, events: SpeechEvents) {
     if (!active) return
     active = false
     window.clearTimeout(timer)
-    if (queued) synth.cancel()
+    if (queued) {
+      try {
+        synth.cancel()
+      } catch {
+        // 部分内置浏览器无法取消朗读，仍需继续播放字幕。
+      }
+    }
   }
 
   function fallback() {
@@ -49,7 +55,9 @@ export function speakChinese(text: string, events: SpeechEvents) {
       events.onEnd()
     }
     speech.onerror = fallback
-    timer = window.setTimeout(fallback, 800)
+    timer = window.setTimeout(() => {
+      if (!started) fallback()
+    }, 1800)
     queued = true
     synth.speak(speech)
   } catch {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   ArrowRight, CircleHelp, ClipboardList, Download, FileChartColumn,
   LockKeyhole, LogOut, Shield, Sprout, Sun, UserRound,
@@ -6,11 +6,12 @@ import {
 import { AnimatedPresenceSheet, CursorAura, SkeletonBlock } from './v3MotionUI.tsx'
 import {
   activePass, createAccount, dailyAccess, localDay, money, payDemoOrder, plans, quotePlan, shop,
-  type PlanId, type Profile, type Pack, type Skin,
+  type PlanId, type Pack, type Skin,
 } from './commerce.ts'
 import { ApiClient, safeLink, type Cashier } from './apiClient.ts'
 import { BeanShopModal } from './BeanShopModal.tsx'
 import { V3Assessment, V3SingleTaskTraining } from './V3Assessment.tsx'
+import { makeShareCard } from './v3ShareCard.ts'
 import { V3ReportView } from './V3ReportView.tsx'
 import { V3TrainingView } from './V3TrainingView.tsx'
 import { titles, generateTrials, type TaskId } from './v3Tasks.ts'
@@ -35,7 +36,6 @@ declare global {
   }
 }
 
-const guideSeenKey = 'suibian.v3.guideSeen'
 
 const shellStyles = `
   .topbar .top-inner:has(nav[aria-label="主要页面"]) {
@@ -213,117 +213,13 @@ function useApi() {
   return { api, ready: api.mode !== 'loading', error, refresh: () => render(n => n + 1), configureBase }
 }
 
-async function makeShareCard(name = '', age = '', role = '', mbti = '', session?: V3SessionRecord) {
-  await document.fonts.ready
-  const canvas = document.createElement('canvas')
-  canvas.width = 1080
-  canvas.height = 1440
-  const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('这台设备不能生成分享卡。')
-  ctx.fillStyle = '#f4efde'
-  ctx.fillRect(0, 0, 1080, 1440)
-  ctx.fillStyle = '#fffefa'
-  ctx.fillRect(72, 72, 936, 1296)
-  ctx.fillStyle = '#236f60'
-  ctx.fillRect(72, 72, 16, 1296)
-  ctx.fillStyle = '#d5a641'
-  ctx.beginPath()
-  ctx.arc(865, 195, 58, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.fillStyle = '#26372f'
-  ctx.textBaseline = 'top'
-  ctx.font = '600 34px system-ui, sans-serif'
-  ctx.fillText('随便 Lab · 六项小测试', 132, 146)
-  ctx.font = '600 48px system-ui, sans-serif'
-  ctx.fillText('不拼总分，看看每一项', 132, 286)
-  ctx.font = '400 34px system-ui, sans-serif'
-  ctx.fillStyle = '#53655a'
-  ctx.fillText('哪儿顺手，哪儿值得再练练', 132, 362)
-  ctx.fillStyle = '#236f60'
-  ctx.font = '500 28px system-ui, sans-serif'
-  const lines = ['来自' + (name || '我的') + '的实际练习记录', [age, role, mbti].filter(Boolean).join(' · ')].filter(Boolean)
-  lines.forEach((line, index) => ctx.fillText(line, 132, 470 + index * 54))
-  ctx.strokeStyle = '#d8ddd0'
-  ctx.beginPath()
-  ctx.moveTo(132, 600)
-  ctx.lineTo(948, 600)
-  ctx.stroke()
-  if (session) {
-    const rows = [...session.results.filter(row => !row.skipped)].sort((a, b) => a.friction - b.friction)
-    const selected = [...rows.slice(0, 3), ...rows.slice(-2)]
-      .filter((row, index, all) => all.findIndex(other => other.id === row.id) === index)
-    ctx.fillStyle = '#58665d'
-    ctx.font = '500 27px system-ui, sans-serif'
-    selected.forEach((row, index) => {
-      ctx.fillText(titles[row.id] + '  ·  答对 ' + row.hits + ' / ' + row.total, 132, 690 + index * 72, 800)
-    })
-  }
-  ctx.fillStyle = '#236f60'
-  ctx.font = '500 25px system-ui, sans-serif'
-  ctx.fillText('随便 Lab', 132, 1260)
-  return canvas.toDataURL('image/png')
-}
-
-function ShareSheet({ api, session, close, done }: {
-  api: ApiClient
-  session: V3SessionRecord
-  close: () => void
-  done: (image: string) => void
-}) {
-  const [age, setAge] = useState('')
-  const [role, setRole] = useState('')
-  const [mbti, setMbti] = useState('')
-  const [message, setMessage] = useState('')
-  const [busy, setBusy] = useState(false)
-  async function save() {
-    if (!age && !role) return
-    setBusy(true)
-    try {
-      await api.saveProfile({ age, role, mbti } as Profile)
-      const image = await makeShareCard(api.account.name, age, role, mbti, session)
-      localStorage.setItem('suibian.v3.shareSkip', '1')
-      done(image)
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : '分享卡没做好，请再试一次。')
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <AnimatedPresenceSheet open onClose={close} label="专注分享卡" className="v3-share-sheet">
-      <header><h2>顺手勾两项，领你的专注分享长图</h2></header>
-      <p>选填，不填也可以直接跳过。</p>
-      <label>年龄段
-        <select value={age} onChange={e => setAge(e.target.value)}>
-          <option value="">不填写</option>
-          {['18岁以下', '18-24岁学生', '25-32岁上班族', '33-45岁', '45岁以上'].map(x => <option key={x}>{x}</option>)}
-        </select>
-      </label>
-      <label>平时身份
-        <select value={role} onChange={e => setRole(e.target.value)}>
-          <option value="">不填写</option>
-          {['上班族', '考研考公备考', '在校学生', '自由职业', '家长带练'].map(x => <option key={x}>{x}</option>)}
-        </select>
-      </label>
-      <label>MBTI（选填）
-        <select value={mbti} onChange={e => setMbti(e.target.value)}>
-          <option value="">不填写</option>
-          {'ISTJ ISFJ INFJ INTJ ISTP ISFP INFP INTP ESTP ESFP ENFP ENTP ESTJ ESFJ ENFJ ENTJ'.split(' ').map(x => <option key={x}>{x}</option>)}
-        </select>
-      </label>
-      {message && <p role="alert">{message}</p>}
-      <button className="v3-primary" disabled={busy || (!age && !role)} onClick={save}>做好分享卡并下载</button>
-      <button className="v3-link" onClick={close}>先跳过</button>
-    </AnimatedPresenceSheet>
-  )
-}
-
-function LoginSheet({ api, close, changed }: {
+function LoginSheet({ api, close, changed, register }: {
+  register: boolean
   api: ApiClient
   close: () => void
   changed: () => void
 }) {
-  const [mode, setMode] = useState<'choose' | 'login' | 'register'>('choose')
+  const [mode, setMode] = useState<'choose' | 'login' | 'register'>(register ? 'register' : 'choose')
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
   const [message, setMessage] = useState('')
@@ -445,16 +341,14 @@ export function V3App() {
 function V3Workspace({ api, ready, error, refresh, configureBase }: ReturnType<typeof useApi>) {
   const [sessionId, setSessionId] = useState('')
   const [helpOpen, setHelpOpen] = useState(false)
-  const guideChecked = useRef(false)
   const [mist, setMist] = useState(() => localStorage.getItem('suibian.theme') === 'mist')
   const [changingSkin, setChangingSkin] = useState(false)
   const [shopOpen, setShopOpen] = useState(false)
-  const [loginOpen, setLoginOpen] = useState(false)
+  const [loginOpen, setLoginOpen] = useState<boolean | 'register'>(false)
   const [checkout, setCheckout] = useState<Cashier>()
   const [reportSession, setReportSession] = useState<V3SessionRecord>()
-  const [profileOpen, setProfileOpen] = useState(false)
   const [shareImage, setShareImage] = useState('')
-  const [shareAsk, setShareAsk] = useState(false)
+  const [copyHint, setCopyHint] = useState('')
   const [message, setMessage] = useState('')
   const [running, setRunning] = useState<TaskId>()
   const [walletPlan, setWalletPlan] = useState<PlanId>()
@@ -492,14 +386,8 @@ function V3Workspace({ api, ready, error, refresh, configureBase }: ReturnType<t
     else delete document.documentElement.dataset.miniapp
     document.documentElement.dataset.inputMethod = miniApp ? 'touch' : 'keyboard'
   }, [miniApp])
-  useEffect(() => {
-    if (!ready || guideChecked.current) return
-    guideChecked.current = true
-    if (!adminUnlocked && localStorage.getItem(guideSeenKey) !== '1') setHelpOpen(true)
-  }, [ready, adminUnlocked])
 
   function dismissHelp() {
-    localStorage.setItem(guideSeenKey, '1')
     setHelpOpen(false)
   }
 
@@ -634,13 +522,13 @@ function V3Workspace({ api, ready, error, refresh, configureBase }: ReturnType<t
     try {
       await api.record(session)
       sync()
-      setSessionId(session.id)
-      setReportSession(session)
-      setTab('report')
-      window.scrollTo(0, 0)
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '这次记录没存上，请检查账号状态。')
     }
+    setSessionId(session.id)
+    setReportSession(session)
+    setTab('report')
+    window.scrollTo(0, 0)
   }
 
   function canStart() {
@@ -653,11 +541,24 @@ function V3Workspace({ api, ready, error, refresh, configureBase }: ReturnType<t
     return true
   }
 
-  function share() {
-    if (localStorage.getItem('suibian.v3.shareSkip') === '1') {
-      makeShareCard(api.account.name, api.account.profile?.age, api.account.profile?.role, api.account.profile?.mbti, reportSession)
-        .then(setShareImage).catch(() => setMessage('分享卡没有做好，请再试一次。'))
-    } else setProfileOpen(true)
+  async function share() {
+    if (!reportSession) return
+    setCopyHint('')
+    try {
+      setShareImage(await makeShareCard(reportSession))
+    } catch {
+      setMessage('分享长图没有生成，请再试一次。')
+    }
+  }
+
+  async function copyShareLink() {
+    const link = 'https://suibian.fun/?from=share'
+    try {
+      await navigator.clipboard.writeText(link)
+      setCopyHint('测试链接已复制')
+    } catch {
+      setCopyHint('请长按复制：' + link)
+    }
   }
 
   async function changeTheme(value: 'mist' | 'cream' | Skin) {
@@ -866,8 +767,8 @@ function V3Workspace({ api, ready, error, refresh, configureBase }: ReturnType<t
         />
       )}
       {tab === 'assessment' && <>
-        <V3Assessment key={`assessment-${sessionId}`} forceTouch={miniApp}
-          beforeStart={canStart} onComplete={completed}
+        <V3Assessment key={`assessment-${api.account.id}-${sessionId}`} owner={api.account.id} forceTouch={miniApp}
+          beforeStart={canStart} onStart={() => api.recordAssessmentStart()} onComplete={completed}
           onExit={() => { setReportSession(undefined); setSessionId('') }} tools={tools}
           taskSettings={api.adminConfig.tasks}
           checkInBar={<V3CheckInStrip api={api} refresh={sync} openShop={() => setShopOpen(true)} />}
@@ -894,6 +795,7 @@ function V3Workspace({ api, ready, error, refresh, configureBase }: ReturnType<t
       }} />}
       {tab === 'report' && !running && reportSession && <V3ReportView api={api} session={reportSession} now={clock} tools={tools}
         restart={() => { setReportSession(undefined); setSessionId(''); setTab('assessment') }}
+        onSaveAccount={() => setLoginOpen('register')}
         sync={sync} share={share} buy={purchase} start={(task: TaskId) => setRunning(task)} />}
       {tab === 'report' && !running && !reportSession && <main className="v3 v3-report-empty">
         <h1>还没有可查看的报告</h1><p>完成一次六项小测试后，报告会出现在这里。</p>
@@ -976,40 +878,20 @@ function V3Workspace({ api, ready, error, refresh, configureBase }: ReturnType<t
       </AnimatedPresenceSheet>
       {message && <p className="v3-app-message" role="status">{message}</p>}
       {shopOpen && <BeanShopModal api={api} sync={sync} close={() => setShopOpen(false)} />}
-      {loginOpen && <LoginSheet api={api} close={dismissLogin} changed={afterLogin} />}
+      {loginOpen && <LoginSheet register={loginOpen === 'register'} api={api} close={dismissLogin} changed={afterLogin} />}
       {!api.betaFree && checkout && <CheckoutSheet api={api} order={checkout} close={() => setCheckout(undefined)}
         paid={() => {
           setCheckout(undefined)
           sync()
-          setShareAsk(localStorage.getItem('suibian.v3.shareSkip') !== '1')
         }} />}
-      <AnimatedPresenceSheet open={shareAsk} onClose={() => setShareAsk(false)} label="制作分享长图" className="v3-share-sheet">
-        <header><h2>要做一张专注分享长图吗？</h2></header>
-        <button className="v3-primary" onClick={() => {
-          setShareAsk(false)
-          setProfileOpen(true)
-        }}>选两项，做分享长图</button>
-        <button className="v3-link" onClick={() => {
-          localStorage.setItem('suibian.v3.shareSkip', '1')
-          setShareAsk(false)
-        }}>跳过</button>
-      </AnimatedPresenceSheet>
-      {profileOpen && reportSession && (
-        <ShareSheet
-          api={api}
-          session={reportSession}
-          close={() => setProfileOpen(false)}
-          done={image => {
-            setProfileOpen(false)
-            setShareImage(image)
-          }}
-        />
-      )}
       {shareImage && (
         <AnimatedPresenceSheet open onClose={() => setShareImage('')} label="专注分享长图" className="v3-share-preview">
           <header><h2>专注分享长图</h2></header>
-          <img alt="专注分享长图" src={shareImage} />
-          <a download="随便 Lab-我的专注分享.png" href={shareImage}><Download />保存图片</a>
+          <img alt="随便 Lab 专注分享长图" src={shareImage} />
+          <p>微信内可长按上方图片直接保存或发朋友圈</p>
+          <a download="随便Lab-注意力画像.png" href={shareImage}><Download />保存图片</a>
+          <button onClick={copyShareLink}>复制测试链接（suibian.fun/?from=share）</button>
+          {copyHint && <p role="status">{copyHint}</p>}
         </AnimatedPresenceSheet>
       )}
       <AnimatedPresenceSheet open={adminGate && !adminUnlocked} onClose={closeAdminGate} label="管理员登录" className="v3-login-sheet">

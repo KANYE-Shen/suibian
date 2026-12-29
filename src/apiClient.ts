@@ -90,7 +90,20 @@ async function passwordCheck(password: string, salt: string) {
   return btoa(String.fromCharCode(...new Uint8Array(bits)))
 }
 
+function visitChannel() {
+  const key = 'suibian.v3.channel'
+  const from = new URLSearchParams(location.search).get('from')?.trim().toLowerCase()
+  const valid = /^[a-z0-9_-]{1,24}$/
+  if (from && valid.test(from)) {
+    localStorage.setItem(key, from)
+    return from
+  }
+  const saved = localStorage.getItem(key)
+  return saved && valid.test(saved) ? saved : 'direct'
+}
+
 export class ApiClient {
+  readonly channel = visitChannel()
   base = (window.__SUIBIAN_API_BASE__ || localStorage.getItem('suibian.apiBase') || '').replace(/\/+$/, '')
   private liveKey = prefix + 'live.' + this.base + '.'
   private guestId = localStorage.getItem(guestKey) || newId('guest')
@@ -175,6 +188,7 @@ export class ApiClient {
       credentials: 'include',
       method,
       headers: {
+        'X-Channel': this.channel,
         'X-Guest-Id': this.guestId,
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       },
@@ -207,11 +221,12 @@ export class ApiClient {
   async connect() {
     if (await this.hasBackend()) {
       this.mode = 'live'
-      const source = new URLSearchParams(location.search).get('from')
-      const channel = source && ['xhs', 'douyin', 'share'].includes(source) ? '?from=' + source : ''
-      const session = await this.request<Snapshot & { isAdmin: boolean }>('session' + channel)
+      const session = await this.request<Snapshot & { isAdmin: boolean }>('session')
       this.accept(session)
-      if (session.account.id.startsWith('guest_')) this.guestId = session.account.id
+      if (session.account.id.startsWith('guest_')) {
+        this.guestId = session.account.id
+        localStorage.setItem(guestKey, this.guestId)
+      }
       if (session.isAdmin) {
         try { await this.refreshAdmin() } catch { this.adminReady = false }
       } else this.adminReady = false
@@ -431,7 +446,15 @@ export class ApiClient {
     localStorage.removeItem(key)
   }
 
+  recordAssessmentStart() {
+    if (this.mode !== 'live') return
+    void this.request('assessments/start', {}).catch(() => {
+      // 统计失败不打断答题，提交成绩时会补记开测。
+    })
+  }
+
   async record(session: V3SessionRecord) {
+    session.channel ??= this.channel
     if (this.mode === 'demo') return this.save(completeAssessment(this.account, session))
     write(this.queueKey, [session, ...(read<V3SessionRecord[]>(this.queueKey) ?? [])])
     await this.syncSessions()
