@@ -1,6 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowRight, CalendarDays, Keyboard, Share2, Smartphone } from 'lucide-react'
-import { activePass, dayMs, localDay, money, plans, quotePlan, reportTier, type PlanId } from './commerce.ts'
+import {
+  activePass, betaQuotaUsedToday, dayMs, isBetaReportUnlocked, localDay, money,
+  plans, quotePlan, reportTier, type PlanId, type Tier,
+} from './commerce.ts'
 import { generateGroundedAiReport, type ApiClient } from './apiClient.ts'
 import { basicSummary, resultText, type DetailedReport } from './v3Analysis.ts'
 import { groups, titles, type TaskId } from './v3Tasks.ts'
@@ -189,6 +192,62 @@ function LockedPreview({ session, ...props }: OfferProps & { session: V3SessionR
   )
 }
 
+function BetaLockedPreview({ api, session, now, sync }: ReportProps) {
+  const [code, setCode] = useState('')
+  const [busy, setBusy] = useState<'quota' | 'invite'>()
+  const [error, setError] = useState('')
+  const limit = api.betaDailyReportLimit
+  const remaining = Math.max(0, limit - betaQuotaUsedToday(api.account, now))
+  const preview = generateGroundedAiReport(session, 'weekly')
+
+  async function unlock(method: 'quota' | 'invite') {
+    if (busy) return
+    setError('')
+    setBusy(method)
+    try {
+      await api.unlockBetaReport(session.id, method === 'invite' ? code.trim() : undefined)
+      sync()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '解锁没成功，请稍后再试。')
+    } finally {
+      setBusy(undefined)
+    }
+  }
+
+  return (
+    <section className="v3-glass">
+      <div className="v3-preview" inert aria-hidden="true">
+        <Analysis report={preview} />
+        <Schedule report={preview} today={1} />
+      </div>
+      <div className="v3-lock v3-beta-lock">
+        <h2>🔒 免费内测 · 解锁 AI 详细原因分析与 7 天练习安排</h2>
+        {limit > 0 && (
+          <>
+            <p>今日免费解锁次数：剩余 <b>{remaining} / {limit}</b> 次</p>
+            <button className="v3-primary" disabled={!!busy || !remaining} onClick={() => unlock('quota')}>
+              {busy === 'quota' ? '正在解锁…' : '免费解锁本次 AI 详细报告'}
+            </button>
+            {!remaining && <p>今日免费额度已用完，输入内测邀请码可继续解锁</p>}
+          </>
+        )}
+        <form onSubmit={event => {
+          event.preventDefault()
+          void unlock('invite')
+        }}>
+          <input aria-label="输入内测邀请码" placeholder="输入内测邀请码" value={code}
+            disabled={!!busy} maxLength={40} autoCapitalize="characters" autoComplete="off"
+            onChange={event => { setCode(event.target.value); setError('') }} />
+          <button className={limit > 0 ? 'v3-secondary' : 'v3-primary'} disabled={!!busy || !code.trim()}>
+            {busy === 'invite' ? '正在解锁…' : '用邀请码解锁'}
+          </button>
+        </form>
+        {error && <p role="alert">{error}</p>}
+      </div>
+    </section>
+  )
+}
+
 function LockedSchedule({ session }: { session: V3SessionRecord }) {
   const plan = generateGroundedAiReport(session, 'weekly').week_plan ?? []
   return (
@@ -209,9 +268,8 @@ function LockedSchedule({ session }: { session: V3SessionRecord }) {
   )
 }
 
-function PaidSection({ api, session, buy, start, share, now }: ReportProps) {
+function PaidSection({ api, session, buy, start, share, now, tier }: ReportProps & { tier: Tier }) {
   const id = session.id
-  const tier = reportTier(api.account, id, now)
   const [data, setData] = useState<DetailedReport>()
   const [error, setError] = useState(false)
   const [retry, setRetry] = useState(0)
@@ -235,9 +293,12 @@ function PaidSection({ api, session, buy, start, share, now }: ReportProps) {
     <button onClick={() => setRetry(retry + 1)}>没有读到详细报告，点这里重新加载</button>
   )
   if (!data) return <SkeletonBlock lines={4} />
-  const weekly = quotePlan(api.account, 'weekly', id, api.weeklyPriceCents, now, api.prices)
+  const weekly = tier === 'single'
+    ? quotePlan(api.account, 'weekly', id, api.weeklyPriceCents, now, api.prices)
+    : undefined
   const pass = activePass(api.account, now)
-  const first = Math.max(pass?.paidAt ?? 0, session.completedAt)
+  const unlockedAt = api.betaFree ? api.account.betaUnlocks?.find(row => row.sessionId === id)?.unlockedAt : undefined
+  const first = Math.max(unlockedAt ?? pass?.paidAt ?? 0, session.completedAt)
   const elapsed = Math.min(localDay(now) - localDay(first), Math.floor((now - first) / dayMs) + 1)
   return (
     <>
@@ -246,7 +307,7 @@ function PaidSection({ api, session, buy, start, share, now }: ReportProps) {
         <Analysis report={data} />
         <button className="v3-link" onClick={share}><Share2 />保存专注分享长图</button>
       </div>
-      {tier === 'single' ? (
+      {weekly ? (
         <div className="v3-upgrade">
           <h2>🔒 7 天练习安排</h2>
           <LockedSchedule session={session} />
@@ -267,7 +328,7 @@ function PaidSection({ api, session, buy, start, share, now }: ReportProps) {
       ) : (
         <div className="v3-detail elastic-scale">
           <Schedule report={data} today={Math.max(0, elapsed) % 7 + 1} start={start} />
-          {tier === 'weekly' && (
+          {!api.betaFree && tier === 'weekly' && (
             <div className="v3-upgrade">
               <h3>想多练一阵？周卡实付金额可以抵扣</h3>
               <LongerPlans {...offer} />
@@ -284,6 +345,7 @@ interface ReportProps {
   session: V3SessionRecord
   now: number
   tools: ReactNode
+  sync: () => void
   restart: () => void
   share: () => void
   buy: (plan: PlanId) => void
@@ -294,7 +356,9 @@ export function V3ReportView(props: ReportProps) {
   const { api, session, now, tools, restart } = props
   const done = session.results.length
   const touch = session.inputMethod === 'touch'
-  const tier = reportTier(api.account, session.id, now)
+  const tier = api.betaFree
+    ? isBetaReportUnlocked(api.account, session.id, now) ? 'weekly' : 'free'
+    : reportTier(api.account, session.id, now)
   return (
     <main className="wrap v3 v3-page v3-report">
       <style>{reportStyles}</style>
@@ -318,7 +382,11 @@ export function V3ReportView(props: ReportProps) {
         <h2>基础表现小结</h2>
         <p>{basicSummary(session)}</p>
       </section>
-      <PaidSection key={session.id + tier + api.account.id} {...props} />
+      {api.betaFree && tier === 'free' ? (
+        <BetaLockedPreview key={session.id + api.account.id} {...props} />
+      ) : (
+        <PaidSection key={session.id + tier + api.account.id} {...props} tier={tier} />
+      )}
       <section className="v3-report-breakdown">
         <div className="v3-legend">
           <h2>逐项看结果</h2>

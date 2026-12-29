@@ -20,9 +20,15 @@ function buildValue(name){
 }
 const apiBase=buildValue('SUIBIAN_API_BASE')
 const production=buildValue('SUIBIAN_PROD')==='true'
-const runtimeConfig=apiBase||production
-  ? '<script>window.__SUIBIAN_API_BASE__='+JSON.stringify(apiBase)+';window.__SUIBIAN_PROD__='+production+'</script>'
-  : ''
+const betaFree = !['false', '0'].includes(buildValue('BETA_FREE'))
+const limit = Number.parseInt(buildValue('BETA_DAILY_REPORT_LIMIT') || '1', 10)
+const betaDailyLimit = Number.isNaN(limit) ? 1 : Math.max(0, limit)
+const runtimeConfig = `<script>
+  window.__SUIBIAN_API_BASE__ = ${JSON.stringify(apiBase)};
+  window.__SUIBIAN_PROD__ = ${production};
+  window.__SUIBIAN_BETA_FREE__ = ${betaFree};
+  window.__SUIBIAN_BETA_DAILY_LIMIT__ = ${betaDailyLimit};
+</script>`
 const html=`<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -30,7 +36,7 @@ const html=`<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23e0e5ec'/%3E%3Cpath d='M14 25v-5q0-6 6-6h5m14 0h5q6 0 6 6v5m0 14v5q0 6-6 6h-5m-14 0h-5q-6 0-6-6v-5' fill='none' stroke='%236d5dfc' stroke-width='5' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='32' r='8' fill='%234ecdc4'/%3E%3C/svg%3E">
 <meta name="theme-color" content="#e0e5ec">
-<title>随便Lab · 注意力小测试与日常定力练习</title>
+<title>随便 Lab · 注意力小测试与日常定力练习</title>
 <script>
   try {
     document.documentElement.dataset.theme = localStorage.getItem('suibian.theme') || 'mist'
@@ -50,8 +56,8 @@ const html=`<!doctype html>
 </head>
 <body>
 <div id="app">
-  <div class="boot" role="status" aria-label="正在加载随便Lab">
-    <strong>随便Lab</strong>
+  <div class="boot" role="status" aria-label="正在加载随便 Lab">
+    <strong>随便 Lab</strong>
     <div class="progress-bar"><div class="progress-bar-fill"></div></div>
   </div>
 </div>

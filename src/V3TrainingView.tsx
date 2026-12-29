@@ -93,7 +93,7 @@ export function V3TrainingView({ api, sync, upgrade, onShop, now }: {
       <MiniGames
         api={api}
         weakestGroups={account.assessments[0]?.weakestGroups ?? []}
-        canPlay={member || !used('game')}
+        canPlay={api.betaFree || member || !used('game')}
         onUpgrade={upgrade}
         refresh={sync}
         gameSettings={adminConfig.games}
@@ -101,7 +101,7 @@ export function V3TrainingView({ api, sync, upgrade, onShop, now }: {
       <EnduranceRehab
         api={api}
         account={account}
-        canPlay={member || !used('article')}
+        canPlay={api.betaFree || member || !used('article')}
         onUpgrade={upgrade}
         onShop={onShop}
         refresh={sync}

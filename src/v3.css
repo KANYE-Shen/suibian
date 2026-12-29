@@ -1759,6 +1759,89 @@ button.v3-icon-button,
   text-align: center;
 }
 
+.v3-lock.v3-beta-lock {
+  gap: 18px;
+  padding-block: 12px;
+}
+
+.v3-beta-lock h2 {
+  text-wrap: balance;
+}
+
+.v3-beta-lock b,
+.v3-invites .v3-badge[data-valid='true'] {
+  color: var(--accent);
+}
+
+.v3-beta-lock form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 14px;
+  width: min(100%, 460px);
+  align-items: center;
+}
+
+.v3-beta-lock [role='alert'],
+.v3-invites [role='alert'] {
+  color: var(--amber);
+}
+
+.v3-invite-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.v3-invite-form button {
+  justify-self: start;
+}
+
+.v3-invite-entry {
+  display: grid;
+  gap: 12px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.v3-invite-entry summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+
+.v3-invite-entry details p {
+  margin-top: 10px;
+}
+
+.v3-invite-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.v3-invite-row :is(h2, strong) {
+  margin-right: auto;
+}
+
+.v3-invite-row strong {
+  font-size: var(--text-subheading);
+  letter-spacing: .06em;
+  user-select: all;
+}
+
+@media (max-width: 560px) {
+  .v3-beta-lock form,
+  .v3-invite-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .v3-beta-lock > button,
+  .v3-invite-form > button {
+    width: 100%;
+  }
+}
+
 .v3-offers,
 .v3-long {
   width: 100%;

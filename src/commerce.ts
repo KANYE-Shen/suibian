@@ -47,7 +47,15 @@ interface Log {
   item?: Item
 }
 
+export interface BetaUnlock {
+  sessionId: string
+  unlockedAt: number
+  method: 'quota' | 'invite'
+  code?: string
+}
+
 export interface Account {
+  betaUnlocks?: BetaUnlock[]
   id: string
   name?: string
   assessments: V3SessionRecord[]
@@ -70,7 +78,7 @@ export function newId(prefix: string) {
 
 export function createAccount(id = newId('guest'), name?: string): Account {
   return {
-    id, name, assessments: [], orders: [], logs: [], study: [], beans: 0,
+    id, name, assessments: [], betaUnlocks: [], orders: [], logs: [], study: [], beans: 0,
     retestTickets: 0, protectionCards: 0, packs: [], skins: [],
     theme: 'cream', mergedGuests: [],
   }
@@ -81,8 +89,14 @@ export function mergeGuest(user: Account, guest: Account): Account {
   function combine<T extends { id: string }>(a: T[], b: T[]) {
     return [...new Map([...b, ...a].map(row => [row.id, row])).values()]
   }
+  const unlocks = new Map<string, BetaUnlock>()
+  for (const row of [...(user.betaUnlocks ?? []), ...(guest.betaUnlocks ?? [])]) {
+    const previous = unlocks.get(row.sessionId)
+    if (!previous || row.unlockedAt < previous.unlockedAt) unlocks.set(row.sessionId, row)
+  }
   return {
     ...user,
+    betaUnlocks: [...unlocks.values()].sort((a, b) => a.unlockedAt - b.unlockedAt),
     assessments: combine(user.assessments, guest.assessments).sort((a, b) => b.completedAt - a.completedAt),
     orders: combine(user.orders, guest.orders).sort((a, b) => a.paidAt - b.paidAt),
     logs: combine(user.logs, guest.logs).sort((a, b) => a.at - b.at),
@@ -183,6 +197,15 @@ export function payDemoOrder(
 export function localDay(at: number) {
   const d = new Date(at)
   return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / dayMs
+}
+
+export function isBetaReportUnlocked(user: Account, sessionId: string, now = Date.now()): boolean {
+  return Boolean(user.betaUnlocks?.some(row => row.sessionId === sessionId)) || reportTier(user, sessionId, now) !== 'free'
+}
+
+export function betaQuotaUsedToday(user: Account, now = Date.now()): number {
+  const today = localDay(now)
+  return (user.betaUnlocks ?? []).filter(row => row.method === 'quota' && localDay(row.unlockedAt) === today).length
 }
 
 function log(user: Account, kind: Log['kind'], beans: number, at: number, item?: Item): Account {

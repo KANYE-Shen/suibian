@@ -5,9 +5,12 @@ import { parseEnv } from 'node:util'
 import { reportTaskGuide } from './prompts.mjs'
 import { loadEnvFile } from './env.mjs'
 import { createAggregatorOrder, createWechatOrder, getPaymentStatus, verifyAggregatorWebhook, verifyWechatWebhook } from './payment.mjs'
-import { applyRule, check, createStore, dailyUsage, grant, number, publicConfig, saveAssessments, saveStudy, string, updateConfig, updateLesson, accountById, adminState } from './v3Store.mjs'
 import {
-  activePass, createAccount, dayMs, evaluateRecall, generateGroundedAiReport, mergeGuest,
+  accountById, adminState, applyRule, check, createStore, dailyUsage, grant, listInvites,
+  number, publicConfig, saveAssessments, saveStudy, string, updateConfig, updateLesson,
+} from './v3Store.mjs'
+import {
+  activePass, createAccount, createInvites, isBetaReportUnlocked, unlockBetaSession, dayMs, evaluateRecall, generateGroundedAiReport, mergeGuest,
   payDemoOrder, quotePlan, redeem, reportTier, reviewWeek, signIn, titles,
 } from './v3Rules.mjs'
 
@@ -85,11 +88,17 @@ export function createV3Handler(options = {}) {
   const env = options.env ?? process.env
   const file = options.dataFile ?? options.storeFile ?? env.V3_DATA_FILE ?? fileURLToPath(new URL('./data/v3-store.json', import.meta.url))
   const store = createStore(file, Math.min(Number(env.DAILY_AI_BUDGET_CNY ?? 50) || 50, Number.MAX_SAFE_INTEGER))
-  const betaFree = env.BETA_SKIP_PAYWALL === 'true'
+  const betaFree = env.BETA_FREE !== 'false' && env.BETA_FREE !== '0'
+  const legacySkipPaywall = !betaFree && env.BETA_SKIP_PAYWALL === 'true'
+  const limit = Number.parseInt(String(env.BETA_DAILY_REPORT_LIMIT ?? '1'), 10)
+  const betaDailyReportLimit = Number.isNaN(limit) ? 1 : Math.max(0, limit)
+  const betaSettings = { betaFree, betaDailyReportLimit }
+  const clientConfig = config => ({ ...publicConfig(config), ...betaSettings })
+  const adminConfig = (db, now) => adminState(db, getPaymentStatus(env), now, capCents(env) / 100, betaSettings)
   const pendingReports = new Map()
 
   function ensureBetaPass(account, now) {
-    if (!betaFree || activePass(account, now)) return account
+    if (!legacySkipPaywall || activePass(account, now)) return account
     const pass = {
       id: 'order_beta_free', planId: 'weekly', sessionId: 'beta', provider: 'aggregator',
       paidCents: 0, paidAt: now - 1000, expiresAt: now + 30 * dayMs,
@@ -97,7 +106,7 @@ export function createV3Handler(options = {}) {
     return { ...account, orders: [...account.orders, pass] }
   }
 
-  // 赠卡只在内测期间参与额度判断，不写入正式订单。
+  // 只有旧版跳过付费开关使用临时赠卡，不写入正式订单。
   function saveWithPass(record, now, save) {
     const account = ensureBetaPass(record.account, now)
     const updated = save(account)
@@ -279,29 +288,30 @@ export function createV3Handler(options = {}) {
 
     if (pathname === 'health' && method === 'GET') {
       return {
-        ok: true, mode: 'live', betaSkipPaywall: betaFree, aiConfigured: Boolean(env.OPENAI_API_KEY),
+        ok: true, mode: 'live', ...betaSettings, betaSkipPaywall: legacySkipPaywall, aiConfigured: Boolean(env.OPENAI_API_KEY),
         paymentStatus: getPaymentStatus(env),
         dailyAiCapCny: Math.min(capCents(env) / 100, await store(db => db.config.dailyBudgetCny, false)),
       }
     }
-      if (!authenticated && !current.account) {
+    if (!authenticated && !current.account) {
       await store(db => {
         if (!db.guests[guest.id]) db.guests[guest.id] = { account: guest, banned: false, createdAt: now }
       })
-      if (!cookies.suibian_guest_id && !isAdminRoute) {
+      if (!isAdminRoute) {
         const policy = cookiePolicy(req, url)
         res.setHeader('Set-Cookie', cookieLine('suibian_guest_id', guest.id, 31536000, policy.secure, policy.sameSite))
       }
     }
     if (pathname === 'session' || pathname === 'account') {
-      const isNewGuest = !cookies.suibian_guest_id && !authenticated
+      const isNewGuest = !authenticated && cookies.suibian_guest_id !== guest.id
       const snapshot = await store(db => {
         let active = guest
         if (authenticated) active = db.users[current.account.id].account
         else if (!db.guests[guest.id]) db.guests[guest.id] = { account: guest, banned: false, createdAt: now }
         return {
           account: active,
-          config: publicConfig(db.config),
+          ...betaSettings,
+          config: clientConfig(db.config),
           ...(pathname === 'account' ? { weeklyPriceCents: db.config.prices.weeklyCents } : {}),
           ...(pathname === 'session' ? { isAdmin: current.admin } : {}),
           token: authenticated ? userToken : guest.id,
@@ -338,7 +348,28 @@ export function createV3Handler(options = {}) {
       check(current.admin, '请先登录管理后台。', 401)
       if (pathname === 'admin/state' && method === 'GET') {
         const db = await store(value => value, false)
-        return { config: adminState(db, getPaymentStatus(env), now, capCents(env) / 100), status: getPaymentStatus(env) }
+        return { config: adminConfig(db, now), status: getPaymentStatus(env) }
+      }
+      if (method === 'POST' && ['admin/invites', 'admin/invites/revoke'].includes(pathname)) {
+        const input = await body(req)
+        return store(db => {
+          const revoke = pathname === 'admin/invites/revoke'
+          let detail
+          if (revoke) {
+            const code = string(input.code, 40).toUpperCase()
+            const invite = db.invites[code]
+            check(invite, '邀请码不存在，请核对后再试。', 404)
+            invite.revoked = true
+            detail = code
+          } else {
+            detail = createInvites(db.invites, input, now).join('、')
+          }
+          db.audit.unshift({
+            id: 'invite-' + randomUUID(), at: now, operator: 'admin',
+            action: revoke ? '作废邀请码' : '生成邀请码', detail,
+          })
+          return { invites: listInvites(db) }
+        })
       }
       if (pathname === 'admin/config' && method === 'PUT') {
         const patch = await body(req)
@@ -349,12 +380,12 @@ export function createV3Handler(options = {}) {
             id: 'config-' + randomBytes(8).toString('hex'), at: now,
             action: '修改系统设置', detail: '保存了价格、内容、开关或提示词', operator: 'admin',
           })
-          return { config: db.config, revision: db.config.revision }
+          return { config: adminConfig(db, now), revision: db.config.revision }
         })
       }
       if (pathname === 'admin/content' && method === 'POST') {
         const item = await body(req)
-        return store(db => { updateLesson(db.config, item); return publicConfig(db.config) })
+        return store(db => { updateLesson(db.config, item); return clientConfig(db.config) })
       }
       if (pathname === 'admin/grant' && method === 'POST') {
         const input = await body(req)
@@ -431,7 +462,7 @@ export function createV3Handler(options = {}) {
         const nextGuestId = 'guest_' + randomBytes(18).toString('base64url')
         db.guests[nextGuestId] = { account: createAccount(nextGuestId), banned: false, createdAt: now }
         db.sessions[key] = { accountId: id, expiresAt: now + 30 * dayMs }
-        return { account: saved.account, nextGuestId, config: publicConfig(db.config) }
+        return { account: saved.account, nextGuestId, config: clientConfig(db.config) }
       })
       const policy = cookiePolicy(req, url)
       res.setHeader('Set-Cookie', [
@@ -525,6 +556,20 @@ export function createV3Handler(options = {}) {
       })
     }
 
+    if (pathname === 'beta/unlock' && method === 'POST') {
+      check(betaFree, '当前未开启免费内测解锁。', 403)
+      const input = await body(req)
+      return store(db => {
+        const record = accountById(db, guest.id)
+        check(record, '请重新打开账号记录。', 401)
+        const code = input.method === 'invite' ? input.code ?? '' : input.code
+        unlockBetaSession(record.account, db.invites, input.sessionId, betaDailyReportLimit, now, code)
+        return { account: record.account, unlocked: true }
+      })
+    }
+    if (method === 'POST' && ['orders', 'pay/create-order', 'pay/upgrade-diff', 'pay/confirm-mock'].includes(pathname)) {
+      check(!betaFree, '当前处于免费内测期间，暂不开放付费购买。', 403)
+    }
     if (['orders', 'pay/create-order', 'pay/upgrade-diff'].includes(pathname) && method === 'POST') {
       const input = await body(req)
       check(['single', 'weekly', 'quarterly', 'yearly'].includes(input.planId), '请选择有效的套餐。')
@@ -575,10 +620,10 @@ export function createV3Handler(options = {}) {
       const descriptor = {
         ...order,
         description: {
-          single: '随便Lab单次报告',
-          weekly: '随便Lab周卡',
-          quarterly: '随便Lab季卡',
-          yearly: '随便Lab年卡',
+          single: '随便 Lab单次报告',
+          weekly: '随便 Lab周卡',
+          quarterly: '随便 Lab季卡',
+          yearly: '随便 Lab年卡',
         }[order.planId],
       }
       let cashier
@@ -667,6 +712,9 @@ export function createV3Handler(options = {}) {
       const session = record.account.assessments.find(item => item.id === input.sessionId)
       check(session, '没有找到这次测试记录。', 404)
       const account = ensureBetaPass(record.account, now)
+      if (betaFree) {
+        check(isBetaReportUnlocked(account, session.id, now), '请先使用今日免费额度或邀请码解锁本次 AI 详细报告。', 403)
+      }
       const tier = betaFree ? 'weekly' : reportTier(account, session.id, now)
       check(tier !== 'free', '先选择单次分析或周卡。', 403)
       const selected = tier === 'single' ? 'single' : 'weekly'
@@ -680,7 +728,9 @@ export function createV3Handler(options = {}) {
         if (!report.fallback) {
           await store(draft => {
             draft.aiReports ??= {}
-            draft.aiReports[key] = { accountId: account.id, report }
+            // 生成期间访客也可能刚好完成注册。
+            const accountId = draft.guests[account.id]?.mergedTo ?? account.id
+            draft.aiReports[key] = { accountId, report }
           })
         }
         return report
@@ -754,7 +804,7 @@ export function createV3Handler(options = {}) {
         return
       }
       const result = await route(req, res, url)
-      if (betaFree && result?.account && !url.pathname.startsWith('/api/v3/admin/')) {
+      if (legacySkipPaywall && result?.account && !url.pathname.startsWith('/api/v3/admin/')) {
         result.account = ensureBetaPass(result.account, Date.now())
       }
       if (url.pathname === '/api/v3/pay/webhook/aggregator') {

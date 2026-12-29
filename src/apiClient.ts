@@ -1,5 +1,5 @@
 import {
-  completeAssessment, createAccount, finishTraining, mergeGuest, newId, payDemoOrder,
+  completeAssessment, createAccount, finishTraining, isBetaReportUnlocked, mergeGuest, newId, payDemoOrder,
   quotePlan, redeem, signIn, type Account, type Activity, type Item, type PlanId,
   type Profile, type Provider,
 } from './commerce.ts'
@@ -9,13 +9,18 @@ import {
   evaluateRecall, reviewWeek, type RecallInput, type RecallFeedback,
   type StudyRow, type WeekDay, type WeeklyReview,
 } from './v3Training.ts'
-import { aiBudgetReached, loadAdminConfig, recordScienceClick, saveAdminConfig, type PlanPrices, type V3AdminConfig } from './v3AdminData.ts'
+import {
+  addAudit, aiBudgetReached, createInvites, loadAdminConfig, recordScienceClick, saveAdminConfig, unlockBetaSession,
+  type InviteCode, type InviteInput, type PlanPrices, type V3AdminConfig,
+} from './v3AdminData.ts'
 
 export { generateGroundedAiReport }
 
 declare global {
   interface Window {
     __SUIBIAN_API_BASE__?: string
+    __SUIBIAN_BETA_FREE__?: boolean
+    __SUIBIAN_BETA_DAILY_LIMIT__?: number
     wx?: {
       login?: (options: {
         success: (result: { code?: string }) => void
@@ -53,6 +58,8 @@ export type Cashier = OrderRequest & {
 }
 
 type Snapshot = {
+  betaFree?: boolean
+  betaDailyReportLimit?: number
   account: Account
   weeklyPriceCents?: number
   config?: Partial<ReturnType<typeof loadAdminConfig>>
@@ -87,6 +94,8 @@ export class ApiClient {
   private guestId = localStorage.getItem(guestKey) || newId('guest')
   account = createAccount(this.guestId)
   mode: 'loading' | 'demo' | 'live' = 'loading'
+  betaFree = window.__SUIBIAN_BETA_FREE__ ?? true
+  betaDailyReportLimit = window.__SUIBIAN_BETA_DAILY_LIMIT__ ?? 1
   pending?: Cashier
   private liveAdmin = loadAdminConfig()
   private adminReady = false
@@ -195,15 +204,17 @@ export class ApiClient {
     if (await this.hasBackend()) {
       this.mode = 'live'
       const session = await this.request<Snapshot & { isAdmin: boolean }>('session')
-      this.acceptConfig(session.config)
       this.accept(session)
+      if (session.account.id.startsWith('guest_')) this.guestId = session.account.id
       if (session.isAdmin) {
         try { await this.refreshAdmin() } catch { this.adminReady = false }
       } else this.adminReady = false
-      this.pending = read<Cashier>(this.liveKey + 'pending.' + this.account.id)
+      this.pending = this.betaFree ? undefined : read<Cashier>(this.liveKey + 'pending.' + this.account.id)
       await this.syncSessions()
     } else {
       this.mode = 'demo'
+      this.betaFree = window.__SUIBIAN_BETA_FREE__ ?? true
+      this.betaDailyReportLimit = window.__SUIBIAN_BETA_DAILY_LIMIT__ ?? 1
       const id = localStorage.getItem(demoKey + 'current') || this.guestId
       this.account = read<Account>(demoKey + id) ?? createAccount(this.guestId)
       const savedPrice = localStorage.getItem(priceKey)
@@ -217,24 +228,21 @@ export class ApiClient {
     this.setAdminPrices({ weeklyCents: cents })
   }
 
-  private accept({ account, weeklyPriceCents }: Snapshot) {
+  private accept({ account, weeklyPriceCents, config, betaFree, betaDailyReportLimit }: Snapshot) {
     if (!account?.id) throw new Error('没有读到账号记录，请重新连接。')
+    if (config) this.liveAdmin = { ...this.liveAdmin, ...config }
+    this.betaFree = betaFree ?? config?.betaFree ?? this.betaFree
+    this.betaDailyReportLimit = betaDailyReportLimit ?? config?.betaDailyReportLimit ?? this.betaDailyReportLimit
     if (this.mode === 'live' && weeklyPriceCents) {
       this.liveAdmin = { ...this.liveAdmin, prices: { ...this.liveAdmin.prices, weeklyCents: weeklyPriceCents } }
     }
     this.account = account
   }
 
-  private acceptConfig(config?: Snapshot['config']) {
-    if (config) this.liveAdmin = { ...this.liveAdmin, ...config }
-  }
-
   async adminLogin(username: string, password: string) {
     const response = await this.request<{ token: string }>('admin/login', { username, password })
     this.adminToken = response.token
-    const result = await this.request<{ config: V3AdminConfig }>('admin/state')
-    this.liveAdmin = result.config
-    this.adminReady = true
+    await this.refreshAdmin()
   }
 
   async refreshAdmin() {
@@ -247,14 +255,49 @@ export class ApiClient {
   async updateAdminConfig(config: V3AdminConfig) {
     if (this.mode !== 'live' || !this.adminReady) throw new Error('请先登录管理后台。')
     const task = this.adminQueue.then(async () => {
+      const { invites, ...settings } = config
       const result = await this.request<{ config: V3AdminConfig }>('admin/config', {
-        ...config, revision: this.liveAdmin.revision ?? 0,
+        ...settings, revision: this.liveAdmin.revision ?? 0,
       }, 'PUT')
       this.liveAdmin = result.config
       return result.config
     })
     this.adminQueue = task.then(() => undefined, () => undefined)
     return task
+  }
+
+  async createAdminInvites(input: InviteInput): Promise<InviteCode[]> {
+    return this.changeInvites('admin/invites', input)
+  }
+
+  async revokeAdminInvite(code: string): Promise<InviteCode[]> {
+    return this.changeInvites('admin/invites/revoke', { code })
+  }
+
+  private async changeInvites(path: string, input: InviteInput): Promise<InviteCode[]> {
+    if (this.mode === 'live') {
+      if (!this.adminReady) throw new Error('请先登录管理后台。')
+      const { invites } = await this.request<{ invites: InviteCode[] }>(path, input)
+      this.liveAdmin = { ...this.liveAdmin, invites }
+      return invites
+    }
+    if (this.mode !== 'demo') throw new Error('请先连接服务。')
+    const config = this.adminConfig
+    const records = Object.fromEntries((config.invites ?? []).map(item => [item.code, item]))
+    const now = Date.now()
+    const revoke = path === 'admin/invites/revoke'
+    let detail: string
+    if (revoke) {
+      const code = input.code?.trim().toUpperCase() ?? ''
+      if (!records[code]) throw new Error('邀请码不存在，请核对后再试。')
+      records[code].revoked = true
+      detail = code
+    } else {
+      detail = createInvites(records, input, now).join('、')
+    }
+    const invites = Object.values(records).sort((a, b) => b.createdAt - a.createdAt)
+    saveAdminConfig(addAudit({ ...config, invites }, '内测', revoke ? '作废邀请码' : '生成邀请码', detail, now))
+    return invites
   }
 
   async updateAdminContent(body: object) {
@@ -288,7 +331,6 @@ export class ApiClient {
   async register(username: string, password: string) {
     if (this.mode !== 'live') throw new Error('本机体验不需要注册。')
     const result = await this.request<Snapshot & { guestId?: string }>('auth/register', { username, password })
-    this.acceptConfig(result.config)
     this.accept(result)
     if (result.guestId) this.guestId = result.guestId
   }
@@ -311,7 +353,6 @@ export class ApiClient {
           })
         })
         const result = await this.request<Snapshot>('auth/wechat', { code })
-        this.acceptConfig(result.config)
         this.accept(result)
         return
       }
@@ -321,7 +362,6 @@ export class ApiClient {
         location.assign(safeLink(result.loginUrl))
         return
       }
-      this.acceptConfig(result.config)
       this.accept(result)
       if (result.guestId) this.guestId = result.guestId
       return
@@ -431,7 +471,30 @@ export class ApiClient {
     return this.change('profile', profile, user => ({ ...user, profile }))
   }
 
+  async unlockBetaReport(sessionId: string, code?: string): Promise<void> {
+    if (!this.betaFree) throw new Error('当前未开启免费内测解锁。')
+    if (this.mode === 'live') {
+      await this.syncSessions()
+      const result = await this.request<Snapshot>('beta/unlock', { sessionId, code })
+      this.accept(result)
+      return
+    }
+    if (this.mode !== 'demo') throw new Error('请先连接服务。')
+    const account = structuredClone(this.account)
+    const config = this.adminConfig
+    const records = Object.fromEntries((config.invites ?? []).map(item => [item.code, item]))
+    unlockBetaSession(account, records, sessionId, this.betaDailyReportLimit, Date.now(), code)
+    if (code !== undefined) saveAdminConfig(config)
+    this.save(account)
+  }
+
   async report(session: V3SessionRecord, tier: PlanId): Promise<DetailedReport> {
+    if (this.betaFree) {
+      if (this.mode === 'demo' && !isBetaReportUnlocked(this.account, session.id)) {
+        throw new Error('请先使用今日免费额度或邀请码解锁本次 AI 详细报告。')
+      }
+      tier = 'weekly'
+    }
     if (this.mode === 'demo' || (this.mode !== 'live' && this.aiLimitReached)) return generateGroundedAiReport(session, tier)
     return this.request('reports', {
       sessionId: session.id,
@@ -445,6 +508,7 @@ export class ApiClient {
   }
 
   async createPaymentOrder(input: OrderRequest): Promise<Cashier> {
+    if (this.betaFree) throw new Error('当前处于免费内测期间，暂不开放付费购买。')
     const { planId, sessionId = '', upgradeFromOrderId } = input
     const { amountCents, upgradeFromOrderId: source } = quotePlan(
       this.account, planId, sessionId, this.weeklyPriceCents, Date.now(), this.prices,
@@ -461,6 +525,9 @@ export class ApiClient {
   }
 
   async confirmPayment(order: Cashier) {
+    if (this.betaFree && (order.demo || order.mode === 'mock')) {
+      throw new Error('当前处于免费内测期间，暂不开放付费购买。')
+    }
     if (this.mode === 'demo' && order.demo) {
       const next = payDemoOrder(this.account, order.planId, order.sessionId ?? '', this.weeklyPriceCents,
         Date.now(), order.provider, order.id, this.prices)

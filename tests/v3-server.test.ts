@@ -91,9 +91,12 @@ test('同一入口提供健康检查、跨站预检和有保护的访客凭据�
 })
 
 test('按真实付款补差，改价后重算，周卡升季卡抵扣两笔实付，确认可重试', async t => {
-  const { call } = await start(t)
-  await call('session')
+  const { call } = await start(t, {}, { BETA_FREE: 'false' })
+  assert.equal((await call('health')).betaFree, false)
+  assert.equal((await call('session')).betaFree, false)
   await call('assessments', { sessions: [session, session] })
+  await call('beta/unlock', { sessionId: session.id }, 403)
+  await call('reports', { sessionId: session.id }, 403)
   const input = { planId: 'single', sessionId: session.id, provider: 'wechat_official', amountCents: 1 }
   const order = await call('orders', input)
   assert.equal(order.mode, 'mock')
@@ -124,7 +127,7 @@ test('按真实付款补差，改价后重算，周卡升季卡抵扣两笔实�
 })
 
 test('登录只转一次访客记录、实付订单、待付订单和豆子，限制同一地址注册数', async t => {
-  const { call, cookies, dataFile } = await start(t, { registrationLimit: 2 })
+  const { call, cookies, dataFile } = await start(t, { registrationLimit: 2 }, { BETA_FREE: 'false' })
   await call('session')
   await call('assessments', { sessions: [session] })
   const paid = await call('orders', { planId: 'single', sessionId: session.id })
@@ -255,7 +258,7 @@ test('聚合收款只认签名、商户、金额都匹配的通知，重复通�
     const result = { return_code: 1, qrcode: 'https://example.org/qrcode' }
     return Response.json({ ...result, sign: signPayjs(result, env.PAYJS_KEY) })
   }
-  const { call, base } = await start(t, { request }, env)
+  const { call, base } = await start(t, { request }, { ...env, BETA_FREE: 'false' })
   assert.ok(!JSON.stringify(getPaymentStatus(env)).includes(env.PAYJS_KEY))
   const order = await call('orders', { planId: 'weekly', provider: 'aggregator' })
   assert.equal(order.qrImage, 'https://example.org/qrcode')
@@ -306,7 +309,7 @@ test('微信支付用原始报文验签，解密后核对商户和金额，再�
     const raw = JSON.stringify({ code_url: 'weixin://wxpay/bizpayurl?pr=test' })
     return new Response(raw, { headers: signedHeaders(raw) })
   }
-  const { call, base } = await start(t, { request }, env)
+  const { call, base } = await start(t, { request }, { ...env, BETA_FREE: 'false' })
   const order = await call('pay/create-order', { provider: 'wechat_official', planId: 'weekly' })
   assert.ok(order.qrImage)
   const data = {
@@ -345,7 +348,8 @@ test('免费内测用已保存的六项记录生成周报，补齐任务编号�
     }
     return Response.json({ choices: [{ message: { content: JSON.stringify(report) } }] })
   }
-  const { call } = await start(t, { request }, { BETA_SKIP_PAYWALL: 'true', OPENAI_API_KEY: '测试' })
+  const { call } = await start(t, { request }, { BETA_FREE: 'false', BETA_SKIP_PAYWALL: 'true', OPENAI_API_KEY: '测试' })
+  assert.equal((await call('health')).betaSkipPaywall, true)
   const { account } = await call('session')
   assert.equal(account.orders[0].id, 'order_beta_free')
   assert.equal(account.orders[0].paidCents, 0)
@@ -391,4 +395,155 @@ test('公网内测允许同主机访问带参数的首页和接口，默认拒�
     assert.equal(await visit('health'), enabled ? 200 : 403)
     assert.equal(await visit('health', 'https://example.org'), 403)
   }
+})
+
+test('默认内测按解锁日期计次，访客注册后保留解锁和缓存，邀请码保留使用明细', async t => {
+  let calls = 0
+  const request = async () => {
+    calls++
+    const report = {
+      analysis: {
+        style_tag: '稳健', key_moment: '等灯亮时答对七次。',
+        mechanism_explain: '留意提示。', direction_advice: '放慢节奏。',
+      },
+      week_plan: ['观察', '练习', '回顾'].map(title => ({ title, task: 'sart', action: '试一轮' })),
+      scene_micro_actions: ['工作', '学习', '日常'].map(scene => ({ scene, action: '暂停片刻' })),
+    }
+    return Response.json({ choices: [{ message: { content: JSON.stringify(report) } }] })
+  }
+  const { call, dataFile } = await start(t, { request }, { OPENAI_API_KEY: '测试' })
+  for (const path of ['health', 'session', 'account']) {
+    const snapshot = await call(path)
+    assert.equal(snapshot.betaFree, true)
+    assert.equal(snapshot.betaDailyReportLimit, 1)
+    if (path === 'health') assert.equal(snapshot.betaSkipPaywall, false)
+    else {
+      assert.equal(snapshot.config.betaFree, true)
+      assert.equal(snapshot.config.betaDailyReportLimit, 1)
+      assert.deepEqual(snapshot.account.orders, [])
+    }
+  }
+  for (const path of ['orders', 'pay/create-order', 'pay/upgrade-diff', 'pay/confirm-mock']) {
+    await call(path, {}, 403)
+  }
+  const sessions = [0, 1, 2].map(i => ({
+    ...session, id: `beta-${i}`, completedAt: session.completedAt - i * 86400000,
+  }))
+  await call('assessments', { sessions })
+  const [first, second, third] = sessions.map(row => ({ sessionId: row.id }))
+  await call('reports', first, 403)
+  await call('ai/analyze', first, 403)
+  await call('beta/unlock', { sessionId: 'missing' }, 404)
+  assert.equal(calls, 0)
+  const unlocked = await call('beta/unlock', first)
+  assert.equal(unlocked.unlocked, true)
+  assert.equal(unlocked.account.betaUnlocks[0].method, 'quota')
+  assert.deepEqual(await call('beta/unlock', first), unlocked)
+  const report = await call('reports', { ...first, tier: 'single' })
+  assert.equal(report.fallback, false)
+  assert.equal(report.week_plan.length, 3)
+  assert.equal(report.scene_micro_actions.length, 3)
+  const { account } = await call('auth/register', login)
+  assert.deepEqual(account.betaUnlocks, unlocked.account.betaUnlocks)
+  assert.deepEqual(await call('ai/analyze', first), report)
+  assert.equal(calls, 1)
+  assert.equal(JSON.parse(await readFile(dataFile, 'utf8')).aiReports['beta-0:weekly'].accountId, account.id)
+  await call('beta/unlock', second, 429)
+  await call('admin/invites', {}, 401)
+  await call('admin/invites/revoke', { code: 'TEST' }, 401)
+  await call('admin/login', manager)
+  const { invites } = await call('admin/invites', { code: ' test-42 ', note: '首批', maxUses: 2 })
+  assert.equal(invites[0].code, 'TEST-42')
+  await call('admin/invites', { code: 'TEST-42' }, 409)
+  await call('beta/unlock', { ...second, code: '不存在' }, 404)
+  await call('beta/unlock', { ...first, code: 'TEST-42' })
+  const input = { ...second, code: ' test-42 ' }
+  const result = await call('beta/unlock', input)
+  assert.equal(result.account.betaUnlocks[1].code, 'TEST-42')
+  assert.deepEqual(await call('beta/unlock', input), result)
+  const { config } = await call('admin/state')
+  assert.equal(config.betaFree, true)
+  const [invite] = config.invites
+  assert.equal(invite.usedCount, 1)
+  assert.deepEqual(invite.usages, [{
+    accountId: account.id, accountName: account.name, sessionId: second.sessionId,
+    usedAt: result.account.betaUnlocks[1].unlockedAt,
+  }])
+  assert.equal((await call('session')).config.invites, undefined)
+  assert.equal((await call('account')).config.invites, undefined)
+  const revoked = await call('admin/invites/revoke', { code: 'test-42' })
+  assert.equal(revoked.invites[0].revoked, true)
+  await call('beta/unlock', { ...third, code: 'TEST-42' }, 403)
+  assert.deepEqual(await call('beta/unlock', input), result)
+  assert.deepEqual((await call('admin/state')).config.audit.slice(0, 2).map(row => row.action), ['作废邀请码', '生成邀请码'])
+})
+
+test('仅邀请码模式不赠卡，发码校验范围，最后一次使用并发时只记一笔', async t => {
+  const { call } = await start(t, {}, { BETA_DAILY_REPORT_LIMIT: '0', BETA_SKIP_PAYWALL: 'true' })
+  const snapshot = await call('session')
+  assert.equal(snapshot.betaDailyReportLimit, 0)
+  assert.deepEqual(snapshot.account.orders, [])
+  const second = { ...session, id: 'another', completedAt: session.completedAt - 86400000 }
+  await call('assessments', { sessions: [session, second] })
+  await call('beta/unlock', { sessionId: session.id }, 429)
+  await call('admin/login', manager)
+  for (const body of [{ count: 51 }, { maxUses: 0 }, { code: '坏码' }, { count: 2, code: 'AAAA' }]) {
+    await call('admin/invites', body, 400)
+  }
+  const { invites } = await call('admin/invites', { count: 2, maxUses: 1 })
+  assert.equal(invites.length, 2)
+  assert.notEqual(invites[0].code, invites[1].code)
+  const code = invites[0].code
+  assert.match(code, /^SB[2-9A-HJ-NP-Z]{6}$/)
+  await Promise.all([1, 2].map(() => call('beta/unlock', { sessionId: session.id, code })))
+  await call('beta/unlock', { sessionId: second.id, code }, 403)
+  assert.equal((await call('admin/state')).config.invites[0].usages.length, 1)
+})
+
+
+test('旧存档切换内测不改变订单，付过款的报告不扣额度，切回商业模式不沿用内测权限', async t => {
+  const initial = await start(t, {}, { BETA_FREE: 'false' })
+  await initial.call('session')
+  const second = { ...session, id: 'previous', completedAt: session.completedAt - 86400000 }
+  await initial.call('assessments', { sessions: [session, second] })
+  const first = { sessionId: session.id }
+  const order = await initial.call('orders', { ...first, planId: 'single', provider: 'wechat_official' })
+  const { account } = await initial.call('pay/confirm-mock', { orderId: order.id })
+  const old = JSON.parse(await readFile(initial.dataFile, 'utf8'))
+  delete old.invites
+  delete old.guests[account.id].account.betaUnlocks
+  await writeFile(initial.dataFile, JSON.stringify(old))
+
+  const options = { dataFile: initial.dataFile }
+  const beta = await start(t, options, { BETA_DAILY_REPORT_LIMIT: '无效' })
+  beta.cookies.set('suibian_guest_id', account.id)
+  assert.equal((await beta.call('health')).betaDailyReportLimit, 1)
+  const paid = await beta.call('beta/unlock', first)
+  assert.deepEqual(paid.account.betaUnlocks, [])
+  assert.deepEqual(paid.account.orders, account.orders)
+  assert.equal((await beta.call('reports', first)).week_plan.length, 3)
+  const previous = { sessionId: second.id }
+  await beta.call('beta/unlock', previous)
+  await beta.call('admin/login', manager)
+  const { invites } = await beta.call('admin/invites', {})
+  assert.equal(invites[0].maxUses, 10)
+
+  const restored = await start(t, options, { BETA_FREE: 'false' })
+  restored.cookies.set('suibian_guest_id', account.id)
+  const saved = (await restored.call('session')).account
+  assert.deepEqual(saved.orders, account.orders)
+  assert.equal(saved.betaUnlocks.length, 1)
+  assert.equal((await restored.call('reports', first)).week_plan, undefined)
+  await restored.call('reports', previous, 403)
+})
+
+test('访客凭据失效后用新身份保存和解锁同一份记录', async t => {
+  const { cookies, call } = await start(t)
+  cookies.set('suibian_guest_id', 'guest_expired')
+  const { account } = await call('session')
+  assert.equal(cookies.get('suibian_guest_id'), account.id)
+  await call('assessments', { sessions: [session] })
+  const unlocked = await call('beta/unlock', { sessionId: session.id })
+  assert.equal(unlocked.account.id, account.id)
+  assert.equal((await call('session')).account.betaUnlocks.length, 1)
 })

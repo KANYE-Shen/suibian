@@ -1,4 +1,4 @@
-import { activePass, dayMs, newId, type Account, type PlanId } from './commerce.ts'
+import { activePass, betaQuotaUsedToday, dayMs, isBetaReportUnlocked, newId, type Account, type PlanId } from './commerce.ts'
 import { games, type GameId } from './v3Training.ts'
 import { groups, titles, type TaskId } from './v3Tasks.ts'
 import { prompts } from '../server/prompts.mjs'
@@ -58,7 +58,34 @@ export type AuditEntry = {
   detail: string
 }
 
+export type InviteUsage = {
+  accountId: string
+  accountName: string
+  sessionId: string
+  usedAt: number
+}
+
+export type InviteCode = {
+  code: string
+  note: string
+  maxUses: number
+  usedCount: number
+  revoked: boolean
+  createdAt: number
+  usages: InviteUsage[]
+}
+
+export type InviteInput = {
+  count?: number
+  maxUses?: number
+  note?: string
+  code?: string
+}
+
 export type V3AdminConfig = {
+  invites?: InviteCode[]
+  betaFree?: boolean
+  betaDailyReportLimit?: number
   prices: PlanPrices
   funnel: { visits: number; completed: number; reportStay: number; singleClicks: number; weeklyClicks: number; paid: number; upgraded: number }
   cohorts: { name: string; count: number; note: string }[]
@@ -156,6 +183,7 @@ export function createAdminConfig(): V3AdminConfig {
     tasks: Object.fromEntries(groups.flatMap(group => group.ids).map((id, index) => [id, activitySetting(index)])) as Record<TaskId, ActivitySetting>,
     games: Object.fromEntries(games.map((item, index) => [item.id, activitySetting(index + 15)])) as Record<GameId, ActivitySetting>,
     lessons: [],
+    invites: [],
     users: sampleUsers(),
     audit: [],
     dailyBudgetCny: 50,
@@ -187,6 +215,7 @@ export function loadAdminConfig(storage?: Pick<Storage, 'getItem'>): V3AdminConf
       tasks: { ...defaults.tasks, ...parsed.tasks },
       games: { ...defaults.games, ...parsed.games },
       lessons: Array.isArray(parsed.lessons) ? parsed.lessons : [],
+      invites: Array.isArray(parsed.invites) ? parsed.invites : [],
       users: Array.isArray(parsed.users) ? parsed.users : defaults.users,
       audit: Array.isArray(parsed.audit) ? parsed.audit : [],
       prompts: { ...defaults.prompts, ...parsed.prompts },
@@ -202,6 +231,67 @@ export function saveAdminConfig(config: V3AdminConfig, storage?: Pick<Storage, '
   if (!target) return
   target.setItem(adminStorageKey, JSON.stringify(config))
   if (typeof window !== 'undefined') window.dispatchEvent(new Event('suibian:v3-admin-updated'))
+}
+
+function inviteError(message: string, status = 400): never {
+  throw Object.assign(new Error(message), { status })
+}
+
+function randomInviteCode() {
+  const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
+  const bytes = crypto.getRandomValues(new Uint8Array(6))
+  return 'SB' + Array.from(bytes, byte => alphabet[byte % alphabet.length]).join('')
+}
+
+// 服务端在同一笔写入中检查和更新，演示模式对本机副本使用相同规则。
+export function createInvites(invites: Record<string, InviteCode>, input: InviteInput, now: number) {
+  const { count = 1, maxUses = 10, note = '', code = '' } = input
+  if (!Number.isInteger(count) || count < 1 || count > 50) inviteError('生成数量应为 1 到 50 的整数。')
+  if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 10000) inviteError('可用次数应为 1 到 10000 的整数。')
+  if (typeof note !== 'string' || note.length > 100) inviteError('备注不能超过 100 个字。')
+  if (typeof code !== 'string') inviteError('请填写有效的邀请码。')
+  const custom = code.trim().toUpperCase()
+  if (custom && count !== 1) inviteError('自定义邀请码时只能生成一个。')
+  if (custom && !/^[A-Z0-9-]{4,32}$/.test(custom)) inviteError('邀请码为 4 到 32 位，只能使用英文字母、数字和短横线。')
+  if (custom && Object.hasOwn(invites, custom)) inviteError('这个邀请码已存在。', 409)
+  const created: string[] = []
+  for (let i = 0; i < count; i++) {
+    let key = custom || randomInviteCode()
+    while (Object.hasOwn(invites, key)) key = randomInviteCode()
+    invites[key] = {
+      code: key, note: note.trim(), maxUses, usedCount: 0, revoked: false, createdAt: now, usages: [],
+    }
+    created.push(key)
+  }
+  return created
+}
+
+export function unlockBetaSession(
+  account: Account, invites: Record<string, InviteCode>, sessionId: string,
+  limit: number, now: number, code?: string,
+) {
+  if (!account.assessments.some(row => row.id === sessionId)) inviteError('没有找到这次测试记录。', 404)
+  account.betaUnlocks ??= []
+  if (isBetaReportUnlocked(account, sessionId, now)) return
+  if (code !== undefined) {
+    if (typeof code !== 'string' || !code.trim() || code.length > 40) inviteError('请输入内测邀请码。')
+    const cleanCode = code.trim().toUpperCase()
+    const invite = invites[cleanCode]
+    if (!invite) inviteError('邀请码不存在，请核对后再试。', 404)
+    if (invite.revoked) inviteError('这个邀请码已作废。', 403)
+    if (invite.usedCount >= invite.maxUses) inviteError('这个邀请码的使用次数已达上限。', 403)
+    invite.usedCount++
+    invite.usages.push({
+      accountId: account.id, accountName: account.name || '访客 ' + account.id.slice(-6), sessionId, usedAt: now,
+    })
+    account.betaUnlocks.push({ sessionId, unlockedAt: now, method: 'invite', code: cleanCode })
+    return
+  }
+  if (limit <= 0) inviteError('当前内测报告仅限邀请码解锁，请输入邀请码。', 429)
+  if (betaQuotaUsedToday(account, now) >= limit) {
+    inviteError('今天的免费报告解锁额度已用完，可输入邀请码解锁或明天再来。', 429)
+  }
+  account.betaUnlocks.push({ sessionId, unlockedAt: now, method: 'quota' })
 }
 
 export function setAdminPrice(config: V3AdminConfig, key: keyof PlanPrices, cents: number) {

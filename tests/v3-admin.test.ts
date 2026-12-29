@@ -9,7 +9,7 @@ import {
   setAdminPrice,
   setScienceEnabled,
 } from '../src/v3AdminData.ts'
-import { activePass, createAccount, payDemoOrder, quotePlan } from '../src/commerce.ts'
+import { activePass, betaQuotaUsedToday, createAccount, isBetaReportUnlocked, mergeGuest, payDemoOrder, quotePlan } from '../src/commerce.ts'
 import { games, pickDailyMiniGames } from '../src/v3Training.ts'
 import { drawSixTasks, groups } from '../src/v3Tasks.ts'
 
@@ -65,4 +65,27 @@ test('达到每日上限或打开体验开关时改用普通文字内容', () =>
   assert.equal(aiBudgetReached(config), false)
   assert.equal(aiBudgetReached({ ...config, simulateCap: true }), true)
   assert.equal(aiBudgetReached({ ...config, dailyBudgetCny: config.spentTodayCny }), true)
+})
+
+test('旧账号兼容内测，合并按首次解锁去重，跨本地午夜刷新额度', () => {
+  const now = new Date(2026, 11, 29).getTime()
+  const user = createAccount('user_old')
+  delete user.betaUnlocks
+  assert.deepEqual(createAdminConfig().invites, [])
+  assert.equal(betaQuotaUsedToday(user, now), 0)
+  assert.equal(isBetaReportUnlocked(user, 'a', now), false)
+  const paid = payDemoOrder(user, 'single', 'a', 690, now)
+  assert.equal(isBetaReportUnlocked(paid, 'a', now), true)
+  paid.betaUnlocks = [{ sessionId: 'b', unlockedAt: now + 1, method: 'quota' }]
+  const guest = createAccount('guest_old')
+  guest.betaUnlocks = [
+    { sessionId: 'd', unlockedAt: now + 2, method: 'quota' },
+    { sessionId: 'b', unlockedAt: now - 1, method: 'quota' },
+    { sessionId: 'c', unlockedAt: now, method: 'invite', code: 'TEST' },
+  ]
+  const merged = mergeGuest(paid, guest)
+  assert.deepEqual(merged.betaUnlocks?.map(row => row.sessionId), ['b', 'c', 'd'])
+  assert.equal(betaQuotaUsedToday(merged, now - 1), 1)
+  assert.equal(betaQuotaUsedToday(merged, now + 3), 1)
+  assert.equal(isBetaReportUnlocked(merged, 'c', now), true)
 })

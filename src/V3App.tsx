@@ -3,7 +3,6 @@ import {
   ArrowRight, CircleHelp, ClipboardList, Download, FileChartColumn,
   LockKeyhole, LogOut, Shield, Sprout, Sun, UserRound,
 } from 'lucide-react'
-import { Brand } from './ui.tsx'
 import { AnimatedPresenceSheet, CursorAura, SkeletonBlock } from './v3MotionUI.tsx'
 import {
   activePass, createAccount, dailyAccess, localDay, money, payDemoOrder, plans, quotePlan, shop,
@@ -233,7 +232,7 @@ async function makeShareCard(name = '', age = '', role = '', mbti = '', session?
   ctx.fillStyle = '#26372f'
   ctx.textBaseline = 'top'
   ctx.font = '600 34px system-ui, sans-serif'
-  ctx.fillText('随便Lab · 六项小测试', 132, 146)
+  ctx.fillText('随便 Lab · 六项小测试', 132, 146)
   ctx.font = '600 48px system-ui, sans-serif'
   ctx.fillText('不拼总分，看看每一项', 132, 286)
   ctx.font = '400 34px system-ui, sans-serif'
@@ -260,7 +259,7 @@ async function makeShareCard(name = '', age = '', role = '', mbti = '', session?
   }
   ctx.fillStyle = '#236f60'
   ctx.font = '500 25px system-ui, sans-serif'
-  ctx.fillText('随便Lab', 132, 1260)
+  ctx.fillText('随便 Lab', 132, 1260)
   return canvas.toDataURL('image/png')
 }
 
@@ -347,7 +346,7 @@ function LoginSheet({ api, close, changed }: {
   return (
     <AnimatedPresenceSheet open onClose={close} label="登录并保存记录" className="v3-login-sheet">
       <header><h2><UserRound />先保存这次记录</h2></header>
-      <p>测过的题、订单和能量豆会一起带到账号里。</p>
+      <p>{api.betaFree ? '测试记录、已解锁的报告和能量豆会一起带到账号里。' : '测过的题、订单和能量豆会一起带到账号里。'}</p>
       {mode === 'choose' ? (
         <>
           <button className="v3-primary" disabled={busy} onClick={() => login({ method: 'wechat' })}>
@@ -509,7 +508,7 @@ export function V3App() {
     if (tab === 'admin') setTab('assessment')
   }, [ready, adminSession, adminUnlocked, tab])
   useEffect(() => {
-    if (api.mode !== 'live' || !loggedIn || !ready) return
+    if (api.betaFree || api.mode !== 'live' || !loggedIn || !ready) return
     const raw = sessionStorage.getItem('suibian.v3.resumeCheckout')
     if (!raw) return
     try {
@@ -550,7 +549,7 @@ export function V3App() {
   if (!ready) return <main className="wrap v3-page"><SkeletonBlock /></main>
 
   function purchase(plan: PlanId) {
-    if (!reportSession) return
+    if (api.betaFree || !reportSession) return
     setWalletPlan(plan)
     if (!loggedIn) {
       if (api.mode === 'live') {
@@ -572,6 +571,7 @@ export function V3App() {
   }
 
   function upgradeTraining() {
+    if (api.betaFree) return
     const sessionId = api.account.assessments[0]?.id ?? ''
     const quote = quotePlan(api.account, 'weekly', sessionId, api.weeklyPriceCents, Date.now(), api.prices)
     const order = {
@@ -592,7 +592,7 @@ export function V3App() {
 
   function dismissLogin() {
     setLoginOpen(false)
-    if (!walletPlan || api.mode !== 'demo') return
+    if (api.betaFree || !walletPlan || api.mode !== 'demo') return
     const plan = walletPlan
     setWalletPlan(undefined)
     const sessionId = reportSession?.id ?? api.account.assessments[0]?.id ?? ''
@@ -608,7 +608,7 @@ export function V3App() {
   function afterLogin() {
     sync()
     setLoginOpen(false)
-    if (!walletPlan) return
+    if (api.betaFree || !walletPlan) return
     const plan = walletPlan
     setWalletPlan(undefined)
     void (async () => {
@@ -742,6 +742,10 @@ export function V3App() {
 
   function generateDemoReport() {
     const record = demoRecord()
+    if (api.mode === 'live' && api.betaFree) {
+      void completed(record)
+      return
+    }
     if (api.mode === 'demo') {
       api.setDemoAccount({ ...api.account, assessments: [record, ...api.account.assessments] })
       sync()
@@ -793,7 +797,18 @@ export function V3App() {
       <header className="topbar">
         <div className="wrap top-inner">
           <div className="identity">
-            <button aria-label="随便Lab首页" onClick={() => setTab('assessment')}><Brand /></button>
+            <button aria-label="随便 Lab 首页" onClick={() => setTab('assessment')}>
+              <span className="brand">
+                <span aria-hidden className="mark"><i /><i /><i /><i /><b /></span>
+                <span className="brand-word">
+                  <span>随便 Lab</span>
+                  <svg className="handwriting brand-underline" viewBox="0 0 120 12" aria-hidden="true">
+                    <path pathLength="1" d="M3 8 Q58 2 117 6" />
+                    <path pathLength="1" d="M76 10 Q92 8 106 9" />
+                  </svg>
+                </span>
+              </span>
+            </button>
             {adminUnlocked && <span className="admin-badge"><Shield />管理员</span>}
           </div>
           <nav aria-label="主要页面">
@@ -864,14 +879,14 @@ export function V3App() {
           <button className="v3-link" onClick={() => setShowSaved(true)}>打开以前的测试结果</button>}
         {api.account.packs.length > 0 && <ArticleShelf api={api} refresh={sync} />}
       </>}
-      {tab === 'training' && activePass(api.account, clock) && <OriginalSpeedGuide api={api} refresh={sync} />}
+      {tab === 'training' && (api.betaFree || activePass(api.account, clock)) && <OriginalSpeedGuide api={api} refresh={sync} />}
       {tab === 'report' && running && <V3SingleTaskTraining task={running} onComplete={async () => {
         try { await api.train('game'); setRunning(undefined); sync() }
         catch (error) { setMessage(error instanceof Error ? error.message : '练习没记上，请再试一次。') }
       }} />}
       {tab === 'report' && !running && reportSession && <V3ReportView api={api} session={reportSession} now={clock} tools={tools}
         restart={() => { setReportSession(undefined); setSessionId(''); setTab('assessment') }}
-        share={share} buy={purchase} start={(task: TaskId) => setRunning(task)} />}
+        sync={sync} share={share} buy={purchase} start={(task: TaskId) => setRunning(task)} />}
       {tab === 'report' && !running && !reportSession && <main className="v3 v3-report-empty">
         <h1>还没有可查看的报告</h1><p>完成一次六项小测试后，报告会出现在这里。</p>
         <button className="v3-primary" onClick={() => setTab('assessment')}>开始测试<ArrowRight /></button>
@@ -916,7 +931,11 @@ export function V3App() {
           <li>
             <h3><span>去「测试报告」看</span><span>卡点与 7 天练习表</span></h3>
             <p>先免费看小结和每题对错，找出最容易卡住的一两个场景，优先练这几处。</p>
-            <p>想细看原因和 7 天练习安排，可以解锁 AI 详解。先买单次，72 小时内还能补差价升级。</p>
+            {api.betaFree ? (
+              <p>{api.betaDailyReportLimit > 0 ? '用今日免费额度或内测邀请码' : '用内测邀请码'}解锁 AI 详解和 7 天练习安排。</p>
+            ) : (
+              <p>想细看原因和 7 天练习安排，可以解锁 AI 详解。先买单次，72 小时内还能补差价升级。</p>
+            )}
           </li>
           <li>
             <h3><span>每天玩两局「换新小训练」</span><span>（每局 2–3 分钟）</span></h3>
@@ -944,7 +963,7 @@ export function V3App() {
       {message && <p className="v3-app-message" role="status">{message}</p>}
       {shopOpen && <BeanShopModal api={api} sync={sync} close={() => setShopOpen(false)} />}
       {loginOpen && <LoginSheet api={api} close={dismissLogin} changed={afterLogin} />}
-      {checkout && <CheckoutSheet api={api} order={checkout} close={() => setCheckout(undefined)}
+      {!api.betaFree && checkout && <CheckoutSheet api={api} order={checkout} close={() => setCheckout(undefined)}
         paid={() => {
           setCheckout(undefined)
           sync()
@@ -1020,7 +1039,7 @@ function OriginalSpeedGuide({ api, refresh }: { api: ApiClient; refresh: () => v
   )
   return (
     <article className="v3-article-shelf">
-      <h2>会员干货 · 试试原速看一段</h2>
+      <h2>{!api.betaFree && '会员干货 · '}试试原速看一段</h2>
       <p>挑一小段课或文章，先用 1.0 倍看完。合上页面，用自己的话说出两个要点，再回去对一遍。</p>
       <p>如果漏了一个条件，别从头倍速重看；只回到那句话，确认它前后在讲什么，再试着复述一次。</p>
       <button className="v3-primary" disabled={done || alreadyDone} onClick={finish}>

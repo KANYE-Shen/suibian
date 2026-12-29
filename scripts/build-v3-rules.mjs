@@ -5,10 +5,10 @@ await build({
   stdin: {
     contents: `
       export {
-        activePass, completeAssessment, createAccount, dayMs, finishTraining, mergeGuest,
+        activePass, betaQuotaUsedToday, isBetaReportUnlocked, completeAssessment, createAccount, dayMs, finishTraining, mergeGuest,
         payDemoOrder, plans, quotePlan, redeem, reportTier, signIn,
       } from './src/commerce.ts'
-      export { defaultLinks, grantMembership, grantBeans, addAudit } from './src/v3AdminData.ts'
+      export { defaultLinks, grantMembership, grantBeans, addAudit, createInvites, unlockBetaSession } from './src/v3AdminData.ts'
       export { games, evaluateRecall, reviewWeek, trainingWeek } from './src/v3Training.ts'
       export { summarizeSession } from './src/v3Scoring.ts'
       export { titles, groups } from './src/v3Tasks.ts'

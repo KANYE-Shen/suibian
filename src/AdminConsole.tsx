@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Activity, Check, Copy, Plus, Save, Search, Shield, UserRound } from 'lucide-react'
 import { activePass, createAccount, money, type PlanId } from './commerce.ts'
 import type { ApiClient } from './apiClient.ts'
@@ -12,6 +12,7 @@ import {
   type AdminLesson,
   type AdminUser,
   type CuratedLink,
+  type InviteCode,
   type V3AdminConfig,
 } from './v3AdminData.ts'
 import { Heading } from './ui.tsx'
@@ -20,7 +21,7 @@ import { games, type GameId } from './v3Training.ts'
 import { groups, titles, type TaskId } from './v3Tasks.ts'
 
 const panels = [
-  '哪一步跑掉了人', '不同人群和成绩对比', '内容和题库开关', '单个用户与手动开通', '每日花费、提示词与支付',
+  '哪一步跑掉了人', '不同人群和成绩对比', '内容和题库开关', '单个用户与手动开通', '每日花费、提示词与支付', '内测邀请码',
 ]
 const taskIds = groups.flatMap(group => group.ids)
 const prices: { key: 'singleCents' | 'quarterCents' | 'yearCents'; label: string }[] = [
@@ -124,7 +125,7 @@ const adminStyles = `
   }
 `
 
-function AdminSandbox({ actions }: { actions: AdminSandboxActions }) {
+function AdminSandbox({ actions, betaFree }: { actions: AdminSandboxActions; betaFree: boolean }) {
   const [base, setBase] = useState(actions.apiBase)
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
@@ -149,9 +150,13 @@ function AdminSandbox({ actions }: { actions: AdminSandboxActions }) {
       <h2 id="sandbox-title">测试与演示沙盒（仅管理员可见）</h2>
       <div className="v3-sandbox-actions">
         <button onClick={actions.onGenerateReport}>生成 15 选 6 记录并打开报告</button>
-        <button disabled={!local} onClick={() => actions.onSwitchIdentity('visitor')}>未付费新访客</button>
-        <button disabled={!local} onClick={() => actions.onSwitchIdentity('single')}>已付 3 元 · 看补差价</button>
-        <button disabled={!local} onClick={() => actions.onSwitchIdentity('weekly')}>已开周卡</button>
+        <button disabled={!local} onClick={() => actions.onSwitchIdentity('visitor')}>
+          {betaFree ? '新访客' : '未付费新访客'}
+        </button>
+        {!betaFree && <>
+          <button disabled={!local} onClick={() => actions.onSwitchIdentity('single')}>已付 3 元 · 看补差价</button>
+          <button disabled={!local} onClick={() => actions.onSwitchIdentity('weekly')}>已开周卡</button>
+        </>}
         <button disabled={!local} onClick={actions.onGiveBeans}>送 500 颗能量豆</button>
         <button onClick={actions.onExitAdmin}>退出管理模式</button>
       </div>
@@ -171,6 +176,118 @@ function AdminSandbox({ actions }: { actions: AdminSandboxActions }) {
         {busy && <SkeletonBlock lines={2} />}
         {status && <p role="status">{status}</p>}
       </form>
+    </section>
+  )
+}
+
+function InviteManager({ api, invites, onChange }: {
+  api: ApiClient
+  invites: InviteCode[]
+  onChange: (config: V3AdminConfig) => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (api.mode !== 'live') return
+    let active = true
+    setBusy(true)
+    api.refreshAdmin().then(config => {
+      if (active) onChange(config)
+    }).catch(reason => {
+      if (active) setError(reason instanceof Error ? reason.message : '使用记录没能更新，请重试。')
+    }).finally(() => {
+      if (active) setBusy(false)
+    })
+    return () => { active = false }
+  }, [api, onChange])
+
+  async function run(action: () => Promise<string>) {
+    setBusy(true)
+    setMessage('')
+    setError('')
+    try {
+      setMessage(await action())
+      onChange(api.adminConfig)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '操作没成功，请重试。')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function generate(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const data = new FormData(form)
+    const count = Number(data.get('count'))
+    void run(async () => {
+      await api.createAdminInvites({
+        count, maxUses: Number(data.get('maxUses')),
+        note: String(data.get('note')), code: String(data.get('code')).trim(),
+      })
+      form.reset()
+      return `已生成 ${count} 个邀请码。`
+    })
+  }
+
+  async function copy(code: string) {
+    setError('')
+    setMessage('')
+    try {
+      await navigator.clipboard.writeText(code)
+      setMessage(`已复制 ${code}`)
+    } catch {
+      setError(`请手动复制邀请码：${code}`)
+    }
+  }
+
+  return (
+    <section className="v3-admin-panel v3-invites border-trace">
+      <div className="v3-invite-row">
+        <h2>内测邀请码管理</h2>
+        {api.mode === 'live' && <button disabled={busy} onClick={() => run(async () => {
+          await api.refreshAdmin()
+          return '使用记录已更新。'
+        })}>刷新使用记录</button>}
+      </div>
+      <form className="v3-invite-form" onSubmit={generate}>
+        <label>备注<input name="note" maxLength={100} placeholder="备注，如：小红书首批发码" /></label>
+        <label>自定义邀请码<input name="code" maxLength={32} placeholder="自定义邀请码，留空自动生成" /></label>
+        <label>可用次数<input name="maxUses" type="number" min={1} max={10000} defaultValue={10} required /></label>
+        <label>生成数量<input name="count" type="number" min={1} max={50} defaultValue={1} required /></label>
+        <button className="v3-primary" disabled={busy}><Plus />生成邀请码</button>
+      </form>
+      {message && <p role="status">{message}</p>}
+      {error && <p role="alert">{error}</p>}
+      {!invites.length && <p className="v3-admin-note">还没有生成邀请码。</p>}
+      {invites.map(item => {
+        const status = item.revoked ? '已作废' : item.usedCount >= item.maxUses ? '已用完' : '有效'
+        return (
+          <article key={item.code} className="v3-invite-entry">
+            <div className="v3-invite-row">
+              <strong>{item.code}</strong>
+              <span className="v3-badge" data-valid={status === '有效'}>{status}</span>
+              <span>已用 {item.usedCount} / {item.maxUses} 次</span>
+              <button className="v3-link" onClick={() => copy(item.code)}><Copy />复制</button>
+              <button disabled={busy || item.revoked} onClick={() => run(async () => {
+                await api.revokeAdminInvite(item.code)
+                return `邀请码 ${item.code} 已作废。`
+              })}>作废</button>
+            </div>
+            {item.note && <p>{item.note}</p>}
+            <details>
+              <summary>使用者（{item.usages.length}）</summary>
+              {item.usages.map((usage, index) => (
+                <p key={index}>
+                  {usage.accountName}（{usage.accountId}） · {new Date(usage.usedAt).toLocaleString('zh-CN')}
+                </p>
+              ))}
+            </details>
+          </article>
+        )
+      })}
     </section>
   )
 }
@@ -363,29 +480,38 @@ function AdminPanels({ api, sync, sandbox }: AdminProps) {
         }}><Shield/>退出管理后台</button>}
         <div className="v3-admin-summary"><b>{config.funnel.visits.toLocaleString('zh-CN')}</b><span>{api.mode === 'live' ? '账号' : '样例用户'}</span><b>{api.account.assessments.length}</b><span>{api.mode === 'live' ? '当前账号测试' : '本机测试记录'}</span></div>
       </header>
-      {sandbox && <AdminSandbox actions={sandbox} />}
+      {sandbox && <AdminSandbox actions={sandbox} betaFree={api.betaFree} />}
       <nav className="v3-admin-tabs" aria-label="管理后台面板">
         {panels.map((name, index) => <button key={name} aria-current={panel === index ? 'page' : undefined} onClick={() => setPanel(index)}>{name}</button>)}
       </nav>
       {notice && <p className="v3-admin-notice" role="status">{notice}</p>}
 
       {panel === 0 && <section className="v3-admin-panel border-trace">
-        <h2>转化漏斗与套餐价格</h2>
+        <h2>{api.betaFree ? '转化漏斗' : '转化漏斗与套餐价格'}</h2>
         <p className="v3-admin-note">{api.mode === 'live' ? '统计来自服务器保存的账号、订单和训练记录。' : '以下数字是样例统计，用于检查页面展示。'}</p>
         <div className="v3-funnel">
           {[
             ['进站', config.funnel.visits], ['做完 6 道题', config.funnel.completed], ['报告停留超过 15 秒', config.funnel.reportStay],
-            ['点单次报告', config.funnel.singleClicks], ['点周卡', config.funnel.weeklyClicks], ['付款成功', config.funnel.paid], ['单次补差升级', config.funnel.upgraded],
+            ...(api.betaFree ? [] : [
+              ['点单次报告', config.funnel.singleClicks], ['点周卡', config.funnel.weeklyClicks],
+              ['付款成功', config.funnel.paid], ['单次补差升级', config.funnel.upgraded],
+            ]),
           ].map(([label, count]) => <div className="v3-funnel-row" key={label}>
             <span>{label}</span><i><b style={{ width: `${Math.max(4, Number(count) / config.funnel.visits * 100)}%` }} /></i><strong>{Number(count).toLocaleString('zh-CN')}</strong>
           </div>)}
         </div>
-        <div className="v3-admin-prices">
-          {prices.map(price => <label key={price.key}>{price.label}（分）<input type="number" min="0" step="10" value={config.prices[price.key]} onChange={event => commit(adminPrice(config, price.key, Number(event.target.value)))}/></label>)}
-          <label>周卡（7 天）<select value={config.prices.weeklyCents} onChange={event => commit(adminPrice(config, 'weeklyCents', Number(event.target.value)))}><option value={690}>¥6.9</option><option value={990}>¥9.9</option></select></label>
-        </div>
-        <button className="v3-primary" onClick={() => { api.setAdminPrices(config.prices); commit(config, '价格已保存并立即生效') }}><Save />保存并立即生效</button>
-        <p className="v3-admin-note">单次报告按实际付款金额抵扣；周卡调价后，补差价会随新周价重算。</p>
+        {api.betaFree ? (
+          <p className="v3-admin-notice">当前为免费内测模式（BETA_FREE=true），前端已隐藏全部价格与支付入口</p>
+        ) : (
+          <>
+            <div className="v3-admin-prices">
+              {prices.map(price => <label key={price.key}>{price.label}（分）<input type="number" min="0" step="10" value={config.prices[price.key]} onChange={event => commit(adminPrice(config, price.key, Number(event.target.value)))}/></label>)}
+              <label>周卡（7 天）<select value={config.prices.weeklyCents} onChange={event => commit(adminPrice(config, 'weeklyCents', Number(event.target.value)))}><option value={690}>¥6.9</option><option value={990}>¥9.9</option></select></label>
+            </div>
+            <button className="v3-primary" onClick={() => { api.setAdminPrices(config.prices); commit(config, '价格已保存并立即生效') }}><Save />保存并立即生效</button>
+            <p className="v3-admin-note">单次报告按实际付款金额抵扣；周卡调价后，补差价会随新周价重算。</p>
+          </>
+        )}
       </section>}
 
       {panel === 1 && <section className="v3-admin-panel border-trace">
@@ -398,7 +524,12 @@ function AdminPanels({ api, sync, sandbox }: AdminProps) {
         <div className="v3-cohort-list">
           {config.cohorts.map(item => <article className="border-trace" key={item.name}><b>{item.name}</b><strong>{item.count}</strong><p>{item.note}</p></article>)}
         </div>
-        <div className="v3-insight-list"><p>单次用户可在付款后 72 小时内补差；周卡用户可把已付金额计入季卡或年卡。</p><p>先展示免费结果，再让用户决定是否继续查看付费内容。</p></div>
+        {!api.betaFree && (
+          <div className="v3-insight-list">
+            <p>单次用户可在付款后 72 小时内补差；周卡用户可把已付金额计入季卡或年卡。</p>
+            <p>先展示免费结果，再让用户决定是否继续查看付费内容。</p>
+          </div>
+        )}
         <button className="v3-secondary" onClick={copyPost}><Copy />一键复制小红书科普帖文案</button>
       </section>}
 
@@ -499,11 +630,14 @@ function AdminPanels({ api, sync, sandbox }: AdminProps) {
         <p className="v3-admin-note">{config.simulateCap || config.spentTodayCny >= config.dailyBudgetCny ? '达到上限时停止新的 AI 请求，改用本机已有内容。' : `离每日上限还剩 ¥${Math.max(0, config.dailyBudgetCny - config.spentTodayCny).toFixed(2)}。`}</p>
         <h3>四套系统提示词</h3>
         {Object.entries(config.prompts).map(([key, prompt], index) => <label className="v3-admin-prompt" key={key}>{[
-          `${money(config.prices.singleCents)} 单次报告`, `${money(config.prices.weeklyCents)} 报告和 7 天计划`, '原速看干货 20 秒抓漏', '每周练习折线小结',
+          api.betaFree ? '单次报告' : `${money(config.prices.singleCents)} 单次报告`,
+          api.betaFree ? '报告和 7 天计划' : `${money(config.prices.weeklyCents)} 报告和 7 天计划`,
+          '原速看干货 20 秒抓漏', '每周练习折线小结',
         ][index]}<textarea rows={4} value={prompt} onChange={event => commit({ ...config, prompts: { ...config.prompts, [key]: event.target.value } })}/></label>)}
         <div className="v3-gateway-list">{Object.values(config.gateways).map(gateway => <article className="border-trace" key={gateway.name}><Activity/><div><b>{gateway.name}</b><span>{gateway.enabled ? '已配置' : '尚未接入'}</span><small>{gateway.note}</small></div></article>)}</div>
         <p className="v3-admin-note">支付通道状态只显示配置进度；真实收款仍由服务端确认。</p>
       </section>}
+      {panel === 5 && <InviteManager api={api} invites={config.invites ?? []} onChange={setConfig} />}
       <footer className="v3-admin-footer"><span><Check/>{api.mode === 'live' ? '设置保存在服务器' : '设置保存在本机'}</span><span>{config.audit.length} 条手动操作记录</span></footer>
     </>
   )

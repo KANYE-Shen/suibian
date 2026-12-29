@@ -24,6 +24,7 @@ function createAccount(id = newId("guest"), name) {
     id,
     name,
     assessments: [],
+    betaUnlocks: [],
     orders: [],
     logs: [],
     study: [],
@@ -41,8 +42,14 @@ function mergeGuest(user, guest) {
   function combine(a, b) {
     return [...new Map([...b, ...a].map((row) => [row.id, row])).values()];
   }
+  const unlocks = /* @__PURE__ */ new Map();
+  for (const row of [...user.betaUnlocks ?? [], ...guest.betaUnlocks ?? []]) {
+    const previous = unlocks.get(row.sessionId);
+    if (!previous || row.unlockedAt < previous.unlockedAt) unlocks.set(row.sessionId, row);
+  }
   return {
     ...user,
+    betaUnlocks: [...unlocks.values()].sort((a, b) => a.unlockedAt - b.unlockedAt),
     assessments: combine(user.assessments, guest.assessments).sort((a, b) => b.completedAt - a.completedAt),
     orders: combine(user.orders, guest.orders).sort((a, b) => a.paidAt - b.paidAt),
     logs: combine(user.logs, guest.logs).sort((a, b) => a.at - b.at),
@@ -114,6 +121,13 @@ function payDemoOrder(user, planId, sessionId, weeklyPriceCents, now = Date.now(
 function localDay(at) {
   const d = new Date(at);
   return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / dayMs;
+}
+function isBetaReportUnlocked(user, sessionId, now = Date.now()) {
+  return Boolean(user.betaUnlocks?.some((row) => row.sessionId === sessionId)) || reportTier(user, sessionId, now) !== "free";
+}
+function betaQuotaUsedToday(user, now = Date.now()) {
+  const today = localDay(now);
+  return (user.betaUnlocks ?? []).filter((row) => row.method === "quota" && localDay(row.unlockedAt) === today).length;
 }
 function log(user, kind, beans, at, item) {
   return {
@@ -369,6 +383,68 @@ var defaultLinks = [
     clicks: 0
   }
 ];
+function inviteError(message, status = 400) {
+  throw Object.assign(new Error(message), { status });
+}
+function randomInviteCode() {
+  const alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const bytes = crypto.getRandomValues(new Uint8Array(6));
+  return "SB" + Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join("");
+}
+function createInvites(invites, input, now) {
+  const { count = 1, maxUses = 10, note = "", code = "" } = input;
+  if (!Number.isInteger(count) || count < 1 || count > 50) inviteError("生成数量应为 1 到 50 的整数。");
+  if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 1e4) inviteError("可用次数应为 1 到 10000 的整数。");
+  if (typeof note !== "string" || note.length > 100) inviteError("备注不能超过 100 个字。");
+  if (typeof code !== "string") inviteError("请填写有效的邀请码。");
+  const custom = code.trim().toUpperCase();
+  if (custom && count !== 1) inviteError("自定义邀请码时只能生成一个。");
+  if (custom && !/^[A-Z0-9-]{4,32}$/.test(custom)) inviteError("邀请码为 4 到 32 位，只能使用英文字母、数字和短横线。");
+  if (custom && Object.hasOwn(invites, custom)) inviteError("这个邀请码已存在。", 409);
+  const created = [];
+  for (let i = 0; i < count; i++) {
+    let key = custom || randomInviteCode();
+    while (Object.hasOwn(invites, key)) key = randomInviteCode();
+    invites[key] = {
+      code: key,
+      note: note.trim(),
+      maxUses,
+      usedCount: 0,
+      revoked: false,
+      createdAt: now,
+      usages: []
+    };
+    created.push(key);
+  }
+  return created;
+}
+function unlockBetaSession(account, invites, sessionId, limit, now, code) {
+  if (!account.assessments.some((row) => row.id === sessionId)) inviteError("没有找到这次测试记录。", 404);
+  account.betaUnlocks ??= [];
+  if (isBetaReportUnlocked(account, sessionId, now)) return;
+  if (code !== void 0) {
+    if (typeof code !== "string" || !code.trim() || code.length > 40) inviteError("请输入内测邀请码。");
+    const cleanCode = code.trim().toUpperCase();
+    const invite = invites[cleanCode];
+    if (!invite) inviteError("邀请码不存在，请核对后再试。", 404);
+    if (invite.revoked) inviteError("这个邀请码已作废。", 403);
+    if (invite.usedCount >= invite.maxUses) inviteError("这个邀请码的使用次数已达上限。", 403);
+    invite.usedCount++;
+    invite.usages.push({
+      accountId: account.id,
+      accountName: account.name || "访客 " + account.id.slice(-6),
+      sessionId,
+      usedAt: now
+    });
+    account.betaUnlocks.push({ sessionId, unlockedAt: now, method: "invite", code: cleanCode });
+    return;
+  }
+  if (limit <= 0) inviteError("当前内测报告仅限邀请码解锁，请输入邀请码。", 429);
+  if (betaQuotaUsedToday(account, now) >= limit) {
+    inviteError("今天的免费报告解锁额度已用完，可输入邀请码解锁或明天再来。", 429);
+  }
+  account.betaUnlocks.push({ sessionId, unlockedAt: now, method: "quota" });
+}
 function grantMembership(config, user, planId, at = Date.now()) {
   const duration = planId === "weekly" ? 7 : planId === "quarterly" ? 90 : 365;
   const current = activePass(user, at);
@@ -560,8 +636,10 @@ ${taskComparison(rows)}`,
 export {
   activePass,
   addAudit,
+  betaQuotaUsedToday,
   completeAssessment,
   createAccount,
+  createInvites,
   dayMs,
   defaultLinks,
   evaluateRecall,
@@ -571,6 +649,7 @@ export {
   grantBeans,
   grantMembership,
   groups,
+  isBetaReportUnlocked,
   mergeGuest,
   payDemoOrder,
   plans,
@@ -581,5 +660,6 @@ export {
   signIn,
   summarizeSession,
   titles,
-  trainingWeek
+  trainingWeek,
+  unlockBetaSession
 };

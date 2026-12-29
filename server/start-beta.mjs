@@ -34,7 +34,7 @@ async function findProxy(env) {
 const readModelSettings = await loadServerEnv()
 const env = process.env
 env.PUBLIC_BETA ||= 'true'
-env.BETA_SKIP_PAYWALL ||= 'true'
+env.BETA_FREE ??= 'true'
 env.TRUST_PROXY ||= 'true'
 env.PORT ||= '8787'
 env.OPENAI_MODEL ||= 'gpt-6.3-astra'
@@ -85,7 +85,7 @@ if (serverOnly) {
   let prev = {}
   try { prev = JSON.parse(readFileSync(statusPath, 'utf8')) } catch {}
   status(prev.url || null, { startedAt: prev.startedAt || startedAt, reloadedAt: startedAt })
-  console.log(`随便Lab · 热重载后端成功：${local}，模型：${env.OPENAI_MODEL}，沿用隧道：${prev.url || '无'}`)
+  console.log(`随便 Lab · 热重载后端成功：${local}，模型：${env.OPENAI_MODEL}，沿用隧道：${prev.url || '无'}`)
   process.on('SIGINT', () => { server.close(); server.closeAllConnections() })
   process.on('SIGTERM', () => { server.close(); server.closeAllConnections() })
 } else {
@@ -111,7 +111,7 @@ if (serverOnly) {
         if (!url || stopping || published === url) return
         published = url
         status(url)
-        console.log(`\n随便Lab · 公网内测地址\n${url}\n按 Ctrl+C 停止服务。\n`)
+        console.log(`\n随便 Lab · 公网内测地址\n${url}\n按 Ctrl+C 停止服务。\n`)
       })
     }
     tunnel.on('error', error => console.error('无法启动公网通道：', error.message))

@@ -41,7 +41,7 @@ function emptyStore(cap) {
     lessons: [], prompts: { ...prompts }, dailyBudgetCny: cap, simulateCap: false, revision: 0,
   }
   return {
-    users: {}, guests: {}, sessions: {}, registrations: [], orders: {}, config, audit: [],
+    users: {}, guests: {}, sessions: {}, registrations: [], orders: {}, invites: {}, config, audit: [],
     ai: { date: '', calls: 0, spentCents: 0 },
   }
 }
@@ -59,6 +59,7 @@ export function createStore(file, cap) {
           if (error.code !== 'ENOENT') throw error
           current = emptyStore(cap)
         }
+        current.invites ??= {}
       }
       if (!write) return change(current)
       const draft = structuredClone(current)
@@ -109,7 +110,11 @@ function adminUser(record, now) {
   }
 }
 
-export function adminState(db, status, now, limit) {
+export function listInvites(db) {
+  return Object.values(db.invites ?? {}).sort((a, b) => b.createdAt - a.createdAt)
+}
+
+export function adminState(db, status, now, limit, extra = {}) {
   const accounts = Object.values(db.users)
   const users = accounts.map(record => adminUser(record, now)).sort((a, b) => b.lastActive - a.lastActive)
   const orders = Object.values(db.orders)
@@ -133,7 +138,7 @@ export function adminState(db, status, now, limit) {
   ].map(([name, count, note]) => ({ name, count, note }))
   const gateway = (name, channel) => ({ name, enabled: channel.configured, note: channel.note })
   return {
-    ...db.config, users, audit: db.audit, funnel, cohorts,
+    ...db.config, ...extra, users, audit: db.audit, funnel, cohorts, invites: listInvites(db),
     callsToday: usage.calls, spentTodayCny: usage.spentCents / 100,
     dailyBudgetCny: Math.min(db.config.dailyBudgetCny, limit),
     revenueCents: paid.reduce((sum, order) => sum + (order.mode === 'mock' ? 0 : order.amountCents), 0),
