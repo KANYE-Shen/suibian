@@ -2,11 +2,12 @@ import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { get } from 'node:http'
 import { once } from 'node:events'
-import { createCipheriv, generateKeyPairSync, sign, verify } from 'node:crypto'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createCipheriv, generateKeyPairSync, randomUUID, sign, verify } from 'node:crypto'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { app } from '../server/server.mjs'
+import { createStore } from '../server/v3Store.mjs'
 import {
   buildWechatV3AuthHeader, decryptWechatV3Resource, getPaymentStatus,
   signPayjs, signXunhupay, verifyPayjsWebhook, verifyXunhupayWebhook,
@@ -61,7 +62,7 @@ async function start(t: TestContext, options: Record<string, unknown> = {}, env 
     assert.equal(res.status, expected, path + '：' + (data.message ?? res.status))
     return data
   }
-  return { base, cookies, call, dataFile }
+  return { base, cookies, call, dataFile, server }
 }
 
 test('同一入口提供健康检查、跨站预检和有保护的访客凭据，旧入口仍按原规则检查', async t => {
@@ -162,7 +163,10 @@ test('登录只转一次访客记录、实付订单、待付订单和豆子，�
   await call('logout', {})
   await call('auth/register', { ...login, username: '小林' })
   await call('logout', {})
-  await call('auth/register', { ...login, username: '小陆' }, 429)
+  const blocked = await call('auth/register', { ...login, username: '小陆' }, 429)
+  assert.equal(blocked.code, 'RATE_LIMITED')
+  assert.equal(blocked.dimension, 'ip')
+  assert.ok(blocked.retryAfterSec > 0 && blocked.retryAfterSec <= 86400)
 })
 
 test('后台验证身份、修改公开配置、上下架内容、手动开通、补豆和封禁都以服务器为准', async t => {
@@ -348,7 +352,7 @@ test('免费内测用已保存的六项记录生成周报，补齐任务编号�
     }
     return Response.json({ choices: [{ message: { content: JSON.stringify(report) } }] })
   }
-  const { call } = await start(t, { request }, { BETA_FREE: 'false', BETA_SKIP_PAYWALL: 'true', OPENAI_API_KEY: '测试' })
+  const { call } = await start(t, { request }, { BETA_FREE: 'false', BETA_SKIP_PAYWALL: 'true', OPENAI_API_KEY: '测试', RATE_LIMIT_AI_IP_MAX: '1' })
   assert.equal((await call('health')).betaSkipPaywall, true)
   const { account } = await call('session')
   assert.equal(account.orders[0].id, 'order_beta_free')
@@ -600,4 +604,140 @@ test('删除申请只接受已登录账号，重复提交不重复登记，清�
   assert.equal(db.users[account.id].deletionRequestedAt, request.requestedAt)
   assert.equal(db.audit.filter((row: { action: string }) => row.action === '申请删除账号').length, 1)
   assert.notEqual((await call('session')).account.id, account.id)
+})
+
+
+test('管理后台拒绝默认值、弱密码和与用户名相同的密码，强密码可登录', async t => {
+  for (const password of ['', 'admin', '12345678', '请换成至少16位的独立密码', 'abcdefghijkl', '管理员账号测试一号']) {
+    const { call } = await start(t, {}, { ADMIN_USERNAME: '管理员账号测试一号', ADMIN_PASSWORD: password })
+    assert.equal((await call('admin/login', manager, 403)).code, 'ADMIN_WEAK_PASSWORD')
+  }
+  const password = 'Lab#' + randomUUID()
+  const { call } = await start(t, {}, { ADMIN_PASSWORD: password })
+  const registered = await call('auth/register', login)
+  await call('admin/login', { ...manager, password })
+  assert.doesNotMatch(JSON.stringify([registered, await call('admin/state')]), /password|练习记录密码123/i)
+})
+
+test('登录按规范化账号和网络分别限流，窗口到期后可以重试', async t => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const { base, call } = await start(t, {}, { RATE_LIMIT_LOGIN_ACCOUNT_MAX: '1', RATE_LIMIT_LOGIN_IP_MAX: '2' })
+  await call('auth/login', { ...login, username: 'Alice' }, 401)
+  const res = await fetch(base + 'auth/login', { method: 'POST', body: JSON.stringify({ ...login, username: ' alice ' }) })
+  assert.equal(res.status, 429)
+  const error = await res.json()
+  assert.equal(error.code, 'RATE_LIMITED')
+  assert.equal(error.dimension, 'account')
+  assert.match(error.message, /当前账号/)
+  assert.equal(error.retryAfterSec, 900)
+  assert.equal(res.headers.get('retry-after'), '900')
+  await call('admin/login', manager)
+  const blocked = await call('auth/login', login, 429)
+  assert.equal(blocked.dimension, 'ip')
+  assert.match(blocked.message, /当前网络/)
+  now += 900_000
+  await call('auth/login', login, 401)
+})
+
+test('未缓存报告按账号和网络限流，解锁使用独立窗口', async t => {
+  for (const dimension of ['account', 'ip']) {
+    const { call } = await start(t, {}, {
+      ['RATE_LIMIT_AI_' + dimension.toUpperCase() + '_MAX']: '1',
+      RATE_LIMIT_UNLOCK_ACCOUNT_MAX: '1', OPENAI_API_KEY: '',
+    })
+    await call('assessments', { session })
+    const input = { sessionId: session.id }
+    await call('beta/unlock', input)
+    assert.equal((await call('beta/unlock', input, 429)).dimension, 'account')
+    await call('reports', input)
+    for (const path of ['ai/analyze', 'reports', 'ai/weekly-review', 'ai/endurance-check']) {
+      const error = await call(path, { ...input, days: [], keywords: [], keyConditions: [] }, 429)
+      assert.equal(error.code, 'RATE_LIMITED')
+      assert.equal(error.dimension, dimension)
+    }
+  }
+})
+
+test('可信反代取首个协议和主机，按来源设置访客凭据', async t => {
+  const { base } = await start(t, {}, { TRUST_PROXY: 'true' })
+  for (const [source, sameSite] of [['https://suibian.fun', 'Lax'], [origin, 'None']]) {
+    const req = get(base + 'session', { headers: {
+      Host: 'suibian.fun', Origin: source, 'X-Forwarded-Proto': 'HTTPS, http',
+      'X-Forwarded-Host': 'suibian.fun:443, localhost',
+    } })
+    const [res] = await once(req, 'response')
+    res.resume()
+    assert.equal(res.statusCode, 200)
+    const cookie = res.headers['set-cookie'][0]
+    assert.match(cookie, /Path=\/; HttpOnly/)
+    assert.match(cookie, /; Secure/)
+    assert.ok(cookie.includes('SameSite=' + sameSite))
+  }
+  for (const [path, input, name] of [
+    ['auth/register', login, 'suibian_user_token'], ['admin/login', manager, 'suibian_admin_token'],
+  ] as const) {
+    const response = await fetch(base + path, {
+      method: 'POST', body: JSON.stringify(input),
+      headers: { Origin: 'https://suibian.fun', 'X-Forwarded-Host': 'suibian.fun:443, localhost', 'X-Forwarded-Proto': 'https' },
+    })
+    assert.equal(response.status, 200)
+    const cookies = response.headers.getSetCookie()
+    assert.ok(cookies.some(cookie => cookie.startsWith(name + '=')))
+    for (const cookie of cookies) assert.match(cookie, /Path=\/; HttpOnly; SameSite=Lax; .*; Secure/)
+    await response.json()
+  }
+  const direct = await start(t, {}, { TRUST_PROXY: 'false' })
+  const response = await fetch(direct.base + 'session', { headers: { Origin: origin, 'X-Forwarded-Proto': 'https' } })
+  assert.match(response.headers.get('set-cookie')!, /SameSite=Lax/)
+  assert.doesNotMatch(response.headers.get('set-cookie')!, /; Secure/)
+  await response.json()
+})
+
+test('没有新请求时定时器仍会备份上次成功写入的数据', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'suibian-idle-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.now() })
+  const store = createStore(join(dir, 'store.json'), 50, { V3_BACKUP_CHECK_MS: '3600000' })
+  t.after(() => store.close())
+  await store(db => { db.config.revision = 42 })
+  t.mock.timers.tick(3600_000)
+  await store(() => {}, false)
+  const backups = join(dir, 'backups')
+  const snapshots = (await readdir(backups)).filter(name => name.startsWith('v3-store-hourly-')).sort()
+  assert.equal(snapshots.length, 2)
+  assert.equal(JSON.parse(await readFile(join(backups, snapshots[1]), 'utf8')).config.revision, 42)
+})
+
+test('小时和每日备份分别轮换，主文件损坏或丢失时跳过无效快照恢复账号和测试', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'suibian-backups-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const env = { V3_BACKUP_DIR: dir }
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const { call, dataFile, server } = await start(t, {}, env)
+  const { account } = await call('auth/register', login)
+  await call('assessments', { session })
+  for (let i = 0; i < 35; i++) {
+    now += i < 26 ? 3600_000 : 86400_000
+    await call('check-in', {})
+  }
+  server.close()
+  const names = await readdir(dir)
+  assert.equal(names.filter(name => /^v3-store-hourly-\d{8}-\d{2}\.json$/.test(name)).length, 24)
+  assert.equal(names.filter(name => /^v3-store-daily-\d{8}\.json$/.test(name)).length, 7)
+  await writeFile(join(dir, 'v3-store-hourly-20990101-00.json'), '{}')
+  await writeFile(dataFile, '{broken')
+  for (const missing of [false, true]) {
+    if (missing) await rm(dataFile)
+    const restarted = await start(t, { dataFile }, env)
+    const saved = (await restarted.call('auth/login', login)).account
+    assert.equal(saved.id, account.id)
+    assert.equal(saved.assessments[0].id, session.id)
+    restarted.server.close()
+  }
+  const files = await readdir(join(dataFile, '..'))
+  const bad = files.find(name => /^store.json\.corrupt-\d+\.bak$/.test(name))
+  assert.ok(bad)
+  assert.equal(await readFile(join(dataFile, '..', bad), 'utf8'), '{broken')
 })

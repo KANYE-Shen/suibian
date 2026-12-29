@@ -18,7 +18,7 @@ export function app({html,apiKey,model,request,v3={}}){
   }
   const publicBeta = v3Env.PUBLIC_BETA === 'true'
   const v3Handler=createV3Handler({...v3,env:v3Env,request:v3.request??request??fetch})
-  return createServer(async(req,res)=>{
+  const server = createServer(async(req,res)=>{
     res.setHeader('Cache-Control','no-store')
     res.setHeader('X-Content-Type-Options','nosniff')
     res.setHeader('X-Frame-Options','DENY')
@@ -27,26 +27,6 @@ export function app({html,apiKey,model,request,v3={}}){
       res.end(JSON.stringify(body))
     }
     if(req.url?.startsWith('/api/v3/')){
-      const originHeader=req.headers.origin
-      const configured=(v3Env.CORS_ORIGINS||'').split(',').map(value=>value.trim()).filter(Boolean)
-      const allowed=configured.length?configured.includes(originHeader):[
-        'https://kanye-shen.github.io','http://localhost','http://127.0.0.1','http://[::1]',
-      ].some(value=>originHeader===value||originHeader?.startsWith(value+':'))
-      const sameHost = publicBeta && URL.canParse(originHeader) && new URL(originHeader).host === req.headers.host
-      if(originHeader&&!allowed&&!sameHost)return reply(403,{message:'这个网页地址不在允许列表里。'})
-      if(originHeader){
-        res.setHeader('Access-Control-Allow-Origin',originHeader)
-        res.setHeader('Access-Control-Allow-Credentials','true')
-        res.setHeader('Vary','Origin')
-      }
-      if(req.method==='OPTIONS'){
-        res.writeHead(204,{
-          'Access-Control-Allow-Methods':'GET, POST, PUT, OPTIONS',
-          'Access-Control-Allow-Headers':'Content-Type, X-Guest-Id, Authorization',
-          'Access-Control-Max-Age':'600',
-        })
-        return res.end()
-      }
       return v3Handler(req,res)
     }
     if (publicBeta && (req.method === 'GET' || req.method === 'HEAD')) {
@@ -108,6 +88,8 @@ export function app({html,apiKey,model,request,v3={}}){
       reply(error==='busy'?429:502,{error})
     }finally{inFlight--}
   })
+  server.once('close', v3Handler.close)
+  return server
 }
 
 async function promptForKey(){

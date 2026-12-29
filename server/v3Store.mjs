@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
+import { atomicWrite, createRotation, loadStore, validateStoreData } from './backup.mjs'
 import {
   activePass, addAudit, completeAssessment, dayMs, defaultLinks, finishTraining, games,
   grantBeans, grantMembership, groups, summarizeSession, titles,
 } from './v3Rules.mjs'
 import { prompts } from './prompts.mjs'
+
+export { validateStoreData }
 
 export function check(condition, message = '请检查填写的内容。', status = 400) {
   if (!condition) throw Object.assign(new Error(message), { status })
@@ -47,38 +49,51 @@ function emptyStore(cap) {
 }
 
 // 写操作串行执行。只有替换成功才更新内存，失败后下一笔仍从上一次成功的版本开始。
-export function createStore(file, cap) {
+export function createStore(file, cap, env = process.env) {
+  const dir = env.V3_BACKUP_DIR || join(dirname(file), 'backups')
+  const rotate = createRotation(dir)
+  const interval = Number(env.V3_BACKUP_CHECK_MS)
+  const period = Number.isSafeInteger(interval) && interval > 0 && interval <= 2147483647 ? interval : 3600_000
   let current
+  let timer
   let queue = Promise.resolve()
-  return function transact(change, write = true) {
-    const task = queue.then(async () => {
+
+  function enqueue(run) {
+    const task = queue.then(run)
+    queue = task.catch(() => {})
+    return task
+  }
+
+  async function backup(force = false) {
+    try {
+      await rotate(current, force)
+    } catch (error) {
+      // 主文件已经提交，不能让调用方因备份失败重复提交订单。
+      console.error('[随便 Lab][ERROR] 备份失败，请检查备份目录和磁盘空间。', error.code)
+    }
+  }
+
+  function transact(change, write = true) {
+    return enqueue(async () => {
       if (!current) {
-        try {
-          current = JSON.parse(await readFile(file, 'utf8'))
-        } catch (error) {
-          if (error.code !== 'ENOENT') throw error
-          current = emptyStore(cap)
-        }
+        current = await loadStore(file, dir, () => emptyStore(cap))
         current.invites ??= {}
+        await backup()
+        timer = setInterval(() => enqueue(() => backup(true)), period)
+        timer.unref()
       }
       if (!write) return change(current)
       const draft = structuredClone(current)
       const result = change(draft)
-      await mkdir(dirname(file), { recursive: true })
-      const temp = file + '.' + randomUUID() + '.tmp'
-      try {
-        await writeFile(temp, JSON.stringify(draft), { mode: 0o600, flag: 'wx' })
-        await rename(temp, file)
-      } catch (error) {
-        await unlink(temp).catch(() => {})
-        throw error
-      }
+      if (!validateStoreData(draft)) throw new Error('数据格式不正确，已取消保存。')
+      await atomicWrite(file, JSON.stringify(draft))
       current = draft
+      await backup()
       return result
     })
-    queue = task.catch(() => {})
-    return task
   }
+  transact.close = () => clearInterval(timer)
+  return transact
 }
 
 export function dailyUsage(db, now) {

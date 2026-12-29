@@ -16,27 +16,27 @@
   5. 设置 `BETA_FREE=false` 时完整恢复原有付费墙、价格展示、补差价升级与收银台行为，历史订单与测试数据 100% 兼容。
 - **验证结果**：`npm run build` 与 `npm test`（105/105 测试）全部通过。
 
-### ✅ 阶段二：合规页面与文案（已完成）
+### ✅ 阶段二：合规页面与文案（已完成 · Commit `94004d6`）
 - **核心改动**：
-  1. 新增 [src/V3LegalPages.tsx](src/V3LegalPages.tsx)，按国内个人开发者免费内测的真实数据流提供**隐私政策（`?legal=privacy`）**、**用户协议（`?legal=terms`）**、**免责声明（`?legal=disclaimer`）**三个独立合规页面：明确说明采集项、境内服务器存储位置、一键清除本机浏览记录与申请删除服务器账号流程、大模型生成内容仅供参考及未成年人监护人同意要求；页脚与登录/注册弹窗均已挂接三页直达入口。
-  2. 页脚接入 `ICP_BEIAN` 环境变量控制（写入 `.env.example`、`build.mjs` 及 `/api/v3/session`、`/api/v3/account`、`/api/v3/health`）：未配置或留空时完全不显示任何占位文字，配置后渲染工信部备案外链。
-  3. 全仓统一品牌名为「随便 Lab」，全面清除旧名与医学越界表述，并在服务端与前端模型输出校验中用 Unicode 转义正则硬拦截越界词（命中时自动回退为安全的本地规则报告）。
-- **全仓旧品牌名与医学表述清理位置清单**：
-  - `src/V3LegalPages.tsx`（新增）：隐私政策、用户协议、免责声明正文与数据清除操作。
-  - `src/V3App.tsx`（约第 236、263、373、438–445、796、919–921、948、1012 行）：品牌名统一为「随便 Lab」、登录协议勾选提示、合规页路由、页脚 ICP 备案号条件展示、免费内测新手引导文案及分享图文件名。
-  - `src/ui.tsx`：顶部品牌文案、首页无障碍标签、说明弹窗免责声明表述及记录导出文件名。
-  - `src/enduranceCorpus.ts`（约第 297、304 行）：原速阅读与视频语料中的日常观察表述替换。
-  - `src/v3AdminData.ts`（约第 114 行）：科普外链来源名称规范化。
-  - `src/ai.ts`（约第 101 行）与 `tests/ai.test.ts`（约第 155、160 行）：输出安全拦截规则与测试样例改为 Unicode 转义表示，确保拦截生效且源码零越界字面量。
-  - `server/prompts.mjs`、`server/portrait.md`、`server/report.mjs`、`server/server.mjs`、`server/v3Server.mjs`：四套系统提示词、旧版画像提示词与进程日志统一为「随便 Lab」，服务端增加模型返回全字段越界词拦截与回退。
-  - `build.mjs` 与 `.env.example`：网页标题、首屏加载文案统一为「随便 Lab」，新增 `ICP_BEIAN=` 说明。
-  - `README.md`、`docs/attention-baseline.md`、`docs/专注度训练网站-研究证据与验证方案.md`、`docs/报告规则与场景建议.md`、`docs/服务器与后台配置使用说明.md`、`docs/随便 Lab-单次测评与九项新增测试.docx`：文档内旧品牌名与全部医学表述逐处改写，归档文档同步重命名。
-- **验证结果**：`npm run build` 与 `npm test`（108/108 测试）全部通过；全仓源码、文档及构建产物 `index.html` 扫描旧品牌名与医学红线词均为 **0 处**。
+  1. 新增 [src/V3LegalPages.tsx](src/V3LegalPages.tsx)，提供**隐私政策（`?legal=privacy`）**、**用户协议（`?legal=terms`）**、**免责声明（`?legal=disclaimer`）**三个独立合规页面及自助本机数据清除/账号删除申请流程。
+  2. 页脚接入 `ICP_BEIAN` 环境变量控制，未配置时完全隐藏，配置后渲染工信部备案链接。
+  3. 全仓统一品牌名为「随便 Lab」，全面清除旧名与医学越界表述（清单见上一提交记录），服务端与前端输出校验同步启用 Unicode 越界词拦截与回退。
+- **验证结果**：`npm run build` 与 `npm test`（108/108 测试）全部通过，全仓源码与构建产物扫描旧品牌名和医学越界词 0 处。
+
+### ✅ 阶段三：数据与账号安全（已完成）
+- **核心改动**：
+  1. 新增 [server/backup.mjs](server/backup.mjs) 并升级 [server/v3Store.mjs](server/v3Store.mjs)：`v3-store.json` 采用同目录临时文件 + `fsync` 落盘 + 原子重命名（兼容 Windows 瞬时文件锁重试）；新增定时备份轮换（每小时保留最近 24 份 `v3-store-hourly-YYYYMMDD-HH.json`，每天保留最近 7 份 `v3-store-daily-YYYYMMDD.json`，备份目录可通过 `V3_BACKUP_DIR` 配置）；启动时校验数据文件结构完整性，损坏时自动隔离为 `.corrupt-*.bak` 并从最新有效备份恢复并记录日志。
+  2. 密码与管理员安全：核查确认用户密码采用每用户独立 16 字节随机盐 + `scrypt` 64 字节摘要 + 恒定时间比对；移除管理员默认弱密码回退，启动时若未在 `.env` 配置强 `ADMIN_PASSWORD`（或仍为默认/弱口令），直接锁定管理后台登录并返回 `403 ADMIN_WEAK_PASSWORD` 及中文指引。
+  3. 新增 [server/rateLimit.mjs](server/rateLimit.mjs) 双维度（IP + 账号）滑动窗口限流：覆盖注册、用户/管理员登录、AI 报告与复述/周评接口、内测解锁接口，所有阈值均可通过 `.env` 配置，超限返回 `429`、`Retry-After` 响应头、`code: 'RATE_LIMITED'` 及明确中文提示。
+  4. HTTPS 与反向代理 Cookie 加固：可信反代（`TRUST_PROXY=true`）下正确解析多层 `X-Forwarded-Proto` 与 `X-Forwarded-Host`，HTTPS 下强制附带 `Secure` 与 `HttpOnly`，同站反代使用 `SameSite=Lax`（兼容微信内置浏览器与 iOS Safari），跨站 HTTPS 使用 `SameSite=None; Secure`。
+- **关键决策与理由**：
+  - 定时备份定时器调用 `.unref()`，既保证常驻服务在无流量时段仍按小时/按天自动生成快照，又不阻塞短生命周期脚本与单元测试退出。
+  - 已缓存的 AI 报告重复读取不消耗 AI 接口限流配额，避免用户刷新报告页误触限流。
+- **验证结果**：`npm run build` 与 `npm test`（114/114 测试）全部通过。
 
 ---
 
 ## 待完成阶段
-- [ ] 阶段三：数据与账号安全
 - [ ] 阶段四：AI 接口国内化与兜底
 - [ ] 阶段五：手机端与引流闭环
 - [ ] 阶段六：部署包

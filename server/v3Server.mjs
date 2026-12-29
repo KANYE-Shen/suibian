@@ -2,6 +2,7 @@ import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypt
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseEnv } from 'node:util'
+import { createRateLimits } from './rateLimit.mjs'
 import { reportTaskGuide } from './prompts.mjs'
 import { loadEnvFile } from './env.mjs'
 import { createAggregatorOrder, createWechatOrder, getPaymentStatus, verifyAggregatorWebhook, verifyWechatWebhook } from './payment.mjs'
@@ -39,15 +40,45 @@ const cookieParse = header => Object.fromEntries((header ?? '').split(';').flatM
 }))
 const cookieLine = (name, value, maxAge, secure, sameSite = 'Lax') =>
   `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=${maxAge}${secure ? '; Secure' : ''}`
-const cookiePolicy = (req, url) => {
-  const secure = req.headers['x-forwarded-proto'] === 'https' || url.protocol === 'https:'
-  const origin = req.headers.origin
-  const host = req.headers.host?.replace(/:\d+$/, '')
-  const crossSite = origin && URL.canParse(origin) && new URL(origin).hostname !== host
-  return { secure, sameSite: crossSite && secure ? 'None' : 'Lax' }
+function requestPolicy(req, url, env) {
+  const remote = req.socket.remoteAddress || 'unknown'
+  const trustedProxy = env.TRUST_PROXY === 'true' &&
+    ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote)
+  const first = value => String(value ?? '').split(',')[0].trim()
+  const forwardedProto = trustedProxy ? first(req.headers['x-forwarded-proto']).toLowerCase() : ''
+  const secure = forwardedProto === 'https' || url.protocol === 'https:'
+  const authority = trustedProxy && req.headers['x-forwarded-host']
+    ? first(req.headers['x-forwarded-host']) : req.headers.host
+  const host = authority.toLowerCase().replace(/:\d+$/, '')
+  const origin = URL.canParse(req.headers.origin) ? new URL(req.headers.origin) : null
+  return {
+    secure, sameSite: secure && origin && origin.hostname !== host ? 'None' : 'Lax',
+    ip: trustedProxy ? first(req.headers['x-real-ip']) || remote : remote,
+    sameOrigin: secure && origin?.origin === 'https://' + authority.toLowerCase().replace(/:443$/, ''),
+  }
 }
+
+const weakPasswords = new Set([
+  'admin', 'admin123', 'admin888', 'password', '123456', '12345678', 'suibian',
+  'changeme', 'change-me', '请换成至少16位的独立密码',
+])
+
+export function isStrongAdminPassword(password, username = 'admin') {
+  if (typeof password !== 'string') return false
+  const value = password.trim()
+  const lower = value.toLowerCase()
+  if (weakPasswords.has(lower) || lower === username.trim().toLowerCase()) return false
+  if (value.length < 8 || Buffer.byteLength(value, 'utf8') < 12) return false
+  if (/^[\x20-\x7E]+$/.test(value)) {
+    const categories = [/[a-zA-Z]/, /[0-9]/, /[^a-zA-Z0-9]/]
+    return value.length >= 12 && categories.filter(pattern => pattern.test(value)).length >= 2
+  }
+  return true
+}
+
 const safeEqual = (left, right) => {
-  const a = Buffer.from(String(left))
+  if (typeof left !== 'string') return false
+  const a = Buffer.from(left)
   const b = Buffer.from(String(right))
   return a.length === b.length && timingSafeEqual(a, b)
 }
@@ -87,7 +118,14 @@ function completePayment(db, payment, now) {
 export function createV3Handler(options = {}) {
   const env = options.env ?? process.env
   const file = options.dataFile ?? options.storeFile ?? env.V3_DATA_FILE ?? fileURLToPath(new URL('./data/v3-store.json', import.meta.url))
-  const store = createStore(file, Math.min(Number(env.DAILY_AI_BUDGET_CNY ?? 50) || 50, Number.MAX_SAFE_INTEGER))
+  const store = createStore(file, Math.min(Number(env.DAILY_AI_BUDGET_CNY ?? 50) || 50, Number.MAX_SAFE_INTEGER), env)
+  const limits = createRateLimits(env, options.registrationLimit)
+  const adminName = env.ADMIN_USERNAME || 'admin'
+  const adminPassword = env.ADMIN_PASSWORD
+  const adminEnabled = isStrongAdminPassword(adminPassword, adminName)
+  if (!adminEnabled) {
+    console.warn('[随便 Lab][WARN] ADMIN_PASSWORD 未配置或强度不足，管理后台已锁定，请在 .env 中配置强密码。')
+  }
   const betaFree = env.BETA_FREE !== 'false' && env.BETA_FREE !== '0'
   const legacySkipPaywall = !betaFree && env.BETA_SKIP_PAYWALL === 'true'
   const limit = Number.parseInt(String(env.BETA_DAILY_REPORT_LIMIT ?? '1'), 10)
@@ -114,7 +152,6 @@ export function createV3Handler(options = {}) {
     record.account = account === record.account ? updated : { ...updated, orders: record.account.orders }
   }
 
-  const maxRegistrations = options.registrationLimit ?? 5
   const cors = (env.CORS_ORIGINS ?? '').split(',').map(value => value.trim()).filter(Boolean)
   const allowed = new Set(cors.length ? cors : [
     'http://localhost:5173', 'http://localhost:4173', 'http://127.0.0.1:5173',
@@ -255,7 +292,7 @@ export function createV3Handler(options = {}) {
     }
   }
 
-  async function route(req, res, url) {
+  async function route(req, res, url, policy) {
     const method = req.method
     const pathname = decodeURIComponent(url.pathname.slice('/api/v3/'.length).replace(/\/$/, ''))
     const isAdminRoute = pathname.startsWith('admin/')
@@ -266,12 +303,12 @@ export function createV3Handler(options = {}) {
       (pathname === 'account' && bearer.startsWith('guest_') ? bearer : undefined)
     const userToken = cookies.suibian_user_token || (pathname === 'account' ? bearer : '')
     const adminToken = cookies.suibian_admin_token || (isAdminRoute ? bearer : '')
-    const remote = req.socket.remoteAddress || 'unknown'
-    const trustedProxy = env.TRUST_PROXY === 'true' &&
-      ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote)
-    const ip = trustedProxy
-      ? String(req.headers['x-real-ip'] || remote).split(',')[0].trim()
-      : remote
+    const { ip } = policy
+    if (pathname === 'admin/login' && method === 'POST' && !adminEnabled) {
+      throw Object.assign(new Error('管理员后台尚未在 .env 中设置强密码（至少 12 位字母数字组合），请先在服务器配置后再登录。'), {
+        status: 403, code: 'ADMIN_WEAK_PASSWORD',
+      })
+    }
     const now = Date.now()
     const current = await store(db => {
       const savedSession = db.sessions[userToken]
@@ -283,7 +320,7 @@ export function createV3Handler(options = {}) {
         account: record?.account ?? null,
         record,
         isUser: Boolean(accountId && db.users[accountId]),
-        admin: Boolean(adminToken && db.sessions[adminToken]?.admin && db.sessions[adminToken].expiresAt > now),
+        admin: Boolean(adminEnabled && adminToken && db.sessions[adminToken]?.admin && db.sessions[adminToken].expiresAt > now),
         revision: db.config.revision,
       }
     }, false)
@@ -299,14 +336,11 @@ export function createV3Handler(options = {}) {
         dailyAiCapCny: Math.min(capCents(env) / 100, await store(db => db.config.dailyBudgetCny, false)),
       }
     }
-    if (!authenticated && !current.account) {
+    if (!authenticated && !current.account && !isAdminRoute && !pathname.startsWith('auth/') && pathname !== 'login') {
       await store(db => {
         if (!db.guests[guest.id]) db.guests[guest.id] = { account: guest, banned: false, createdAt: now }
       })
-      if (!isAdminRoute) {
-        const policy = cookiePolicy(req, url)
-        res.setHeader('Set-Cookie', cookieLine('suibian_guest_id', guest.id, 31536000, policy.secure, policy.sameSite))
-      }
+      res.setHeader('Set-Cookie', cookieLine('suibian_guest_id', guest.id, 31536000, policy.secure, policy.sameSite))
     }
     if (pathname === 'session' || pathname === 'account') {
       const isNewGuest = !authenticated && cookies.suibian_guest_id !== guest.id
@@ -329,7 +363,6 @@ export function createV3Handler(options = {}) {
         }
       })
       if (isNewGuest) {
-        const policy = cookiePolicy(req, url)
         res.setHeader('Set-Cookie', cookieLine('suibian_guest_id', guest.id, 31536000, policy.secure, policy.sameSite))
       }
       return snapshot
@@ -338,12 +371,10 @@ export function createV3Handler(options = {}) {
     if (pathname === 'admin/login') {
       check(method === 'POST')
       const input = await body(req)
-      const name = env.ADMIN_USERNAME || 'admin'
-      const password = env.ADMIN_PASSWORD || 'admin'
-      check(safeEqual(input.username, name) && safeEqual(input.password, password), '管理员账号或密码不对。', 401)
+      limits.login(ip, 'admin:' + String(input.username ?? '').trim().toLowerCase())
+      check(safeEqual(input.username, adminName) && safeEqual(input.password, adminPassword), '管理员账号或密码不对。', 401)
       const key = token()
       await store(db => { db.sessions[key] = { admin: true, expiresAt: now + 8 * 3600000 } })
-      const policy = cookiePolicy(req, url)
       res.setHeader('Set-Cookie', cookieLine('suibian_admin_token', key, 28800, policy.secure, policy.sameSite))
       return { ok: true, token: key }
     }
@@ -351,7 +382,6 @@ export function createV3Handler(options = {}) {
     if (pathname === 'admin/logout') {
       check(current.admin, '请先登录管理后台。', 401)
       await store(db => { delete db.sessions[adminToken] })
-      const policy = cookiePolicy(req, url)
       res.setHeader('Set-Cookie', cookieLine('suibian_admin_token', '', 0, policy.secure, policy.sameSite))
       return { ok: true }
     }
@@ -425,9 +455,11 @@ export function createV3Handler(options = {}) {
         check(response.ok && result.openid && !result.errcode, '微信登录没成功，请重试。', 401)
         wxOpenid = result.openid
         username = 'wx_' + result.openid
+        limits.login(ip, username.toLowerCase())
         name = '微信用户'
       } else {
         username = string(input.username, 80)
+        if (!registering) limits.login(ip, username.toLowerCase())
         check(username.length >= 2, '用户名至少要有两个字。')
         password = string(input.password, 256)
         check(password.length >= 8, '密码至少要有八个字符。')
@@ -437,9 +469,7 @@ export function createV3Handler(options = {}) {
         let saved = Object.values(db.users).find(row => row.username?.toLowerCase() === username.toLowerCase())
         const shouldRegister = registering || pathname === 'login' && !saved || pathname === 'auth/wechat' && !saved
         if (shouldRegister) {
-          db.registrations = db.registrations.filter(row => row.at > now - dayMs)
-          check(db.registrations.filter(row => row.ip === ip).length < maxRegistrations,
-            '这个网络今天注册次数太多，请明天再试。', 429)
+          limits.register(db, ip, now)
           check(!saved, '这个用户名已经有人用了。', 409)
           const id = 'user_' + randomUUID()
           saved = {
@@ -476,7 +506,6 @@ export function createV3Handler(options = {}) {
         db.sessions[key] = { accountId: id, expiresAt: now + 30 * dayMs }
         return { account: saved.account, nextGuestId, config: clientConfig(db.config) }
       })
-      const policy = cookiePolicy(req, url)
       res.setHeader('Set-Cookie', [
         cookieLine('suibian_user_token', key, 2592000, policy.secure, policy.sameSite),
         cookieLine('suibian_guest_id', response.nextGuestId, 31536000, policy.secure, policy.sameSite),
@@ -509,7 +538,6 @@ export function createV3Handler(options = {}) {
           if (userToken) delete db.sessions[userToken]
           if (adminToken) delete db.sessions[adminToken]
         })
-        const policy = cookiePolicy(req, url)
         res.setHeader('Set-Cookie', ['suibian_user_token', 'suibian_guest_id', 'suibian_admin_token'].map(
           name => cookieLine(name, '', 0, policy.secure, policy.sameSite),
         ))
@@ -520,7 +548,6 @@ export function createV3Handler(options = {}) {
         if (userToken) delete db.sessions[userToken]
         db.guests[nextGuestId] = { account: createAccount(nextGuestId), banned: false, createdAt: now }
       })
-      const policy = cookiePolicy(req, url)
       res.setHeader('Set-Cookie', [
         cookieLine('suibian_user_token', '', 0, policy.secure, policy.sameSite),
         cookieLine('suibian_guest_id', nextGuestId, 31536000, policy.secure, policy.sameSite),
@@ -597,6 +624,7 @@ export function createV3Handler(options = {}) {
 
     if (pathname === 'beta/unlock' && method === 'POST') {
       check(betaFree, '当前未开启免费内测解锁。', 403)
+      limits.unlock(ip, guest.id)
       const input = await body(req)
       return store(db => {
         const record = accountById(db, guest.id)
@@ -763,6 +791,7 @@ export function createV3Handler(options = {}) {
       if (cached?.accountId === account.id && !unsafeOutput.test(JSON.stringify(cached.report))) return cached.report
       const pendingKey = `${account.id}:${key}`
       if (pendingReports.has(pendingKey)) return pendingReports.get(pendingKey)
+      limits.ai(ip, account.id)
       const task = generateReport(db, session, selected, now).then(async report => {
         if (!report.fallback) {
           await store(draft => {
@@ -778,6 +807,7 @@ export function createV3Handler(options = {}) {
       return task
     }
     if (pathname === 'ai/endurance-check' && method === 'POST') {
+      limits.ai(ip, guest.id)
       const input = await body(req)
       check(Array.isArray(input.keyConditions) && Array.isArray(input.keywords), '请提交文章内容和复述记录。')
       const local = () => ({ ...evaluateRecall(input), fallback: true })
@@ -799,6 +829,7 @@ export function createV3Handler(options = {}) {
       }
     }
     if (pathname === 'ai/weekly-review' && method === 'POST') {
+      limits.ai(ip, guest.id)
       const input = await body(req)
       check(Array.isArray(input.days), '请提交最近七天的练习记录。')
       const days = input.days.slice(-7)
@@ -820,14 +851,15 @@ export function createV3Handler(options = {}) {
     check(false, '没有找到这个接口。', 404)
   }
 
-  return async function handle(req, res) {
+  async function handle(req, res) {
     try {
-      const url = new URL(req.url, 'http://' + req.headers.host)
+      const url = new URL(req.url, (req.socket.encrypted ? 'https://' : 'http://') + req.headers.host)
+      const policy = requestPolicy(req, url, env)
       const origin = req.headers.origin
       if (origin) {
         const local = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
         const sameHost = env.PUBLIC_BETA === 'true' && URL.canParse(origin) && new URL(origin).host === req.headers.host
-        if (!allowed.has(origin) && !local && !sameHost) {
+        if (!allowed.has(origin) && !(local && !cors.length) && !sameHost && !policy.sameOrigin) {
           res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' })
           res.end(JSON.stringify({ message: '这个网页地址不在允许列表里。' }))
           return
@@ -845,7 +877,7 @@ export function createV3Handler(options = {}) {
         res.end()
         return
       }
-      const result = await route(req, res, url)
+      const result = await route(req, res, url, policy)
       if (legacySkipPaywall && result?.account && !url.pathname.startsWith('/api/v3/admin/')) {
         result.account = ensureBetaPass(result.account, Date.now())
       }
@@ -862,22 +894,34 @@ export function createV3Handler(options = {}) {
       if (!res.headersSent) {
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
       }
-      if (!res.writableEnded) res.end(JSON.stringify(result ?? {}))
+      if (!res.writableEnded) res.end(JSON.stringify(result ?? {}, (key, value) =>
+        /^(password|passwordHash)$/i.test(key) ? undefined : value))
     } catch (error) {
       if (req.url === '/api/v3/pay/webhook/wechat' && !res.headersSent) {
         res.writeHead(error.status ? 400 : 500, { 'Content-Type': 'application/json; charset=utf-8' })
         res.end(JSON.stringify({ code: 'FAIL', message: error.status ? '通知未通过核对' : '服务暂时无法处理' }))
         return
       }
+      const { code, dimension, retryAfterSec } = error
+      if (!res.headersSent && retryAfterSec) res.setHeader('Retry-After', String(retryAfterSec))
       if (!res.headersSent) res.writeHead(error.status || 400, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
-      if (!res.writableEnded) res.end(JSON.stringify({ message: error.status ? error.message : '请求没完成，请稍后重试。' }))
+      if (!res.writableEnded) res.end(JSON.stringify({
+        message: error.status ? error.message : '请求没完成，请稍后重试。',
+        code: error.status ? code : undefined, dimension, retryAfterSec,
+      }))
     }
   }
+  handle.close = store.close
+  return handle
 }
 
 export async function handleV3(req, res, options) {
   const handler = options?.handler ?? createV3Handler(options ?? {})
-  await handler(req, res)
+  try {
+    await handler(req, res)
+  } finally {
+    if (!options?.handler) handler.close()
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -891,5 +935,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
     void handler(req, res)
   })
+  server.once('close', handler.close)
   server.listen(Number(process.env.PORT || 8787), process.env.HOST || '0.0.0.0')
 }
