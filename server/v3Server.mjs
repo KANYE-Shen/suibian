@@ -1,3 +1,4 @@
+import { isLoopbackProxy, proxyFetch, validateProxy } from './proxyFetch.mjs'
 import { dirname, join } from 'node:path'
 import { createLogger } from './logger.mjs'
 import manifest from '../package.json' with { type: 'json' }
@@ -11,7 +12,7 @@ import { loadEnvFile } from './env.mjs'
 import { createAggregatorOrder, createWechatOrder, getPaymentStatus, verifyAggregatorWebhook, verifyWechatWebhook } from './payment.mjs'
 import {
   accountById, adminState, applyRule, check, createStore, dailyUsage, grant, listInvites,
-  mergeAttribution, normalizeChannel, track,
+  mergeAttribution, normalizeChannel, track, accountUsage, mergeAiUsage, providerBudget, today,
   number, publicConfig, recordAiFallback, saveAssessments, saveStudy, string, updateConfig, updateLesson,
 } from './v3Store.mjs'
 import {
@@ -21,7 +22,13 @@ import {
 
 // 外部环境变量优先，每次生成前从同一份文件读取接口配置。
 export async function loadServerEnv(file = new URL('../.env', import.meta.url)) {
-  const keys = ['OPENAI_BASE_URL', 'OPENAI_API_KEY', 'OPENAI_MODEL', 'OPENAI_TIMEOUT_MS', 'OPENAI_REASONING_EFFORT']
+  const keys = [
+    'OPENAI_BASE_URL', 'OPENAI_API_KEY', 'OPENAI_MODEL', 'OPENAI_TIMEOUT_MS', 'OPENAI_REASONING_EFFORT',
+    'OPENAI_PROXY_URL', 'ALLOW_NON_LOOPBACK_PROXY', 'OPENAI_CIRCUIT_FAILURE_THRESHOLD', 'OPENAI_CIRCUIT_COOLDOWN_MS',
+    'QWEN_BASE_URL', 'QWEN_API_KEY', 'QWEN_MODEL', 'QWEN_TIMEOUT_MS',
+    'BETA_DAILY_REPORT_LIMIT', 'BETA_DAILY_PRIMARY_LIMIT', 'BETA_DAILY_TOTAL_LIMIT',
+    'DAILY_PRIMARY_BUDGET_CNY', 'DAILY_FALLBACK_BUDGET_CNY', 'DAILY_AI_BUDGET_CNY',
+  ]
   const overrides = Object.fromEntries(keys.map(key => [key, process.env[key]]))
   await loadEnvFile(file)
   return async function readModelSettings() {
@@ -30,11 +37,105 @@ export async function loadServerEnv(file = new URL('../.env', import.meta.url)) 
       throw error
     })
     const settings = parseEnv(text)
-    return Object.fromEntries(keys.map(key => [key, overrides[key] ?? settings[key] ?? '']))
+    return Object.fromEntries(keys.map(key => [key, overrides[key] ?? settings[key]]))
   }
 }
 
-const capCents = env => Math.round(Math.max(0, Number(env.DAILY_AI_BUDGET_CNY ?? 50) || 0) * 100)
+const cents = value => Math.round(Math.max(0, Number(value) || 0) * 100)
+const primaryCapCents = env => cents(env.DAILY_PRIMARY_BUDGET_CNY ?? env.DAILY_AI_BUDGET_CNY ?? 50)
+function integer(value, fallback, min = 0) {
+  const n = Number(value)
+  return Number.isSafeInteger(n) && n >= min ? n : fallback
+}
+
+function routingSettings(env) {
+  function provider(prefix, name, base, model, timeout, cap) {
+    const key = env[prefix + '_API_KEY']?.trim() ?? ''
+    return {
+      name, cap, primary: prefix === 'OPENAI', apiKey: key.startsWith('sk-example-') ? '' : key,
+      base: (env[prefix + '_BASE_URL']?.trim() || base).replace(/\/+$/, '').replace(/\/chat\/completions$/i, ''),
+      model: env[prefix + '_MODEL']?.trim() || model,
+      timeoutMs: integer(env[prefix + '_TIMEOUT_MS'], timeout, 1),
+    }
+  }
+  const legacyGateway = env.OPENAI_BASE_URL && !/^https:\/\/api\.openai\.com(?:\/|$)/i.test(env.OPENAI_BASE_URL.trim()) &&
+    !env.OPENAI_PROXY_URL && !env.QWEN_API_KEY && env.BETA_DAILY_PRIMARY_LIMIT == null &&
+    env.BETA_DAILY_TOTAL_LIMIT == null && env.DAILY_PRIMARY_BUDGET_CNY == null && env.DAILY_FALLBACK_BUDGET_CNY == null
+  return {
+    primary: {
+      legacyGateway,
+      ...provider('OPENAI', 'OpenAI', 'https://api.openai.com/v1', 'gpt-6.3-astra', 20000, primaryCapCents(env)),
+      effort: env.OPENAI_REASONING_EFFORT || 'low', proxyUrl: env.OPENAI_PROXY_URL?.trim() || '',
+      allowRemote: env.ALLOW_NON_LOOPBACK_PROXY === 'true',
+      threshold: integer(env.OPENAI_CIRCUIT_FAILURE_THRESHOLD, 3, 1),
+      cooldown: integer(env.OPENAI_CIRCUIT_COOLDOWN_MS, 180000),
+    },
+    fallback: provider('QWEN', '通义千问', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-flash', 30000,
+      cents(env.DAILY_FALLBACK_BUDGET_CNY ?? 20)),
+    dailyPrimaryLimit: integer(env.BETA_DAILY_PRIMARY_LIMIT, 1),
+    dailyTotalLimit: integer(env.BETA_DAILY_TOTAL_LIMIT, 10),
+  }
+}
+
+function createCircuit(clock) {
+  let state = 'closed'
+  let consecutiveFailures = 0
+  let openedAt = null
+  let openUntil = null
+  let probeInFlight = false
+  let generation = 0
+  let lastCheckedAt = null
+  let lastOkAt = null
+  let lastErrorCode = null
+
+  function refresh() {
+    if (state === 'open' && clock() >= openUntil) state = 'half_open'
+  }
+  function acquire() {
+    refresh()
+    if (state === 'open' || probeInFlight) return null
+    probeInFlight = state === 'half_open'
+    return { generation, probe: probeInFlight }
+  }
+  function settle(ticket, settings, errorCode) {
+    // 熔断前发出的慢请求不能覆盖新一轮试探的结果。
+    if (ticket.generation !== generation) return
+    const now = clock()
+    probeInFlight = false
+    if (settings.proxyUrl) {
+      lastCheckedAt = now
+      lastErrorCode = errorCode
+      if (!errorCode) lastOkAt = now
+    }
+    if (!errorCode) {
+      state = 'closed'
+      consecutiveFailures = 0
+      openedAt = openUntil = null
+      if (ticket.probe) generation++
+    } else if (++consecutiveFailures >= settings.threshold || ticket.probe) {
+      state = 'open'
+      openedAt = now
+      openUntil = now + settings.cooldown
+      generation++
+    }
+  }
+  function status(settings) {
+    refresh()
+    const configured = Boolean(settings.proxyUrl)
+    return {
+      proxyConfigured: configured, bindLoopbackOnly: !configured || isLoopbackProxy(settings.proxyUrl),
+      proxyStatus: !configured ? 'direct' : lastCheckedAt === null ? 'standby' : lastErrorCode ? 'error' : 'healthy',
+      proxyLastError: configured && lastErrorCode || undefined, lastCheckedAt, lastOkAt, lastErrorCode,
+      circuitState: state, consecutiveFailures, failureThreshold: settings.threshold,
+      circuitOpenedAt: openedAt, circuitOpenUntil: openUntil, probeInFlight,
+    }
+  }
+  function cancel(ticket) {
+    if (ticket?.probe && ticket.generation === generation) probeInFlight = false
+  }
+  return { acquire, settle, status, cancel }
+}
+
 const cookieParse = header => Object.fromEntries((header ?? '').split(';').flatMap(part => {
   const at = part.indexOf('=')
   return at > 0 ? [[part.slice(0, at).trim(), part.slice(at + 1).trim()]] : []
@@ -124,7 +225,7 @@ export function createV3Handler(options = {}) {
     dir: env.LOG_DIR || (options.dataFile || options.storeFile ? join(dirname(file), 'logs') : undefined),
     retentionDays: env.LOG_RETENTION_DAYS,
   })
-  const store = createStore(file, capCents(env) / 100, env, logger)
+  const store = createStore(file, primaryCapCents(env) / 100, env, logger)
   const limits = createRateLimits(env, options.registrationLimit)
   const adminName = env.ADMIN_USERNAME || 'admin'
   const adminPassword = env.ADMIN_PASSWORD
@@ -134,12 +235,12 @@ export function createV3Handler(options = {}) {
   }
   const betaFree = env.BETA_FREE !== 'false' && env.BETA_FREE !== '0'
   const legacySkipPaywall = !betaFree && env.BETA_SKIP_PAYWALL === 'true'
-  const limit = Number.parseInt(String(env.BETA_DAILY_REPORT_LIMIT ?? '1'), 10)
-  const betaDailyReportLimit = Number.isNaN(limit) ? 1 : Math.max(0, limit)
+  const clock = options.now ?? Date.now
+  const circuit = createCircuit(clock)
   const icpBeian = String(env.ICP_BEIAN ?? '').trim()
-  const betaSettings = { betaFree, betaDailyReportLimit, icpBeian }
-  const clientConfig = config => ({ ...publicConfig(config), ...betaSettings })
-  const adminConfig = (db, now) => adminState(db, getPaymentStatus(env), now, capCents(env) / 100, betaSettings)
+  const adminConfig = (db, now, settings, beta) => adminState(db, getPaymentStatus(env), now, {
+    ...settings, health: circuit.status(settings.primary),
+  }, beta)
   const pendingReports = new Map()
 
   function ensureBetaPass(account, now) {
@@ -163,48 +264,123 @@ export function createV3Handler(options = {}) {
     'http://localhost:5173', 'http://localhost:4173', 'http://127.0.0.1:5173',
     'http://127.0.0.1:4173', 'https://kanye-shen.github.io',
   ])
-  const requestProvider = options.request ?? fetch
-  async function modelSettings() {
-    const settings = await options.readModelSettings?.() ?? {}
-    const timeout = Number(settings.OPENAI_TIMEOUT_MS ?? env.OPENAI_TIMEOUT_MS)
-    const base = (settings.OPENAI_BASE_URL || env.OPENAI_BASE_URL || 'https://api.openai.com/v1').trim()
-    return {
-      base: base.replace(/\/+$/, '').replace(/\/chat\/completions$/i, ''),
-      apiKey: (settings.OPENAI_API_KEY ?? env.OPENAI_API_KEY ?? '').trim(),
-      model: (settings.OPENAI_MODEL ?? env.OPENAI_MODEL)?.trim() || 'gpt-6.3-astra',
-      effort: (settings.OPENAI_REASONING_EFFORT ?? env.OPENAI_REASONING_EFFORT) || 'low',
-      timeoutMs: timeout > 0 ? timeout : 45000,
+  const requestProvider = options.directRequest ?? options.request ?? fetch
+  function sendModelRequest(url, init, settings) {
+    const { proxyUrl, allowRemote } = settings
+    if (!proxyUrl) {
+      const request = settings.primary ? options.request ?? requestProvider : requestProvider
+      return request(url, init)
     }
+    validateProxy(proxyUrl, allowRemote)
+    if (options.proxyRequest) return options.proxyRequest(url, init, proxyUrl)
+    // 服务入口也会传入原生 fetch，它不识别单次请求的代理参数。
+    if (options.request && options.request !== fetch) return options.request(url, { ...init, proxyUrl })
+    return proxyFetch(url, init, proxyUrl, allowRemote)
   }
 
-  function reserveAi(estimate) {
-    return store(draft => {
-      const current = dailyUsage(draft, Date.now())
-      const limit = Math.min(capCents(env), Math.round(draft.config.dailyBudgetCny * 100))
-      if (draft.config.simulateCap || current.spentCents + estimate > limit) return false
-      draft.ai = { ...current, calls: current.calls + 1, spentCents: current.spentCents + estimate }
-      return true
-    })
+  // 未完成的请求只在进程内占位，避免并发越限或重启后留下永久占位。
+  const reservations = new Set()
+  const owner = (db, id) => db.guests[id]?.mergedTo || id
+  function reserveProviderBudget(db, routing, provider, cost, detail) {
+    const now = clock()
+    const usage = dailyUsage(db, now)
+    const settings = routing[provider]
+    const stats = usage[provider]
+    if (detail) {
+      const id = owner(db, detail.id)
+      const account = accountUsage(db, id, now)
+      const pending = [...reservations].filter(row => row.date === usage.date && owner(db, row.id) === id)
+      if (account.totalReports + pending.length >= routing.dailyTotalLimit) return
+      const primaryPending = pending.filter(row => row.provider === 'primary').length
+      if (provider === 'primary' && account.primaryReports + primaryPending >= routing.dailyPrimaryLimit) return
+    }
+    if (db.config.simulateCap || stats.spentCents + cost > providerBudget(db.config, provider, settings.cap)) return
+    const ticket = provider === 'primary' ? circuit.acquire() : null
+    if (provider === 'primary' && !ticket) return
+    stats.calls++
+    stats.spentCents += cost
+    if (provider === 'fallback') stats.fallbackTriggers++
+    db.ai = { ...usage, calls: usage.calls + 1, spentCents: usage.spentCents + cost }
+    const reservation = { id: detail?.id, date: usage.date, provider, ticket }
+    if (detail) reservations.add(reservation)
+    return reservation
   }
 
-  async function runAi({ input, prompt, estimate, validate, local }) {
-    const settings = await modelSettings().catch(() => null)
-    let reason = settings?.apiKey ? '已达预算上限' : '接口未配置或配置不可读'
-    if (settings?.apiKey && await reserveAi(estimate)) {
-      reason = '两次请求均未取得有效结果'
-      // 按一次生成预留花费。上游失败也可能产生费用，重试不重复预留。
-      const maxAttempts = 2
-      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        try {
-          const result = await aiRequest(input, prompt, settings)
-          return { ...validate(result), fallback: false }
-        } catch {
-          if (attempt === maxAttempts) break
-        }
+  function settleReport(db, reservation, settings, detail, report, refund) {
+    const { date, provider } = reservation
+    const now = clock()
+    if (db.ai.date === date) {
+      const stats = db.ai[provider]
+      if (report) stats.successes++
+      else stats.failures++
+      stats.spentCents -= refund
+      db.ai.spentCents -= refund
+    }
+    if (report && detail) {
+      const accountId = owner(db, detail.id)
+      if (today(now) === date) {
+        const usage = accountUsage(db, accountId, now)
+        usage.totalReports++
+        if (provider === 'primary') usage.primaryReports++
+      }
+      db.aiReports ??= {}
+      const source = {
+        provider: provider === 'primary' ? 'openai' : 'qwen', model: settings.model,
+        usedProxy: Boolean(settings.proxyUrl), generatedAt: now,
+      }
+      // 旧版自定义单接口的缓存读者严格校验字段，来源按同一编号单独保存。
+      if (settings.legacyGateway) {
+        db.aiReportSources ??= {}
+        db.aiReportSources[detail.key] = source
+        db.aiReports[detail.key] = { accountId, report }
+      } else {
+        if (db.aiReportSources) delete db.aiReportSources[detail.key]
+        db.aiReports[detail.key] = { accountId, ...source, report }
       }
     }
-    logger.warn('改用本地报告', { message: reason })
-    await store(draft => recordAiFallback(draft, Date.now()))
+    reservations.delete(reservation)
+  }
+
+  async function runAi({ input, prompt, estimate, validate, local, detail, routing }) {
+    for (const provider of ['primary', 'fallback']) {
+      const settings = routing[provider]
+      if (!settings.apiKey || (detail && !routing.dailyTotalLimit)) continue
+      const cost = provider === 'primary' ? estimate : Math.max(1, Math.ceil(estimate / 2))
+      let reservation
+      try {
+        await store(db => {
+          reservation = reserveProviderBudget(db, routing, provider, cost, detail)
+        })
+      } catch (error) {
+        reservations.delete(reservation)
+        circuit.cancel(reservation?.ticket)
+        throw error
+      }
+      if (!reservation) continue
+      let report, errorCode, ticket = reservation.ticket
+      // 旧版单接口重试仍算一次生成、一次预留。双接口时立即切换。
+      const attempts = provider === 'primary' && !routing.fallback.apiKey && !ticket.probe ? 2 : 1
+      for (let attempt = 0; attempt < attempts; attempt++) {
+        if (attempt && !(ticket = circuit.acquire())) break
+        try {
+          const result = await aiRequest(input, prompt, settings)
+          report = { ...validate(result), fallback: false }
+          errorCode = null
+        } catch (error) {
+          const allowed = ['PROXY_INVALID', 'PROXY_TIMEOUT', 'ABORT_ERR', 'PROXY_CONNECT_FAILED', 'UPSTREAM_TLS_ERROR', 'ECONNREFUSED']
+          errorCode = error?.name === 'TimeoutError' ? 'PROXY_TIMEOUT'
+            : allowed.includes(error?.code) ? error.code : 'UPSTREAM_FAILED'
+        }
+        if (ticket) circuit.settle(ticket, settings, errorCode)
+        if (report) break
+      }
+      // 隧道建立前失败不计费；已发送的请求即便结果无效也可能产生费用。
+      const refund = ['PROXY_INVALID', 'PROXY_CONNECT_FAILED', 'ECONNREFUSED', 'UPSTREAM_TLS_ERROR'].includes(errorCode) ? cost : 0
+      await store(db => settleReport(db, reservation, settings, detail, report, refund))
+      if (report) return report
+    }
+    logger.warn('改用本地报告')
+    await store(draft => recordAiFallback(draft, clock()))
     return { ...local(), fallback: true }
   }
 
@@ -215,7 +391,22 @@ export function createV3Handler(options = {}) {
     return !unsafeOutput.test(text)
   }
 
-  async function aiRequest(input, systemPrompt, { base, apiKey, model, effort, timeoutMs }) {
+  async function aiRequest(input, systemPrompt, settings) {
+    const signal = AbortSignal.timeout(settings.timeoutMs)
+    let abort
+    const timeout = new Promise((_, reject) => {
+      abort = () => reject(signal.reason)
+      signal.addEventListener('abort', abort, { once: true })
+    })
+    try {
+      return await Promise.race([readModel(input, systemPrompt, settings, signal), timeout])
+    } finally {
+      signal.removeEventListener('abort', abort)
+    }
+  }
+
+  async function readModel(input, systemPrompt, settings, signal) {
+    const { base, apiKey, model, effort } = settings
     // 同时过滤嵌套记录中附带的身份字段。
     const privateField = /^(?:systemPrompt|prompt|username|name|password|passwordHash|ip|clientIp|accountId|guestId|token|profile)$/i
     const payload = JSON.stringify(input, (key, value) => privateField.test(key) ? undefined : value)
@@ -232,11 +423,11 @@ export function createV3Handler(options = {}) {
     }
     if (/^gpt-[56]/i.test(model)) body.reasoning_effort = effort
 
-    const response = await requestProvider(base + '/chat/completions', {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
+    const response = await sendModelRequest(base + '/chat/completions', {
+      method: 'POST', redirect: 'error', signal,
       headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-    })
+    }, settings)
     check(response.ok, '大模型这次没有返回内容。', 502)
     const data = await response.json()
     const content = data.choices?.[0]?.message?.content?.trim()
@@ -275,7 +466,7 @@ export function createV3Handler(options = {}) {
     return /[。！？]$/.test(text) ? text : text + '。'
   }
 
-  function generateReport(db, session, selected) {
+  function generateReport(db, session, selected, detail, routing) {
     const aiPayload = {
       session,
       validTaskIds: session.draw?.length ? session.draw : session.results.map(row => row.id),
@@ -289,7 +480,7 @@ export function createV3Handler(options = {}) {
       selected === 'weekly' ? '每段计划的 task 填 validTaskIds 中的单个编号字符串。' : '只返回上述四个字段。',
     ].filter(Boolean).join('\n')
     return runAi({
-      input: aiPayload,
+      input: aiPayload, detail, routing,
       prompt: systemPrompt,
       estimate: 5,
       local: () => generateGroundedAiReport(session, selected),
@@ -355,6 +546,21 @@ export function createV3Handler(options = {}) {
   async function route(req, res, url, policy) {
     const method = req.method
     const pathname = decodeURIComponent(url.pathname.slice('/api/v3/'.length).replace(/\/$/, ''))
+    const needsSettings = ['health', 'session', 'account', 'beta/unlock', 'admin/state', 'admin/config', 'admin/content',
+      'auth/register', 'auth/login', 'login', 'auth/wechat',
+      'reports', 'ai/analyze', 'ai/endurance-check', 'ai/weekly-review'].includes(pathname)
+    let settings = env
+    if (needsSettings && options.readModelSettings) {
+      try {
+        settings = { ...env, ...await options.readModelSettings() }
+      } catch {
+        settings = { ...env, OPENAI_API_KEY: '', QWEN_API_KEY: '' }
+      }
+    }
+    const routing = routingSettings(settings)
+    const betaDailyReportLimit = integer(settings.BETA_DAILY_REPORT_LIMIT, 1)
+    const betaSettings = { betaFree, betaDailyReportLimit, icpBeian }
+    const clientConfig = config => ({ ...publicConfig(config), ...betaSettings })
     if (pathname === 'health' && method === 'GET') {
       const { info, budget } = await store.health()
       const ok = info.status !== 'error'
@@ -364,8 +570,8 @@ export function createV3Handler(options = {}) {
         releaseMode: betaFree ? 'beta' : 'production',
         modeLabel: betaFree ? '免费内测' : '正式运行',
         ...betaSettings, store: info, config: { icpBeian }, betaSkipPaywall: legacySkipPaywall,
-        aiConfigured: await modelSettings().then(settings => Boolean(settings.apiKey), () => false),
-        paymentStatus: getPaymentStatus(env), dailyAiCapCny: Math.min(capCents(env) / 100, budget),
+        aiConfigured: Boolean(routing.primary.apiKey || routing.fallback.apiKey),
+        paymentStatus: getPaymentStatus(env), dailyAiCapCny: Math.min(routing.primary.cap / 100, budget),
       }
     }
     const channel = normalizeChannel(req.headers['x-channel'] || url.searchParams.get('from'))
@@ -456,7 +662,7 @@ export function createV3Handler(options = {}) {
       check(current.admin, '请先登录管理后台。', 401)
       if (pathname === 'admin/state' && method === 'GET') {
         const db = await store(value => value, false)
-        return { config: adminConfig(db, now), status: getPaymentStatus(env) }
+        return { config: adminConfig(db, clock(), routing, betaSettings), status: getPaymentStatus(env) }
       }
       if (method === 'POST' && ['admin/invites', 'admin/invites/revoke'].includes(pathname)) {
         const input = await body(req)
@@ -483,12 +689,12 @@ export function createV3Handler(options = {}) {
         const patch = await body(req)
         return store(db => {
           const before = JSON.stringify(db.config)
-          updateConfig(db.config, patch, capCents(env) / 100)
+          updateConfig(db.config, patch, routing.primary.cap / 100, routing.fallback.cap / 100)
           if (before !== JSON.stringify(db.config)) db.audit.unshift({
             id: 'config-' + randomBytes(8).toString('hex'), at: now,
             action: '修改系统设置', detail: '保存了价格、内容、开关或提示词', operator: 'admin',
           })
-          return { config: adminConfig(db, now), revision: db.config.revision }
+          return { config: adminConfig(db, clock(), routing, betaSettings), revision: db.config.revision }
         })
       }
       if (pathname === 'admin/content' && method === 'POST') {
@@ -563,6 +769,7 @@ export function createV3Handler(options = {}) {
           }
           if (guestRecord.source) saved.source ??= guestRecord.source
           mergeAttribution(db, saved, guestRecord, channel, now)
+          mergeAiUsage(db, guest.id, id, clock())
           saved.account = mergeGuest(saved.account, guestRecord.account)
           db.guests[guest.id] = {
             account: createAccount(guest.id), banned: false, createdAt: guestRecord.createdAt, mergedTo: id,
@@ -872,17 +1079,8 @@ export function createV3Handler(options = {}) {
       const pendingKey = `${account.id}:${key}`
       if (pendingReports.has(pendingKey)) return pendingReports.get(pendingKey)
       limits.ai(ip, account.id)
-      const task = generateReport(db, session, selected).then(async report => {
-        if (!report.fallback) {
-          await store(draft => {
-            draft.aiReports ??= {}
-            // 生成期间访客也可能刚好完成注册。
-            const accountId = draft.guests[account.id]?.mergedTo ?? account.id
-            draft.aiReports[key] = { accountId, report }
-          })
-        }
-        return report
-      }).finally(() => pendingReports.delete(pendingKey))
+      const task = generateReport(db, session, selected, { id: record.mergedTo || account.id, key }, routing)
+        .finally(() => pendingReports.delete(pendingKey))
       pendingReports.set(pendingKey, task)
       return task
     }
@@ -892,6 +1090,7 @@ export function createV3Handler(options = {}) {
       check(Array.isArray(input.keyConditions) && Array.isArray(input.keywords), '请提交文章内容和复述记录。')
       const { coreClaim, keyConditions, keywords, answer, paragraphMs, rewindCount, blurCount } = input
       return runAi({
+        routing,
         input: { coreClaim, keyConditions, keywords, answer, paragraphMs, rewindCount, blurCount },
         prompt: await store(db => db.config.prompts.endurance, false),
         estimate: 2,
@@ -905,6 +1104,7 @@ export function createV3Handler(options = {}) {
       check(Array.isArray(input.days), '请提交最近七天的练习记录。')
       const days = input.days.slice(-7)
       return runAi({
+        routing,
         input: { days },
         prompt: await store(db => db.config.prompts.weeklyReview, false),
         estimate: 3,

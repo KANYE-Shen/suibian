@@ -9,6 +9,8 @@ import {
   saveAdminConfig,
   setAdminPrice,
   setScienceEnabled,
+  type AiProviderStats,
+  type AiRoutingStatus,
   type AdminLesson,
   type AdminUser,
   type CuratedLink,
@@ -20,6 +22,47 @@ import { Heading } from './ui.tsx'
 import { SkeletonBlock } from './v3MotionUI.tsx'
 import { games, type GameId } from './v3Training.ts'
 import { groups, titles, type TaskId } from './v3Tasks.ts'
+
+function ProviderUsage({ stats }: { stats: AiProviderStats }) {
+  return <>
+    <strong>{stats.model}{!stats.configured && '（未配置）'}</strong>
+    <span>今日调用 {stats.calls} 次 · 成功率 {stats.successRate === null ? '—' : `${stats.successRate}%`}</span>
+    <b>¥{stats.spentCny.toFixed(2)} / ¥{stats.budgetCny.toFixed(2)}</b>
+    <span>今日预估花费 / 每日封顶</span>
+  </>
+}
+
+function RoutingCards({ routing }: { routing: AiRoutingStatus }) {
+  const { primary, fallback, localFallbacksToday, dailyPrimaryLimit, dailyTotalLimit } = routing
+  const connection = primary.bindLoopbackOnly ? '本机 Clash 代理' : '外部代理'
+  const proxy = { direct: '直连', standby: '待命', healthy: '正常', error: '连接异常' }
+  const circuit = { closed: '正常闭合', open: '已熔断，直走千问', half_open: '半开试探中' }
+  return <div className="v3-ai-usage">
+    <article className="border-trace">
+      <strong>主力接口 · OpenAI</strong>
+      <span>{primary.proxyConfigured ? `${connection} · ` : ''}{proxy[primary.proxyStatus]}</span>
+      <ProviderUsage stats={primary} />
+      <strong>熔断器：{circuit[primary.circuitState]}</strong>
+      <span>连续失败 {primary.consecutiveFailures} 次，{primary.failureThreshold} 次触发熔断</span>
+      {primary.circuitState === 'open' && primary.circuitOpenUntil &&
+        <span>{new Date(primary.circuitOpenUntil).toLocaleTimeString('zh-CN')} 后可试探</span>}
+    </article>
+    <article className="border-trace">
+      <strong>兜底接口 · 通义千问 Qwen</strong>
+      <span>国内直连</span>
+      <ProviderUsage stats={fallback} />
+      <strong>今日触发兜底 {fallback.fallbackTriggers ?? 0} 次</strong>
+    </article>
+    <article className="border-trace">
+      <strong>本地规则报告</strong>
+      <span>外部接口不可用或达到上限时使用</span>
+      <b>今日降级 {localFallbacksToday} 次</b>
+      <strong>每账号每日详细报告配额</strong>
+      <span>主力最多 {dailyPrimaryLimit} 次，两接口合计最多 {dailyTotalLimit} 次。</span>
+      <span>邀请码只解锁报告，不增加配额。</span>
+    </article>
+  </div>
+}
 
 const panels = [
   '哪一步跑掉了人', '不同人群和成绩对比', '内容和题库开关', '单个用户与手动开通', '每日花费、提示词与支付', '内测邀请码',
@@ -677,36 +720,38 @@ function AdminPanels({ api, sync, sandbox }: AdminProps) {
 
       {panel === 4 && <section className="v3-admin-panel border-trace">
         <h2>AI 每日用量与支付通道</h2>
-        <div className="v3-ai-usage">
-          <article className="border-trace">
-            <span>今日 AI 调用次数</span>
-            <b>{config.callsToday ?? 0} 次</b>
-          </article>
-          <article className="border-trace">
-            <span>今日预估花费 / 每日封顶</span>
-            <b>¥{config.spentTodayCny.toFixed(2)} / ¥{config.dailyBudgetCny.toFixed(2)}</b>
-          </article>
-          <article className="border-trace">
-            <span>今日自动降级次数（切本地报告）</span>
-            <b>{config.fallbacksToday ?? 0} 次</b>
-          </article>
-        </div>
-        <form className="v3-admin-form" onSubmit={event => {
+        {config.aiRouting ? <RoutingCards routing={config.aiRouting} /> : (
+          <p className="v3-admin-note">
+            今日调用 {config.callsToday ?? 0} 次，预估花费 ¥{config.spentTodayCny.toFixed(2)}，
+            降级 {config.fallbacksToday ?? 0} 次。
+          </p>
+        )}
+        <form className="v3-admin-form" key={config.revision} onSubmit={event => {
           event.preventDefault()
-          const amount = new FormData(event.currentTarget).get('dailyBudgetCny')
-          commit({ ...config, dailyBudgetCny: Number(amount) }, '每日花费封顶已保存')
+          const values = new FormData(event.currentTarget)
+          const dailyBudgetCny = Number(values.get('dailyPrimaryBudgetCny'))
+          const budgets = config.aiRouting ? {
+            dailyPrimaryBudgetCny: dailyBudgetCny,
+            dailyFallbackBudgetCny: Number(values.get('dailyFallbackBudgetCny')),
+          } : {}
+          commit({ ...config, dailyBudgetCny, ...budgets }, '每日花费封顶已保存')
         }}>
-          <label>每日 AI 花费封顶（元）
+          <label>{config.aiRouting ? '主力接口' : 'AI'}每日封顶（元）
             <input
-              key={`${config.revision}:${config.dailyBudgetCny}`}
-              name="dailyBudgetCny" type="number" min="0" step="0.01" required
-              defaultValue={config.dailyBudgetCny.toFixed(2)}
+              name="dailyPrimaryBudgetCny" type="number" min="0" step="0.01" required
+              defaultValue={(config.dailyPrimaryBudgetCny ?? config.dailyBudgetCny).toFixed(2)}
             />
           </label>
+          {config.aiRouting && <label>兜底接口每日封顶（元）
+            <input
+              name="dailyFallbackBudgetCny" type="number" min="0" step="0.01" required
+              defaultValue={config.aiRouting.fallback.budgetCny.toFixed(2)}
+            />
+          </label>}
           <button type="submit" className="v3-primary"><Save />保存封顶金额</button>
         </form>
         <label className="v3-admin-cap"><input type="checkbox" checked={config.simulateCap} onChange={event => commit({ ...config, simulateCap: event.target.checked })}/>模拟达到上限，切换到本地报告</label>
-        <p className="v3-admin-note">{config.simulateCap || config.spentTodayCny >= config.dailyBudgetCny ? '已达到上限，新的请求将使用本地报告。' : `离每日上限还剩 ¥${Math.max(0, config.dailyBudgetCny - config.spentTodayCny).toFixed(2)}。`}</p>
+        {config.simulateCap && <p className="v3-admin-note">新的请求将使用本地报告。</p>}
         <h3>四套系统提示词</h3>
         {Object.entries(config.prompts).map(([key, prompt], index) => <label className="v3-admin-prompt" key={key}>{[
           api.betaFree ? '单次报告' : `${money(config.prices.singleCents)} 单次报告`,

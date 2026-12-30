@@ -46,6 +46,7 @@ function emptyStore(cap) {
   }
   return {
     users: {}, guests: {}, sessions: {}, registrations: [], orders: {}, invites: {}, config, audit: [],
+    aiAccountUsage: {}, aiReports: {},
     ai: { date: '', calls: 0, spentCents: 0, fallbacks: 0 },
   }
 }
@@ -153,7 +154,50 @@ export function createStore(file, cap, env = process.env, logger = createLogger(
 export function dailyUsage(db, now) {
   const date = today(now)
   const current = db.ai.date === date ? db.ai : {}
-  return { date, calls: 0, spentCents: 0, ...current, fallbacks: current.fallbacks ?? 0 }
+  // 旧库只有一组调用记录，全部归入主力，不重置当天已用预算。
+  const empty = { calls: 0, successes: 0, failures: 0, spentCents: 0 }
+  const primary = current.primary ?? { ...empty, calls: current.calls ?? 0, spentCents: current.spentCents ?? 0 }
+  const fallback = current.fallback ?? { ...empty, fallbackTriggers: 0 }
+  return {
+    date, primary, fallback, fallbacks: current.fallbacks ?? 0,
+    calls: primary.calls + fallback.calls, spentCents: primary.spentCents + fallback.spentCents,
+  }
+}
+
+export function accountUsage(db, id, now) {
+  db.aiAccountUsage ??= {}
+  const date = today(now)
+  if (db.aiAccountUsage[id]?.date !== date) {
+    db.aiAccountUsage[id] = { date, primaryReports: 0, totalReports: 0 }
+  }
+  return db.aiAccountUsage[id]
+}
+
+export function mergeAiUsage(db, guestId, id, now) {
+  const guest = db.aiAccountUsage?.[guestId]
+  if (!guest) return
+  if (guest.date === today(now)) {
+    const saved = accountUsage(db, id, now)
+    saved.primaryReports += guest.primaryReports
+    saved.totalReports += guest.totalReports
+  }
+  delete db.aiAccountUsage[guestId]
+}
+
+export function providerBudget(config, provider, cap) {
+  const amount = provider === 'primary'
+    ? config.dailyPrimaryBudgetCny ?? config.dailyBudgetCny
+    : config.dailyFallbackBudgetCny ?? cap / 100
+  return Math.min(cap, Math.round(amount * 100))
+}
+
+function providerStats(stats, settings, budget) {
+  return {
+    name: settings.name, model: settings.model, configured: Boolean(settings.apiKey),
+    calls: stats.calls, successes: stats.successes, failures: stats.failures,
+    successRate: stats.calls ? Math.round(stats.successes * 10000 / stats.calls) / 100 : null,
+    spentCny: stats.spentCents / 100, budgetCny: budget / 100,
+  }
 }
 
 export function recordAiFallback(db, now) {
@@ -260,12 +304,23 @@ function channelFunnels(db) {
   return counts
 }
 
-export function adminState(db, status, now, limit, extra = {}) {
+export function adminState(db, status, now, routing, extra = {}) {
   const accounts = Object.values(db.users)
   const users = accounts.map(record => adminUser(record, now)).sort((a, b) => b.lastActive - a.lastActive)
   const orders = Object.values(db.orders)
   const paid = orders.filter(order => order.status === 'paid')
   const usage = dailyUsage(db, now)
+  const { primary, fallback, dailyPrimaryLimit, dailyTotalLimit, health } = routing
+  const primaryBudget = providerBudget(db.config, 'primary', primary.cap)
+  const fallbackBudget = providerBudget(db.config, 'fallback', fallback.cap)
+  const aiRouting = {
+    primary: { ...providerStats(usage.primary, primary, primaryBudget), ...health },
+    fallback: {
+      ...providerStats(usage.fallback, fallback, fallbackBudget),
+      fallbackTriggers: usage.fallback.fallbackTriggers,
+    },
+    localFallbacksToday: usage.fallbacks, dailyPrimaryLimit, dailyTotalLimit,
+  }
   const count = fn => accounts.filter(fn).length
   const funnel = {
     visits: users.length,
@@ -286,7 +341,8 @@ export function adminState(db, status, now, limit, extra = {}) {
   return {
     ...db.config, ...extra, users, audit: db.audit, funnel, channelFunnels: channelFunnels(db), cohorts, invites: listInvites(db),
     callsToday: usage.calls, fallbacksToday: usage.fallbacks, spentTodayCny: usage.spentCents / 100,
-    dailyBudgetCny: Math.min(db.config.dailyBudgetCny, limit),
+    aiRouting, dailyBudgetCny: primaryBudget / 100,
+    dailyPrimaryBudgetCny: primaryBudget / 100, dailyFallbackBudgetCny: fallbackBudget / 100,
     revenueCents: paid.reduce((sum, order) => sum + (order.mode === 'mock' ? 0 : order.amountCents), 0),
     gateways: {
       wechat: gateway('微信官方支付 V3', status.wechat_official),
@@ -306,7 +362,7 @@ function toggle(value) {
   return value
 }
 
-export function updateConfig(config, patch, limit) {
+export function updateConfig(config, patch, limit, fallbackLimit) {
   if (patch.revision !== undefined) {
     check(patch.revision === config.revision, '设置已经改过，请重新打开后台再保存。', 409)
   }
@@ -355,10 +411,14 @@ export function updateConfig(config, patch, limit) {
       }
     })
   }
-  const cap = patch.dailyBudgetCny !== undefined ? patch.dailyBudgetCny : patch.dailyAiCapCny
+  const cap = patch.dailyPrimaryBudgetCny ?? patch.dailyBudgetCny ?? patch.dailyAiCapCny
+  const amount = (value, max) => Math.round(Math.max(0, Math.min(max, Number(value) || 0)) * 100) / 100
   if (cap !== undefined) {
-    const amount = Math.max(0, Math.min(limit, Number(cap) || 0))
-    config.dailyBudgetCny = Math.round(amount * 100) / 100
+    config.dailyPrimaryBudgetCny = amount(cap, limit)
+    config.dailyBudgetCny = config.dailyPrimaryBudgetCny
+  }
+  if (patch.dailyFallbackBudgetCny !== undefined) {
+    config.dailyFallbackBudgetCny = amount(patch.dailyFallbackBudgetCny, fallbackLimit)
   }
   config.revision++
 }

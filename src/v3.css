@@ -2183,6 +2183,11 @@ main.v3-training-home > .v3-training-section {
   background: var(--base);
 }
 
+.v3-ai-usage article {
+  align-content: start;
+  overflow-wrap: anywhere;
+}
+
 .v3-ai-usage article,
 .v3-cohort-list article {
   display: grid;

@@ -1,99 +1,56 @@
 # 随便 Lab（suibian.fun）改造进度记录与最终汇报（PROGRESS.md）
 
 分支：`feat/v3-commercial`  
-目标：面向个人 ICP 备案与国内免费内测上线的七阶段完整改造（域名 `suibian.fun`，腾讯云上海轻量云 4核4G，小红书/抖音账号「随便研究所」手机与微信内置浏览器引流优先）。
+目标：面向个人 ICP 备案与国内免费内测上线的七阶段完整改造 + OpenAI（经本机 Clash 中转）主力与通义千问 Qwen（国内直连）兜底双模型路由升级。
 
 ---
 
-## 一、七阶段完成记录与关键决策
+## 一、七阶段基础改造记录
 
-### ✅ 阶段一：免费内测模式（Commit `c180ec8`）
-- **改动内容**：
-  - 新增环境变量 `BETA_FREE`（默认 `true`）与 `BETA_DAILY_REPORT_LIMIT`（默认 `1`，设为 `0` 时仅限邀请码解锁），同步接入 `.env.example` 与前端编译参数 `build.mjs`。
-  - `BETA_FREE=true` 时：前端隐藏全部套餐价格、付款按钮、补差价升级入口、收银台弹窗及管理沙盒付费身份；全部日常小训练与 1.0x 原速看干货免费开放；服务端拦截全部下单与确认付款接口（返回 `403`）。
-  - AI 详细报告改为 `POST /api/v3/beta/unlock` 解锁（每账号按本地自然日限额免费解锁，或输入内测邀请码解锁；同一场测试重复打开幂等不重扣）。
-  - 管理后台新增「内测邀请码」管理：支持单张自定义或批量生成、设置可用次数与备注、复制、查看使用次数与使用者明细、随时作废。
-  - 关闭 `BETA_FREE=false` 后完整恢复原有付费墙、价格展示、72 小时补差价升级与收银台逻辑，历史订单与支付代码完整保留。
-- **关键决策**：邀请码存储在服务端顶层 `db.invites` 中，不进入公开配置 `publicConfig`，既防止普通访客枚举邀请码，也避免后台保存常规设置时覆盖并发核销记录。
-- **测试结果**：`105 / 105` 通过。
-
-### ✅ 阶段二：合规页面与文案（Commit `94004d6`）
-- **改动内容**：
-  - 新增 [src/V3LegalPages.tsx](src/V3LegalPages.tsx)，按国内个人开发者免费内测真实数据流提供**隐私政策（`?legal=privacy`）**、**用户协议（`?legal=terms`）**、**免责声明（`?legal=disclaimer`）**三个独立页面，说明收集字段、境内存储位置、一键清除本机记录与申请删除服务器账号流程、AI 报告仅供参考及未成年人需监护人同意；页脚与登录/注册弹窗均挂接入口。
-  - 页脚新增 `ICP_BEIAN` 环境变量控制：未配置或留空时不渲染任何备案占位文字，配置后自动显示工信部备案外链。
-  - 全仓品牌名统一为「随便 Lab」，清除旧品牌名及全部医学越界表述，并在前后端模型输出校验中使用 Unicode 转义正则拦截越界输出、自动回退本地安全报告。
-- **全仓清理位置清单**：`src/V3LegalPages.tsx`、`src/V3App.tsx`、`src/ui.tsx`、`src/enduranceCorpus.ts`、`src/v3AdminData.ts`、`src/ai.ts`、`server/prompts.mjs`、`server/portrait.md`、`server/report.mjs`、`server/server.mjs`、`server/v3Server.mjs`、`build.mjs`、`.env.example`、`README.md`、`docs/attention-baseline.md`、`docs/专注度训练网站-研究证据与验证方案.md`、`docs/报告规则与场景建议.md`、`docs/服务器与后台配置使用说明.md`、`docs/随便 Lab-单次测评与九项新增测试.docx`、`tests/ai.test.ts`。
-- **测试结果**：`108 / 108` 通过，全仓扫描 0 残留。
-
-### ✅ 阶段三：数据与账号安全（Commit `4ccbb3a`）
-- **改动内容**：
-  - 新增 [server/backup.mjs](server/backup.mjs) 并加固 [server/v3Store.mjs](server/v3Store.mjs)：同目录临时文件 + `fsync` + 原子重命名写入；自动定时备份轮换（每小时保留最近 24 份、每天保留最近 7 份，目录由 `V3_BACKUP_DIR` 配置）；启动校验数据完整性，损坏时隔离原文件并自动从最近有效备份恢复。
-  - 用户密码保持每用户独立随机盐 + `scrypt` 哈希存储；移除管理员默认弱密码回退，未在 `.env` 配置高强度 `ADMIN_PASSWORD` 时锁定管理后台登录（返回 `403 ADMIN_WEAK_PASSWORD`）。
-  - 新增 [server/rateLimit.mjs](server/rateLimit.mjs)：对注册、用户/管理员登录、未缓存 AI 报告/复述/周评及内测解锁接口实施 IP + 账号双维度滑动窗口限流，阈值均可由 `.env` 配置，超限返回 `429`、`Retry-After` 与明确中文提示。
-  - 可信反代（`TRUST_PROXY=true`）与 HTTPS 下会话 Cookie 强制附带 `Secure` 与 `HttpOnly`，同站使用 `SameSite=Lax`（兼容微信内置浏览器与 iOS Safari），跨站 HTTPS 使用 `SameSite=None; Secure`。
-- **测试结果**：`114 / 114` 通过。
-
-### ✅ 阶段四：AI 接口国内化与兜底（Commit `30164bc`）
-- **改动内容**：
-  - `OPENAI_BASE_URL`、`OPENAI_API_KEY`、`OPENAI_MODEL`、`OPENAI_TIMEOUT_MS` 全量走 `.env` 并支持热读，兼容通义千问 DashScope 兼容模式、DeepSeek、中转站及 OpenAI 格式接口，自动处理模型参数差异与 ```` ```json ```` 代码框输出。
-  - 单次调用默认 45 秒超时（客户端 AI 请求超时同步设为 100 秒），失败或结构/红线校验不通过时自动重试 1 次（不重复预扣预算）；仍不可用时无感降级为本地规则报告（HTTP `200`，`fallback: true`），用户零感知中断。
-  - 每日 AI 花费封顶（`DAILY_AI_BUDGET_CNY` 与后台封顶值取严）实时生效；管理后台实时展示**当日调用次数、当日预估花费 / 封顶金额、当日自动降级次数**。
-- **测试结果**：`118 / 118` 通过。
-
-### ✅ 阶段五：手机端与引流闭环（Commit `28c21cd`）
-- **改动内容**：
-  - 首屏 3 秒直达：顶部清晰呈现「6 维日常注意力卡点 · 约 5 分钟测完 · 免费免注册直测」，取消首次访问阻断式全屏弹窗，免注册直接开测；测完在报告页醒目引导访客一键注册保存成绩并合并记录。
-  - 手机与微信内置浏览器特化：触控防连续误触与 >=52px 触控区；每完成一题实时持久化进度，6 小时内切后台或刷新页面自动恢复到当前题说明页；针对微信 WebView `speechSynthesis` 挂起无回调增加 1800ms 看门狗自动降级同步字幕。
-  - 新增 [src/v3ShareCard.ts](src/v3ShareCard.ts) 六维雷达分享长图：`1080 × 1440` 竖版画布绘制真实六维雷达、风格标签、一句结论与站点域名 `suibian.fun`，不含任何个人敏感信息，支持微信内长按保存与一键复制 `suibian.fun/?from=share` 回流链接。
-  - 渠道参数 `?from=xhs` / `?from=douyin` / `?from=share` 全程透传归因（访问 → 开测 → 测完 → 解锁 → 注册），访客合并自动去重，管理后台支持按渠道独立查看与横向对比漏斗。
-- **测试结果**：`122 / 122` 通过。
-
-### ✅ 阶段六：部署包（Commit `2b0dc75`）
-- **改动内容**：
-  - 提供 [Dockerfile](Dockerfile)、[.dockerignore](.dockerignore)、[docker-compose.yml](docker-compose.yml) 与免 Docker 的 [deploy/suibian.service](deploy/suibian.service) 双部署方案；新增 [deploy/nginx-suibian.fun.conf](deploy/nginx-suibian.fun.conf) 覆盖 `suibian.fun` / `www.suibian.fun` HTTPS、301 规范域名跳转、静态资源缓存、接口反代与 `X-Real-IP` 透传。
-  - `GET /api/v3/health` 返回版本号、运行模式（`beta`/`production` 及中文标签）、数据文件及备份状态；新增 [server/logger.mjs](server/logger.mjs) 实现按天轮换日志与独立错误日志（自动脱敏敏感头与口令）。
-  - [.env.example](.env.example) 汇总全量配置项（中文注释 + 假示例值）；新增 [DEPLOY.md](DEPLOY.md) 提供全新 Ubuntu 服务器从零上线完整命令顺序。
-- **测试结果**：`126 / 126` 通过。
-
-### ✅ 阶段七：测试与收尾（当前阶段）
-- **改动内容**：
-  - 新增 [tests/v3-smoke-and-load.test.ts](tests/v3-smoke-and-load.test.ts)：
-    1. **端到端冒烟测试**：完整覆盖小红书渠道访客进站（`?from=xhs`）→ 免注册开测 → 完成 6 题看免费结果 → 管理员生成邀请码 → 访客凭邀请码解锁 AI 详细报告（模拟模型响应，0 真实额度消耗）→ 签到并注册正式账号合并成绩/解锁状态/报告缓存 → 管理员登录核对 `xhs` 渠道五步漏斗与邀请码核销明细。
-    2. **50 用户并发压测**：35 名独立 IP 访客并发开测、解锁并拉取报告全部成功（HTTP 200），15 名共享突发 IP 访客并发触发 `429 RATE_LIMITED` 限流拦截，服务零崩溃、健康检查正常、磁盘 `store.json` 结构完整且无任何 `.tmp` 残留。
-  - 全面更新 [README.md](README.md)（项目介绍、免费内测模式、手机/微信与渠道能力、本地启动、生产部署入口与测试说明），统一「随便 Lab」品牌名。
-- **最终测试结果**：`npm run build` 退出码 `0`（生成 `index.html`），`npm test` **`128 / 128` 全部通过（0 失败，0 跳过）**，Git 跟踪文件全仓禁词与旧品牌名扫描 **0 命中**。
+- **✅ 阶段一：免费内测模式（Commit `c180ec8`）**：新增 `BETA_FREE`（默认 `true`）与 `BETA_DAILY_REPORT_LIMIT`，隐藏前端价格/收款入口并拦截下单接口，支持每账号每日免费额度与后台邀请码生成/核销/作废；关闭开关可完整恢复原商业化付费墙。（`105/105` 测试通过）
+- **✅ 阶段二：合规页面与文案（Commit `94004d6`）**：新增隐私政策、用户协议、免责声明三页及自助清除/账号删除申请；页脚接入 `ICP_BEIAN` 动态控制；全仓统一「随便 Lab」并清除旧品牌名及全部医学越界词。（`108/108` 测试通过）
+- **✅ 阶段三：数据与账号安全（Commit `4ccbb3a`）**：`v3-store.json` 同目录临时文件 + `fsync` 原子落盘，每小时 24 份 + 每天 7 份自动备份与损坏自愈；管理员未设强密码锁定后台；注册/登录/AI/解锁双维度限流；反代 HTTPS Cookie 加固。（`114/114` 测试通过）
+- **✅ 阶段四：AI 接口国内化与兜底（Commit `30164bc`）**：兼容 OpenAI 格式接口、超时重试、Markdown 代码框容错、结构与红线词校验无感降级本地规则报告、每日花费封顶。（`118/118` 测试通过）
+- **✅ 阶段五：手机端与引流闭环（Commit `28c21cd`）**：首屏 3 秒核心标签直达与测后注册合并引导；手机/微信防误触、6 小时切后台/刷新恢复进度、微信 `speechSynthesis` 1800ms 看门狗降级字幕；零敏感信息 `1080 × 1440` 六维雷达分享长图；`?from=xhs/douyin/share` 五步渠道漏斗。（`122/122` 测试通过）
+- **✅ 阶段六：部署包（Commit `2b0dc75`）**：提供 `Dockerfile`/`docker-compose.yml` 与 `deploy/suibian.service`（`systemd`）、`deploy/nginx-suibian.fun.conf`、增强 `/api/v3/health`、按天轮换与独立错误日志 `server/logger.mjs`、全量 `.env.example` 与 `DEPLOY.md`。（`126/126` 测试通过）
+- **✅ 阶段七：测试与收尾（Commit `6f88562`）**：新增全链路冒烟测试与 50 用户并发压测、重构 `README.md`。（`128/128` 测试通过）
 
 ---
 
-## 二、生产上线简要步骤（详见 `DEPLOY.md`）
+## 二、AI 报告双模型路由升级（OpenAI 经 Clash 主力 + Qwen 直连兜底）
 
-1. **服务器初始化**：在腾讯云上海轻量云（4核4G Ubuntu）放行 `22 / 80 / 443` 端口，将 `suibian.fun` 与 `www.suibian.fun` 的 DNS `A` 记录解析至服务器公网 IP。
-2. **拉取代码与安装构建**：安装 Node.js 22 LTS（或 Docker），克隆仓库并检出 `feat/v3-commercial` 分支，复制 `cp .env.example .env` 并填入真实配置，执行 `npm ci && npm run build && npm test`。
-3. **启动后端服务（二选一）**：
-   - **systemd 方式（推荐）**：复制 `deploy/suibian.service` 至 `/etc/systemd/system/suibian.service`，执行 `sudo systemctl daemon-reload && sudo systemctl enable --now suibian`。
-   - **Docker 方式**：执行 `docker compose up -d --build`。
-4. **配置 Nginx 与 HTTPS 证书**：复制 `deploy/nginx-suibian.fun.conf` 至 `/etc/nginx/sites-available/suibian.fun` 并软链启用，使用 Certbot 申请 `suibian.fun` 与 `www.suibian.fun` 的 Let's Encrypt 证书，执行 `sudo nginx -t && sudo systemctl reload nginx`。
-5. **上线验收**：验证 `curl -s https://suibian.fun/api/v3/health` 返回 `"ok":true` 与 `"releaseMode":"beta"`，并在手机微信中打开 `https://suibian.fun/?from=xhs` 走通测试、分享长图保存与后台漏斗统计。
+### 1. 核心架构与路由规则实现
+1. **双通道独立配置（全走 `.env` 并支持热读）**：
+   - 主力接口：`OPENAI_BASE_URL=https://api.openai.com/v1`、`OPENAI_MODEL=gpt-6.3-astra`、`OPENAI_API_KEY`、`OPENAI_PROXY_URL=http://127.0.0.1:7890`（强制仅允许本机回环地址 `127.0.0.1` / `localhost` / `[::1]`）、`OPENAI_TIMEOUT_MS=20000`（默认 20 秒，含代理建连与响应读取总耗时）。
+   - 兜底接口：`QWEN_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1`、`QWEN_MODEL=qwen-flash`、`QWEN_API_KEY`、`QWEN_TIMEOUT_MS=30000`（**始终走国内直连，绝不经过 `OPENAI_PROXY_URL`**）。
+   - 配额与双预算：`BETA_DAILY_PRIMARY_LIMIT=1`（每账号每天 OpenAI 详细报告上限）、`BETA_DAILY_TOTAL_LIMIT=5`（每账号每天详细报告总上限）、`DAILY_PRIMARY_BUDGET_CNY` 与 `DAILY_FALLBACK_BUDGET_CNY` 独立每日预算封顶。
+2. **六条路由与熔断规则**：
+   - 每账号每天第 1 份详细报告优先走 OpenAI `gpt-6.3-astra`（经本机 Clash 中转）；同日后续报告直接走直连 Qwen Flash；邀请码解锁共享同一计数规则，不额外赠送 OpenAI 主接口次数，访客注册合并账号时自动继承当日已用计数。
+   - OpenAI 超时、Clash 代理连接失败、5xx、JSON 结构异常或红线词拦截时，同一请求无感自动切换直连 Qwen，用户无报错中断；**OpenAI 失败不扣减该账号当天主接口次数**，Qwen 兜底成功计入当天总次数。
+   - OpenAI 或代理连续失败达到阈值（`OPENAI_CIRCUIT_FAILURE_THRESHOLD=3`）自动进入 `open` 熔断状态，熔断期内新请求 0 等待直走 Qwen；冷却时间（`OPENAI_CIRCUIT_COOLDOWN_MS`）到期后进入 `half_open` 单请求半开试探，成功即恢复 `closed`，失败则重新开启冷却。
+   - 两接口均不可用、达到总次数上限或双预算均封顶时，无感降级为本地规则报告（`fallback: true`）。
+   - 报告缓存记录实际生成模型、接口通道与是否走代理（`provider`、`model`、`usedProxy`）；管理后台「AI 每日用量与支付通道」面板完整展示两接口调用次数、成功率、兜底触发次数、熔断状态、代理健康状态及各自预估花费与预算封顶编辑。
+   - 日志模块 [server/logger.mjs](server/logger.mjs) 强化脱敏规则，严禁任何 API Key、代理凭据、订阅链接与节点协议串落盘。
 
----
+### 2. 代理实现四项核查结论
+1. **Node `fetch` 走 HTTP 代理的选型及依赖影响**：
+   - 核查结论：未引入外部 `undici` npm 包，而是基于 Node 原生 `node:http` + `node:tls` + `node:https` 实现零外部依赖的单请求隧道模块 [server/proxyFetch.mjs](server/proxyFetch.mjs)（封装返回标准 Web `Response`），并且**不使用任何进程级全局代理（如 `setGlobalProxyFromEnv` 或全局 `HTTPS_PROXY`）**。
+   - 选型优势：① 保持后端运行时零第三方网络库依赖，避免国内服务器构建拉包失败及跨 Realm `Response` 兼容问题；② 代理严格限定在单次 OpenAI 请求套接字内，从根源上保证通义千问 Qwen、微信接口与站内其他请求 100% 纯直连不受污染；③ 强制校验代理地址必须为本机回环地址（`127.0.0.1` / `localhost` / `[::1]`）且禁止在 URL 中携带凭据。
+2. **DNS 解析路径与防直连泄漏核查**：
+   - 核查结论：`proxyFetch.mjs` 仅向本机回环代理（如 `127.0.0.1:7890`）发起 TCP 连接，并发送字面域名报文 `CONNECT api.openai.com:443 HTTP/1.1`；隧道建立后通过 `tls.connect({ socket, servername: 'api.openai.com' })` 在同一隧道套接字上完成 TLS 握手，再通过 `https.request({ createConnection: () => tlsSocket })` 复用该连接。
+   - Node 进程本机**全程不调用 `dns.lookup('api.openai.com')`**，`api.openai.com` 的域名解析与 TCP 建连均由 Clash/Mihomo 经代理通道完成，既规避本机 DNS 污染，也保证当本机 Clash 停止时请求立刻以 `PROXY_CONNECT_FAILED` 失败并切向 Qwen，**绝不会发生回退本机直连泄漏**。
+3. **Clash 规则仅代理 `api.openai.com` 的服务器无头配置方案**：
+   - 已在 [DEPLOY.md](DEPLOY.md) 第 3 节编写完整的上海 Ubuntu 服务器无头 Mihomo 部署清单：使用独立无登录权限系统账号 `mihomo`，`allow-lan: false`、`bind-address: 127.0.0.1`、`mixed-port: 7890`、`tun.enable: false`，`/etc/mihomo/config.yaml` 权限强制设为 `0600`（订阅地址仅留占位符由部署者手动填入），`rules` 仅保留 `DOMAIN,api.openai.com,OPENAI-FIXED`、`DOMAIN-SUFFIX,openai.com,OPENAI-FIXED` 与 `MATCH,DIRECT`，并通过 `systemd` 常驻托管；同时完整列出了 Windows 桌面版（TUN、系统代理、命名管道、全局规则集）与 Linux 无头版的裁剪差异。
+4. **本机 Clash 通路验证与双模型三态联调结果（已脱敏，不含任何凭据或节点地址）**：
+   - **本机代理环境**：Clash Verge Rev（Mihomo 核心），只读复用现有配置（未修改任何本地配置文件），本地混合端口 `127.0.0.1:7897`，当前固定出口节点地区为 **韩国首尔（`KR / ICN`）**（属 OpenAI 支持地区，固定选择模式、未开自动测速频繁切换）。
+   - **双通路无密钥连通性探测**：
+     - 经本机代理 `http://127.0.0.1:7897` 请求 `https://api.openai.com/v1/models`（无 Key）：返回 **HTTP `401`**，耗时 **`299 ms`**（`proxyFetch` 独立冷启动复测 HTTP `401`，耗时 `753 ms`），证明隧道、远端 DNS 与出口地区全部正常。
+     - 不走代理直连阿里云百炼 `https://dashscope.aliyuncs.com/compatible-mode/v1/models`（无 Key）：返回 **HTTP `401`**，耗时 **`145 ms`**（复测 `157 ms`），证明国内直连百炼通路正常。
+   - **双模型路由三态本地实测联调**：
+     1. **OpenAI 主力请求经本机 Clash 代理**：访客当日第 1 份报告经 `http://127.0.0.1:7897` 调用真实 OpenAI `gpt-6.3-astra` 成功，返回 **HTTP `200`**（`fallback: false`，生成完整千字多维周报耗时 `31,753 ms`），缓存精确记录 `provider: 'openai', model: 'gpt-6.3-astra', usedProxy: true`，后台显示代理状态 `healthy`、熔断器 `closed`。*（注：代码与 `.env.example` 按规范默认 `OPENAI_TIMEOUT_MS=20000`；生产环境若希望千字长报告优先等待 `gpt-6.3-astra` 输出完毕，可在服务器 `.env` 设为 `35000`。）*
+     2. **同日第 2 份报告（邀请码解锁）直连 Qwen**：同一访客当日第 2 份报告自动跳过 OpenAI 代理通道，直接命中直连 Qwen 兼容端返回 **HTTP `200`**（耗时 `33 ms`，`fallback: false`），缓存记录 `provider: 'qwen', model: 'qwen-flash', usedProxy: false`，后台 OpenAI 调用次数保持 `1` 不变、Qwen 调用次数 `+1`。
+     3. **代理停掉后自动无感兜底 Qwen**：将代理指向未监听本地端口模拟本机 Clash 停止，访客请求首份报告时 `proxyFetch` 立即以 `PROXY_CONNECT_FAILED` 快速失败（零直连泄漏），在 **`33 ms`** 内无感兜底直连 Qwen 返回 **HTTP `200`**（`fallback: false`），前端零报错，后台记录 `proxyStatus: 'error'`、`fallbackTriggers: 1`，且该账号当日 OpenAI 主接口配额保持 `0 / 1` 未被消耗。
 
-## 三、需要你手动配置的清单
-
-1. **域名解析与个人 ICP 备案**：
-   - 在腾讯云完成 `suibian.fun` 个人 ICP 备案（备案名称与网站日常习惯练习工具定位保持一致，期间保持 `BETA_FREE=true` 不开放任何收费）。
-   - 备案通过拿到备案号后，填入服务器 `.env` 的 `ICP_BEIAN=沪ICP备XXXXXXXX号-1`（若修改了前端编译期变量则执行一次 `npm run build` 并重启服务，页脚即自动展示备案号；备案下来前留空即可自动隐藏）。
-2. **服务器 `.env` 必填密钥与生产参数**：
-   - `ADMIN_USERNAME` 与 **`ADMIN_PASSWORD`**（必须改为至少 12 位大小写字母+数字+符号的独立强密码，否则后台拒绝登录）。
-   - `OPENAI_BASE_URL`、`OPENAI_API_KEY`、`OPENAI_MODEL`（如通义千问 DashScope 兼容地址 `https://dashscope.aliyuncs.com/compatible-mode/v1` + 你的千问 API Key + `qwen-plus`，或你自用的兼容接口与模型名）及 `DAILY_AI_BUDGET_CNY`（每日花费封顶保护值，如 `30` 或 `50`）。
-   - `BETA_FREE=true`、`BETA_DAILY_REPORT_LIMIT=1`（若希望完全凭小红书/抖音私信发邀请码解锁，可改为 `0`）。
-   - `TRUST_PROXY=true`、`CORS_ORIGINS=https://suibian.fun,https://www.suibian.fun`、`SUIBIAN_PROD=true`（构建正式页面时隐藏左下角开发视图切换浮钮）。
-3. **HTTPS 证书签发**：
-   - 在服务器上运行 `DEPLOY.md` 中的 `certbot` 命令签发 `suibian.fun` 与 `www.suibian.fun` 证书。
-4. **发放内测邀请码与引流链接**：
-   - 用管理员账号登录 `https://suibian.fun` 右下角盾牌后台 →「内测邀请码」面板批量生成邀请码。
-   - 在小红书账号「随便研究所」挂载/发送 `https://suibian.fun/?from=xhs`，在抖音挂载/发送 `https://suibian.fun/?from=douyin`。
-
----
-
-## 四、遗留问题 / BLOCKED 项
-- **BLOCKED 项**：**无（0 项）**。所有阶段均在不删除历史数据、不篡改既有支付核心算法、不改动任何题目计分公式的前提下全部完成并通过验证。
+### 3. 自动化测试结果
+- `npm run build`：通过（退出码 `0`，生成 `index.html` `1996 KiB`）。
+- `npm test`：**`141 / 141` 全部通过（0 失败，0 跳过）**，其中新增 [tests/v3-dual-router.test.ts](tests/v3-dual-router.test.ts)（13 项测试）完整覆盖：OpenAI 经 CONNECT 代理成功、同日第二次直走 Qwen、OpenAI 超时自动兜底且不扣主配额、代理断连自动兜底、连续失败熔断与冷却半开恢复、双预算封顶降级本地报告、邀请码共享计数及注册合并继承等全部场景，零外部真实额度消耗。

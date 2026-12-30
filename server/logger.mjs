@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 
 const defaultDir = fileURLToPath(new URL('./logs/', import.meta.url))
 const logName = /^(?:app|error)-(\d{4}-\d{2}-\d{2})\.log$/
-const sensitive = /authorization|cookie|password|api[_-]?key|token|bearer\s|sk-[\w-]+/i
+const sensitive = /authorization|cookie|password|api[_-]?key|token|bearer\s|sk-[\w-]+|subscribe|sub[_-]?url|(?:vmess|vless|trojan|ss|ssr|hysteria2):\/\/|uuid|\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b|https?:\/\/[^/\s]+@/i
 
 function calendarDay(date) {
   const pad = value => String(value).padStart(2, '0')

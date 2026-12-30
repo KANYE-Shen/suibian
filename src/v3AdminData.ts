@@ -90,7 +90,43 @@ export type ChannelFunnel = {
   registered: number
 }
 
+export type AiProviderStats = {
+  name: string
+  model: string
+  configured: boolean
+  calls: number
+  successes: number
+  failures: number
+  successRate: number | null
+  fallbackTriggers?: number
+  spentCny: number
+  budgetCny: number
+}
+
+export type AiRoutingStatus = {
+  primary: AiProviderStats & {
+    proxyConfigured: boolean
+    bindLoopbackOnly: boolean
+    lastCheckedAt: number | null
+    lastOkAt: number | null
+    lastErrorCode: string | null
+    proxyStatus: 'direct' | 'standby' | 'healthy' | 'error'
+    proxyLastError?: string
+    circuitState: 'closed' | 'open' | 'half_open'
+    consecutiveFailures: number
+    failureThreshold: number
+    circuitOpenUntil: number | null
+  }
+  fallback: AiProviderStats
+  localFallbacksToday: number
+  dailyPrimaryLimit: number
+  dailyTotalLimit: number
+}
+
 export type V3AdminConfig = {
+  aiRouting?: AiRoutingStatus
+  dailyPrimaryBudgetCny?: number
+  dailyFallbackBudgetCny?: number
   channelFunnels?: Record<string, ChannelFunnel>
   invites?: InviteCode[]
   betaFree?: boolean
@@ -367,5 +403,9 @@ export function addAudit(config: V3AdminConfig, userId: string, action: string, 
 }
 
 export function aiBudgetReached(config: V3AdminConfig) {
+  if (config.aiRouting) {
+    const { primary, fallback } = config.aiRouting
+    return config.simulateCap || [primary, fallback].every(row => !row.configured || row.spentCny >= row.budgetCny)
+  }
   return config.simulateCap || config.spentTodayCny >= config.dailyBudgetCny
 }

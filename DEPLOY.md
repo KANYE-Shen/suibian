@@ -1,20 +1,29 @@
 # 随便 Lab 部署指南｜suibian.fun
 
-目标主机：腾讯云上海轻量应用服务器，4 核 4 GB，Ubuntu 22.04 或 24.04 LTS。公网只经 Nginx 访问，应用入口为 `127.0.0.1:8787`。推荐 **systemd 直跑**，少一层网络和目录权限映射。需要镜像交付时选 Docker。两种方式只能启动一种，单个数据文件只能有一个写入进程。
+目标主机：腾讯云上海轻量应用服务器，4 核 4 GB，Ubuntu 22.04 或 24.04 LTS。公网只经 Nginx 访问，应用入口为 `127.0.0.1:8787`。AI 报告采用**「OpenAI 官方接口主力（经本机 Clash/Mihomo `127.0.0.1:7890` 中转）+ 通义千问 Qwen 百炼接口兜底（国内直连）」**双模型路由架构。
 
-以下命令在全新服务器的同一个 Bash 会话中执行，使用有 sudo 权限的普通运维账号。命令失败先停下排查。已有实例请先看第 8 节，不要覆盖原 `.env` 或存档。
+> **部署方式选择说明**：由于本机 Clash/Mihomo 代理严格只监听宿主机回环地址 `127.0.0.1:7890`（绝不绑 `0.0.0.0` 或桥接网卡），**生产环境强烈推荐采用「方式一：Node.js 22 与 systemd 直跑」**，使 Node 进程与本机代理直接通过 `127.0.0.1` 回环通信，无需暴露任何跨网桥代理端口。两种运行方式只能启动一种，单个数据文件只能有一个写入进程。
 
-## 1. 公网与备案
+以下命令在全新服务器的同一个 Bash 会话中执行，使用有 sudo 权限的普通运维账号。命令失败先停下排查。已有实例请先看第 9 节，不要覆盖原 `.env`、代理配置或存档。
 
-1. 腾讯云轻量控制台 → 实例 → 防火墙：TCP 22 仅允许自己的管理地址；TCP 80、443 用于证书验证和网站访问。不要放行 8787。若启用了 UFW，同步放行这三个端口，改规则前保留当前 SSH 会话。
-2. 在腾讯云备案控制台核对实例资格、域名实名和个人主体信息，按主体所在地要求办理首次备案或接入备案。网站名称、内容与申报一致；个人备案不要直接开启商业收款。获批前仅做本机验证，按审核要求安排解析与开放时间。获批后填真实的 `ICP_BEIAN`，核对页脚链接，并按当地要求办理后续手续。
-3. DNS 添加两条 A 记录：`@`、`www` 均指向实例公网 IPv4。以下配置只监听 IPv4，未部署 IPv6 时不要保留 AAAA 记录。签证书前确认两条记录均已生效。
+---
 
-## 2. 初始化系统与代码
+## 1. 公网防火墙与备案
+
+1. **腾讯云轻量控制台 → 实例 → 防火墙**：
+   - `TCP 22`：仅允许你自己的运维管理 IP；
+   - `TCP 80`、`TCP 443`：用于证书验证和网站 HTTPS 访问；
+   - **严禁放行 `8787`（Node 后端端口）、`7890`（本机代理端口）和 `9090`（本机代理控制端口）**！若服务器启用了 UFW，同样只放行 `22 / 80 / 443`。
+2. 在腾讯云备案控制台核对实例资格、域名实名和个人主体信息办理备案。网站名称、内容与申报一致；个人备案免费内测期间保持 `BETA_FREE=true`，不开启任何商业收款。获批后填入真实 `ICP_BEIAN`。
+3. DNS 添加两条 `A` 记录：`@`、`www` 均指向实例公网 IPv4。签发证书前确认两条记录均已生效。
+
+---
+
+## 2. 初始化系统与拉取代码
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y ca-certificates curl git openssl gnupg dnsutils nano
+sudo apt-get install -y ca-certificates curl git gzip openssl gnupg dnsutils nano
 sudo timedatectl set-timezone Asia/Shanghai
 dig +short A suibian.fun
 dig +short A www.suibian.fun
@@ -23,12 +32,151 @@ sudo install -d -o "$(id -un)" -g suibian -m 0750 /srv/suibian
 cd /srv/suibian
 umask 022
 git clone --branch feat/v3-commercial --single-branch https://github.com/KANYE-Shen/suibian.git .
-test -f deploy/suibian.service && test -f server/logger.mjs && test -f Dockerfile
+test -f deploy/suibian.service && test -f server/proxyFetch.mjs && test -f server/logger.mjs
 ```
 
-仓库受限时使用已有的只读凭据，不把令牌写进地址。若检查缺文件，先确认远端分支已有阶段六文件，再继续。运维账号管理代码，服务账号只需读代码、写数据和日志。
+---
 
-## 3. 配置 `.env`
+## 3. 部署本机无头 Clash（Mihomo）服务（仅代理 `api.openai.com`）
+
+### 3.1 Windows 桌面版与 Linux 服务器无头版迁移差异
+
+从本机 Windows 桌面客户端（如 Clash Verge Rev / Clash for Windows）迁移到上海 Linux 服务器时，**切勿直接整份复制桌面端导出的运行时配置**，必须按以下差异裁剪：
+
+| 配置类别 | Windows 桌面版（如 Clash Verge Rev） | 上海 Linux 无头服务器版（Mihomo） | 是否迁移 |
+|---|---|---|---|
+| **TUN 虚拟网卡** | 常开 `enable_tun_mode: true` / `tun.enable: true` 接管全机流量 | **必须关闭（`tun.enable: false` 或不写）**，防止劫持云服务器 SSH 与国内入站连接 | **不迁移** |
+| **系统代理（SysProxy）** | 桌面端自动改写操作系统全局代理 | **不设置任何系统全局 `HTTP_PROXY`/`HTTPS_PROXY`**，仅由 Node 按请求单点调用 `127.0.0.1:7890` | **不迁移** |
+| **控制接口** | Windows 命名管道 `\\.\pipe\verge-mihomo...` 或无鉴权端口 | 仅绑回环 `external-controller: 127.0.0.1:9090` 并配置随机强 `secret` | **不迁移** |
+| **监听地址与局域网开关** | 部分桌面配置开 `allow-lan: true` 或绑 `0.0.0.0` | **强制 `allow-lan: false`、`bind-address: 127.0.0.1`、`mixed-port: 7890`** | **按服务器收紧** |
+| **节点选择策略** | 常含香港节点或 `url-test` 自动频繁切节点 | **固定选择日本 / 新加坡 / 美国 / 韩国等 OpenAI 支持地区低延迟节点**，不用香港/大陆出口，不开自动频繁切换 | **只迁订阅源并固定节点** |
+| **分流规则（Rules）** | 几千条 GeoIP / GeoSite 桌面翻墙规则 | **极简白名单：仅 `api.openai.com`（及 `openai.com`）走代理，其余 `MATCH,DIRECT` 全部直连** | **只保留 OpenAI 规则** |
+
+### 3.2 安装无头 Mihomo 核心与 `600` 权限配置文件
+
+创建独立无登录权限的 `mihomo` 系统用户，配置目录 `/etc/mihomo` 权限设为 `0700`，配置文件 `/etc/mihomo/config.yaml` 权限严格设为 **`0600`**（**订阅地址与节点凭据只在服务器上手动填入，绝不写进代码或 Git 仓库**）：
+
+```bash
+id mihomo >/dev/null 2>&1 || sudo useradd --system --user-group --home-dir /var/lib/mihomo --create-home --shell /usr/sbin/nologin mihomo
+sudo install -d -o mihomo -g mihomo -m 0700 /etc/mihomo /var/lib/mihomo
+
+# 下载对应架构的 Mihomo 稳定版二进制到 /usr/local/bin/mihomo（以 amd64 为例，可在官方 Release 核对最新版本号）
+arch=$(dpkg --print-architecture)
+ver="v1.19.3"
+curl -fL "https://github.com/MetaCubeX/mihomo/releases/download/${ver}/mihomo-linux-${arch}-${ver}.gz" -o /tmp/mihomo.gz
+gunzip -c /tmp/mihomo.gz | sudo tee /usr/local/bin/mihomo >/dev/null
+rm -f /tmp/mihomo.gz
+sudo chmod 0755 /usr/local/bin/mihomo
+/usr/local/bin/mihomo -v
+```
+
+生成随机控制器口令并创建权限为 **`0600`** 的 `/etc/mihomo/config.yaml`（把 `<YOUR_CLASH_SUBSCRIPTION_URL>` 替换为你自己的订阅地址，并用 `filter` 只筛出日本/新加坡/美国/韩国等支持 OpenAI 的节点）：
+
+```bash
+ctl_secret=$(openssl rand -hex 24)
+sudo install -o mihomo -g mihomo -m 0600 /dev/null /etc/mihomo/config.yaml
+sudo tee /etc/mihomo/config.yaml >/dev/null <<EOF
+mixed-port: 7890
+allow-lan: false
+bind-address: 127.0.0.1
+mode: rule
+log-level: warning
+ipv6: false
+external-controller: 127.0.0.1:9090
+secret: "${ctl_secret}"
+
+tun:
+  enable: false
+
+dns:
+  enable: true
+  ipv6: false
+  enhanced-mode: normal
+  nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+
+proxy-providers:
+  openai-sub:
+    type: http
+    url: "<YOUR_CLASH_SUBSCRIPTION_URL>"
+    interval: 86400
+    path: ./providers/openai-sub.yaml
+    filter: "(?i)(日本|JP|Japan|新加坡|SG|Singapore|美国|US|USA|韩国|KR|Korea)"
+    exclude-filter: "(?i)(香港|HK|Hong|中国|CN|台湾|TW|到期|剩余|流量|官网)"
+    health-check:
+      enable: true
+      url: https://api.openai.com/cdn-cgi/trace
+      interval: 600
+
+proxy-groups:
+  - name: OPENAI-FIXED
+    type: select
+    use:
+      - openai-sub
+
+rules:
+  - DOMAIN,api.openai.com,OPENAI-FIXED
+  - DOMAIN-SUFFIX,openai.com,OPENAI-FIXED
+  - MATCH,DIRECT
+EOF
+
+sudo chown mihomo:mihomo /etc/mihomo/config.yaml
+sudo chmod 0600 /etc/mihomo/config.yaml
+sudo nano /etc/mihomo/config.yaml
+```
+
+> **提示**：如果你倾向于不使用远程订阅链接，也可以在桌面客户端的单个稳定节点（日本/新加坡/美国/韩国）中把该单节点写入 `proxies:` 列表，并在 `OPENAI-FIXED` 中直接指向该单节点名称，同样保持 `/etc/mihomo/config.yaml` 权限 `0600`。
+
+### 3.3 使用 `systemd` 托管 Mihomo 并固定出口节点
+
+```bash
+sudo tee /etc/systemd/system/mihomo.service >/dev/null <<'EOF'
+[Unit]
+Description=Mihomo Local Loopback Proxy for OpenAI Only
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mihomo
+Group=mihomo
+WorkingDirectory=/var/lib/mihomo
+ExecStart=/usr/local/bin/mihomo -d /var/lib/mihomo -f /etc/mihomo/config.yaml
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/mihomo
+ReadOnlyPaths=/etc/mihomo
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now mihomo
+sudo systemctl status mihomo --no-pager
+
+# 核验 7890 与 9090 严格只监听 127.0.0.1（绝不能出现 0.0.0.0 或 :::）
+sudo ss -lntp | grep -E ':(7890|9090)\b'
+stat -c '%a %U:%G %n' /etc/mihomo/config.yaml
+```
+
+如需在多个候选支持地区节点中固定指定某一个低延迟节点（不自动频繁漂移），可在本机通过 `127.0.0.1:9090` 查看并固定选择（注意不要把节点地址贴到公开日志）：
+
+```bash
+# 仅在本机查看候选节点名并固定选中其一（将 <SECRET> 与 <NODE_NAME> 替换为本机实际值）
+curl -fsS -H "Authorization: Bearer <SECRET>" http://127.0.0.1:9090/proxies/OPENAI-FIXED
+curl -fsS -X PUT -H "Authorization: Bearer <SECRET>" -H "Content-Type: application/json" \
+  -d '{"name":"<NODE_NAME>"}' http://127.0.0.1:9090/proxies/OPENAI-FIXED
+```
+
+---
+
+## 4. 配置应用 `.env`（双模型路由与分项预算）
 
 ```bash
 cd /srv/suibian
@@ -37,7 +185,7 @@ openssl rand -hex 32
 nano .env
 ```
 
-将随机输出保存到密码管理器，并替换 `ADMIN_PASSWORD` 整行的示例值。每项只保留一行，等号两侧不加空格。不要把 `.env` 提交到仓库、当作脚本执行或发进群。核对以下设置：
+将随机输出填入 `ADMIN_PASSWORD`，并核对以下生产配置（所有密钥均只填在服务器 `.env`，切勿提交仓库）：
 
 ```dotenv
 HOST=127.0.0.1
@@ -53,25 +201,37 @@ ALLOW_MOCK_PAY=false
 SUIBIAN_PROD=true
 SUIBIAN_API_BASE=
 ICP_BEIAN=
+
+# 主力接口：OpenAI 官方（仅此接口走本机 127.0.0.1:7890 Clash CONNECT 隧道）
+OPENAI_BASE_URL=https://api.openai.com/v1
+OPENAI_API_KEY=sk-replace-with-your-real-openai-key
+OPENAI_MODEL=gpt-6.3-astra
+OPENAI_PROXY_URL=http://127.0.0.1:7890
+ALLOW_NON_LOOPBACK_PROXY=false
+# 默认 20000ms（20 秒快速兜底）；若希望千字深度长周报优先等待 gpt-6.3-astra 完成可设为 35000
+OPENAI_TIMEOUT_MS=20000
+OPENAI_REASONING_EFFORT=low
+OPENAI_CIRCUIT_FAILURE_THRESHOLD=3
+OPENAI_CIRCUIT_COOLDOWN_MS=180000
+
+# 兜底接口：阿里云百炼通义千问（始终国内直连，不经过 Clash 代理；请在百炼控制台核对精确 Model ID）
+QWEN_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+QWEN_API_KEY=sk-replace-with-your-real-dashscope-key
+QWEN_MODEL=qwen-flash
+QWEN_TIMEOUT_MS=30000
+
+# 每账号每日模型配额与双接口每日预算封顶（元）
+BETA_DAILY_PRIMARY_LIMIT=1
+BETA_DAILY_TOTAL_LIMIT=5
+DAILY_PRIMARY_BUDGET_CNY=30
+DAILY_FALLBACK_BUDGET_CNY=20
 ```
 
-`SUIBIAN_PROD` 隐藏演示台，`BETA_FREE` 决定免费内测，两者可以同时为真。同域部署保持接口地址为空。仅在 Nginx 覆盖转发头、后端端口不对公网开放时信任反代。直跑保持 `TRUST_PROXY_IP` 为空。
+---
 
-首次可将 `OPENAI_API_KEY` 留空，使用本地报告。接入通义千问时，按服务控制台核对地域、密钥和模型权限，以下为北京地域的兼容接口示例：
+## 5. 方式一：Node.js 22 与 systemd（推荐，与本机 `127.0.0.1:7890` 直接回环互通）
 
-```dotenv
-OPENAI_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
-OPENAI_MODEL=qwen-plus
-OPENAI_API_KEY=sk-example-replace-with-your-own-key
-OPENAI_TIMEOUT_MS=28000
-DAILY_AI_BUDGET_CNY=50
-```
-
-示例密钥不能使用。更换兼容服务时同时换地址、模型、密钥，不追加 `/chat/completions`。单次最多重试一次，给 65 秒反代超时留余量。预算按应用估算，另在供应商侧设消费限制。支付凭据全部留空。
-
-## 4. 方式一：Node.js 22 与 systemd（推荐）
-
-使用 NodeSource 的 22.x 软件源，安装到 `/usr/bin/node`。使用 22.18 或更高的 22.x 补丁版，确保可直接运行 TypeScript 测试。
+使用 NodeSource 22.x 安装 Node.js（22.18+）：
 
 ```bash
 sudo install -d -m 0755 /etc/apt/keyrings
@@ -83,7 +243,7 @@ cd /srv/suibian
 npm ci && npm run build && npm test
 ```
 
-构建、测试都通过后执行：
+构建与全部测试通过后启动 `suibian` 服务：
 
 ```bash
 sudo chgrp suibian .env && chmod 0640 .env
@@ -96,11 +256,13 @@ sudo systemctl status suibian --no-pager
 curl -fsS http://127.0.0.1:8787/api/v3/health
 ```
 
-失败查看 `sudo journalctl -u suibian -n 80 --no-pager`。保持默认数据、备份和日志路径；改用其他目录时需同步调整 `ReadWritePaths` 和目录权限。直跑完成后跳到第 6 节。
+直跑启动成功后直接跳到第 7 节配置 Nginx。
 
-## 5. 方式二：Docker 与 Compose
+---
 
-在未安装 Docker 的 Ubuntu 上执行。已有 Docker Engine 和 Compose 插件时直接检查版本。
+## 6. 方式二：Docker 与 Compose（可选）
+
+> **注意**：默认桥接容器内的 `127.0.0.1` 指向容器自身而非宿主机。由于安全规范要求宿主机 Mihomo 严格只绑 `127.0.0.1:7890`（不绑网桥 IP），若必须使用 Docker，请将 Mihomo 作为同网络命名空间 sidecar 容器运行或改用上面的 **方式一：systemd 直跑**。
 
 ```bash
 sudo install -d -m 0755 /etc/apt/keyrings
@@ -111,29 +273,18 @@ echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.
 sudo apt-get update
 sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 sudo systemctl enable --now docker
-sudo docker compose version
 cd /srv/suibian
-ip route
-```
-
-确认 `172.29.87.0/24` 与现有网络不重叠；冲突时同步修改 Compose 的 `subnet`、`gateway` 和 `TRUST_PROXY_IP`，后两者必须相同。宿主机回环端口经该网关进入容器。不要把整段内网地址设为可信代理。
-
-```bash
 sudo docker compose build
 uid=$(sudo docker compose run --rm --no-deps --entrypoint id suibian-lab -u)
 gid=$(sudo docker compose run --rm --no-deps --entrypoint id suibian-lab -g)
 sudo install -d -o "$uid" -g "$gid" -m 0750 server/data server/logs
 sudo docker compose up -d --build
-sudo docker compose ps
-sudo docker compose logs --tail=60 suibian-lab
 curl -fsS http://127.0.0.1:8787/api/v3/health
 ```
 
-镜像构建已执行 `npm ci` 和 `npm run build`，宿主机无需 Node.js。挂载目录会覆盖镜像内的权限，因此要核对实际用户。容器限 2 核、1536 MB。`.env` 不进入镜像，Compose 只把公开网页参数传给构建阶段。运行配置修改后用 `sudo docker compose up -d --force-recreate`，不要只重启旧容器。
+---
 
-## 6. Nginx 与 HTTPS
-
-两个域名都需证书。第一次只装配置中的 HTTP 段，避免证书尚不存在导致 Nginx 无法启动。确认备案、DNS 和公网 80 端口已就绪。
+## 7. Nginx 与 HTTPS 证书
 
 ```bash
 cd /srv/suibian
@@ -143,11 +294,7 @@ conf=/etc/nginx/conf.d/suibian.fun.conf
 sed -n '1,/^}/p' deploy/nginx-suibian.fun.conf | sudo tee "$conf" >/dev/null
 sudo nginx -t && sudo systemctl enable --now nginx && sudo systemctl reload nginx
 sudo certbot certonly --webroot -w /var/www/certbot --cert-name suibian.fun -d suibian.fun -d www.suibian.fun
-```
 
-按提示填写自己的续期通知邮箱并阅读条款。签发成功后再启用完整配置：
-
-```bash
 sudo install -m 0644 deploy/nginx-suibian.fun.conf /etc/nginx/conf.d/suibian.fun.conf
 sudo nginx -t && sudo systemctl reload nginx
 sudo install -d /etc/letsencrypt/renewal-hooks/deploy
@@ -157,79 +304,68 @@ sudo systemctl enable --now certbot.timer
 sudo certbot renew --dry-run
 ```
 
-保留 80 端口的验证目录。`www` 和普通 HTTP 请求均跳到 HTTPS 主域，保留路径和参数。网页每次重新验证，接口不缓存；带长期缓存的图片或字体换内容时要换文件名。
+---
 
-## 7. 上线验收
+## 8. 上线与双模型通路专项验收清单
+
+### 8.1 双模型与代理三态验收（必做）
 
 ```bash
-sudo ss -lntp | grep ':8787'
-curl -fsSI -H 'Host: suibian.fun' 'http://127.0.0.1:8787/?from=xhs'
+# 1) 验证端口绑定安全：8787、7890、9090 必须全部仅绑 127.0.0.1
+sudo ss -lntp | grep -E ':(8787|7890|9090)\b'
+
+# 2) 验证直连阿里云百炼 Qwen 通路正常（不走代理、不带 Key 预期返回 401）
+curl --noproxy '*' -s -o /dev/null -w 'Qwen_Direct_HTTP=%{http_code} time=%{time_total}s\n' \
+  https://dashscope.aliyuncs.com/compatible-mode/v1/models
+
+# 3) 验证经本机 127.0.0.1:7890 代理访问 OpenAI 通路正常（不带 Key 预期返回 401；若返回 403 说明节点落在了不支持地区需换日本/新加坡/美国/韩国节点）
+curl -x http://127.0.0.1:7890 -s -o /dev/null -w 'OpenAI_Via_Clash_HTTP=%{http_code} time=%{time_total}s\n' \
+  https://api.openai.com/v1/models
+
+# 4) 仅查看出口地区代码（切勿打印 ip 字段）
+curl -x http://127.0.0.1:7890 -fsS https://api.openai.com/cdn-cgi/trace | grep -E '^(loc|colo|tls)='
+```
+
+接着验证**主接口运行、同日二次切千问、以及代理停机无感兜底**：
+
+1. **首份报告走 OpenAI 主力**：用手机打开 `https://suibian.fun/?from=xhs` 完成一次测试并免费解锁详细报告 → 登录管理后台「AI 每日用量与支付通道」面板，确认 **OpenAI 主力接口** 调用 `1` 次、成功率 `100%`、代理状态为 `连接正常`、熔断器为 `正常闭合`。
+2. **同日第二份走 Qwen 直连**：在后台生成一张邀请码，同一手机账号再测一轮并用邀请码解锁报告 → 后台确认 OpenAI 调用数仍为 `1`，**通义千问兜底接口** 调用增加 `1` 次且成功率 `100%`。
+3. **停掉代理自动兜底 Qwen（零报错）**：
+   ```bash
+   sudo systemctl stop mihomo
+   ```
+   用新无痕窗口（新访客）完成一次测试并解锁报告 → 页面无任何报错、数秒内直接返回由 Qwen 生成的完整报告；后台面板可见代理状态变为 `连接异常`、兜底触发次数 `+1`，且该新访客的当日主接口次数未被消耗。验证完毕立即恢复代理：
+   ```bash
+   sudo systemctl start mihomo
+   ```
+
+### 8.2 常规站点、日志与备份验收
+
+```bash
 curl -I 'http://www.suibian.fun/?from=xhs'
-curl -I 'https://www.suibian.fun/?from=xhs'
-curl -fsSI https://suibian.fun/index.html
 curl -fsS https://suibian.fun/api/v3/health
-```
-
-- [ ] 宿主机 8787 只绑定回环地址；两个跳转均为 301，目标是 `https://suibian.fun/?from=xhs`；首页和 `/index.html` 返回 200、`text/html`。
-- [ ] 健康检查为 200，`ok=true`、`mode=live`、`version` 与 `package.json` 一致、`releaseMode=beta`、`modeLabel=免费内测`、`paymentStatus.mock=false`。`aiConfigured` 只表示填了密钥，实际生成还要看是否降级。
-- [ ] 手机微信打开 `https://suibian.fun/?from=xhs`，完成一次测试并用免费次数解锁。打开 `/?legal=privacy`，核对页脚备案号与链接，确认没有演示台。
-- [ ] 电脑点页脚盾牌登录管理后台，生成一个仅可使用一次的邀请码。手机同一账号完成第二次测试，输入邀请码解锁；刷新后仍可查看，后台使用明细增加一次，再开新报告不能重复用码。
-- [ ] 访问后再查健康接口。新库允许 `uninitialized`；首次会话后应为 `ok`、`exists=true`、`sizeBytes>0`、`backupCount>=2`。`recovered` 表示本次进程从 `recoveredFrom` 指定的快照恢复，立即核对近期记录。`error` 返回 503，先停写，检查磁盘、权限和备份，禁止手动创建空库。
-
-```bash
 sudo ls -lh server/data server/data/backups server/logs
-curl -s -o /dev/null -w '%{http_code}\n' -H 'Origin: https://example.invalid' https://suibian.fun/api/v3/health
-sudo tail -n 3 "server/logs/app-$(date +%F).log" "server/logs/error-$(date +%F).log"
+sudo tail -n 5 "server/logs/app-$(date +%F).log"
 ```
 
-最后一条请求应返回 403，两份日志都有记录。检查手机请求的 `ip` 是实际来源而非网桥地址。日志默认保留含当天的 14 天，每天首次写入清理旧文件。备份默认每小时检查，保留 24 个小时快照和 7 个每日快照；另将受保护的备份复制到异机，定期演练恢复。
+- [ ] 健康接口返回 `200`、`ok=true`、`releaseMode=beta`、`store.status=ok`。
+- [ ] `server/logs/` 日志中无任何 `sk-` API Key、密码、Cookie 或代理订阅信息。
 
-## 8. 日常升级与回滚
+---
 
-先安排维护窗口。以下命令假设部署目录只用于发布、分支为 `feat/v3-commercial`。检查 `git status`，若有人工改动先保存并停止升级。构建会改写已跟踪的 `index.html` 和 `server/v3Rules.mjs`，下方仅在备份后还原这两个生成物。
+## 9. 日常升级与回滚
 
 ```bash
 cd /srv/suibian
 git status --short
 git fetch origin feat/v3-commercial
-# 二选一停服：直跑执行下一行，容器改用 sudo docker compose stop
 sudo systemctl stop suibian
 snap=/var/backups/suibian/$(date +%Y%m%d-%H%M%S)
 sudo install -d -m 0700 "$snap"
 git rev-parse HEAD | sudo tee "$snap/revision" >/dev/null
 sudo tar -czf "$snap/site.tar.gz" .env server/data index.html server/v3Rules.mjs
-sudo tar -tzf "$snap/site.tar.gz" >/dev/null
-echo "$snap"
 git restore --worktree -- index.html server/v3Rules.mjs
 git merge --ff-only origin/feat/v3-commercial
-```
-
-记下输出的备份目录。核对新增配置项后按所选方式启动：
-
-```bash
-# 直跑
 npm ci && npm run build && npm test && sudo systemctl restart suibian
-# 容器改用以下命令，不执行上面的直跑命令
-# sudo docker compose up -d --build
 curl -fsS https://suibian.fun/api/v3/health
 ```
-
-若服务单元有变化，重新安装并执行 `sudo systemctl daemon-reload` 后再重启；反代配置有变化，按第 6 节重新安装完整配置并验证后重载。修改 `ICP_BEIAN`、`BETA_FREE`、`BETA_DAILY_REPORT_LIMIT`、`SUIBIAN_PROD` 或 `SUIBIAN_API_BASE` 后必须重建网页或镜像。
-
-**回滚代码**：继续使用上面记录的 `snap`（换会话时先重新赋值）。停服，确认只有构建产物变化，再执行：
-
-```bash
-cd /srv/suibian
-old=$(sudo cat "$snap/revision")
-git restore --worktree -- index.html server/v3Rules.mjs
-git switch --detach "$old"
-```
-
-按上方所选方式重建、启动并复查第 7 节。保持旧版本期间不要执行升级合并；再次升级前停服、保存现场并还原两个生成物，再 `git switch feat/v3-commercial`。代码回滚默认保留新数据。只有确认必须还原存档且接受快照以后的记录丢失时，才在停服后执行：
-
-```bash
-sudo mv server/data "$snap/data.failed-$(date +%Y%m%d-%H%M%S)"
-sudo tar -xzf "$snap/site.tar.gz" -C /srv/suibian server/data
-```
-
-故障副本保留在备份目录中。重启并核对账号、邀请码和报告。若需同时回退配置，先另存当前 `.env`，再从同一归档单独提取 `.env`，核对权限与密钥有效性。
