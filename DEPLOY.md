@@ -31,7 +31,7 @@ id suibian >/dev/null 2>&1 || sudo useradd --system --user-group --home-dir /srv
 sudo install -d -o "$(id -un)" -g suibian -m 0750 /srv/suibian
 cd /srv/suibian
 umask 022
-git clone --branch feat/v3-commercial --single-branch https://github.com/KANYE-Shen/suibian.git .
+git clone --branch main --single-branch https://github.com/KANYE-Shen/suibian.git .
 test -f deploy/suibian.service && test -f server/proxyFetch.mjs && test -f server/logger.mjs
 ```
 
@@ -358,14 +358,14 @@ sudo tail -n 5 "server/logs/app-$(date +%F).log"
 ```bash
 cd /srv/suibian
 git status --short
-git fetch origin feat/v3-commercial
+git fetch origin main
 sudo systemctl stop suibian
 snap=/var/backups/suibian/$(date +%Y%m%d-%H%M%S)
 sudo install -d -m 0700 "$snap"
 git rev-parse HEAD | sudo tee "$snap/revision" >/dev/null
 sudo tar -czf "$snap/site.tar.gz" .env server/data index.html server/v3Rules.mjs
 git restore --worktree -- index.html server/v3Rules.mjs
-git merge --ff-only origin/feat/v3-commercial
+git merge --ff-only origin/main
 npm ci && npm run build && npm test && sudo systemctl restart suibian
 curl -fsS https://suibian.fun/api/v3/health
 ```
