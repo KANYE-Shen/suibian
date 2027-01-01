@@ -64,7 +64,7 @@ function routingSettings(env) {
   return {
     primary: {
       legacyGateway,
-      ...provider('OPENAI', 'OpenAI', 'https://api.openai.com/v1', 'gpt-6.3-astra', 20000, primaryCapCents(env)),
+      ...provider('OPENAI', 'OpenAI', 'https://api.openai.com/v1', 'gpt-6.3-astra', 35000, primaryCapCents(env)),
       effort: env.OPENAI_REASONING_EFFORT || 'low', proxyUrl: env.OPENAI_PROXY_URL?.trim() || '',
       allowRemote: env.ALLOW_NON_LOOPBACK_PROXY === 'true',
       threshold: integer(env.OPENAI_CIRCUIT_FAILURE_THRESHOLD, 3, 1),

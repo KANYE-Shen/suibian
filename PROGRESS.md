@@ -1,6 +1,6 @@
 # 随便 Lab（suibian.fun）改造进度记录与最终汇报（PROGRESS.md）
 
-分支：`feat/v3-commercial`  
+分支：`main`（原 `feat/v3-commercial` 已快进合入并收口为唯一主线）  
 目标：面向个人 ICP 备案与国内免费内测上线的七阶段完整改造 + OpenAI（经本机 Clash 中转）主力与通义千问 Qwen（国内直连）兜底双模型路由升级。
 
 ---
